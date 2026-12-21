@@ -1,5 +1,5 @@
 -- Misty Village (update 21.5, 2026-11-22): Village Forge, Defenses (equip, buy, repair, place). docs/features/misty-village.md
--- Stages are joined by Joiner > Misty Village Joiner; the Dawn Coin banner is Lobby > Auto Summon (Event) > MistyVillage (item_cost banner, already supported).
+-- Stages are joined by the Misty Village Joiner box below (config in Core.config.joiner.misty, read by src/joiner.lua); the Dawn Coin banner is Lobby > Auto Summon (Event) > MistyVillage (item_cost banner, already supported).
 -- Everything here is built from the game's client code. The accounts tested had no Defenses and a locked Forge, so every call below is UNVERIFIED live.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
@@ -96,9 +96,44 @@ if Tabs and Tabs.Misty then
     forge:AddDropdown("MistyUpgradeFirst", { Text = "Upgrade Priority", Tooltip = "Which upgrade is bought first when both are on. If the first one cannot be paid yet, the other is bought.", Values = { "Forge Speed", "Sword Quality" }, Default = cfg.upgradeFirst, Callback = set("upgradeFirst") })
     forgeLabel = forge:AddLabel("Forge: not read yet", true)
     forge:AddDropdown("MistyOrePriority", { Text = "Ore Priority", Tooltip = "Who gets the Scarlet Ore first. Shop First: feeding and upgrades leave enough for the cheapest Defense on your buy list (the shop only opens at the end of a Day Stage win, and the hub buys before it replays or leaves). Forge First: the forge takes everything above Keep Scarlet Ore, the shop gets what is left plus the ore the match just gave.", Values = { "Shop First", "Forge First" }, Default = cfg.orePriority, Callback = set("orePriority") })
-    forge:AddSlider("MistyKeep", { Text = "Keep Scarlet Ore", Tooltip = "Feeding the forge and the forge upgrades never spend the last N ore. Repairs ignore it. Feeding also leaves enough for the repairs and for the cheapest Defense on your buy list.", Default = cfg.keep, Min = 0, Max = 2000, Rounding = 0, Callback = set("keep") })
+    forge:AddSlider("MistyKeep", { Text = "Keep Scarlet Ore", Suffix = " ore", Tooltip = "Feeding the forge and the forge upgrades never spend the last N ore. Repairs ignore it. Feeding also leaves enough for the repairs and for the cheapest Defense on your buy list.", Default = cfg.keep, Min = 0, Max = 2000, Rounding = 0, Callback = set("keep") })
+    -- Misty Village / Misty Tower joiner (moved here from the Joiner tab; same keys in Core.config.joiner.misty / .tower, read by src/joiner.lua).
+    local jc = Core.config.joiner
+    if jc and jc.misty and jc.tower then
+        local mj, tw = jc.misty, jc.tower
+        local function jset(t, key) return function(v) t[key] = v Core.save_config() end end
+        local function family(id) return (id:gsub("_%d+$", "")) end
+        local MM_TIP = "Queues in Global Matchmaking instead of a solo pad; the hub types the game's captcha for you. Levels without matchmaking still use the pad."
+        local jb = T:AddRightGroupbox("Misty Village Joiner", "moon")
+        jb:AddToggle("JoinMisty", { Text = "Auto Join Misty Village", Tooltip = "Joins a Misty Village stage on a raid pad (Hard).", Default = mj.enable, Callback = jset(mj, "enable") })
+        jb:AddDropdown("JoinMistyStage", { Text = "Select Stage", Tooltip = "Night First plays the Night stage whenever the village is at night, Day otherwise. Night and Blood Moon need one Day clear. Day gives Scarlet Ore, Night pays more Dawn Coins and relic shards, Blood Moon is far harder.", Values = { "Night First", "Blood Moon First", "Day", "Night", "Blood Moon" }, Default = mj.stage, Callback = jset(mj, "stage") })
+        jb:AddToggle("JoinMistyLeave", { Text = "Leave for Night or Blood Moon", Tooltip = "Leaves a Day or Night match as soon as a better stage you selected (Night First, Blood Moon First, Night, Blood Moon) opens, so the joiner takes it.", Default = mj.leave, Callback = jset(mj, "leave") })
+        jb:AddToggle("JoinMistyIdol", { Text = "Bring Idol on High Cost", Tooltip = "The Night stages rotate their modifiers every hour. When the stage you are about to join has High Cost, an Idol you own goes into the slot below (she negates High Cost); the unit she replaced comes back on a stage without it. Does nothing if you do not own her.", Default = mj.idol, Callback = jset(mj, "idol") })
+        jb:AddSlider("JoinMistyIdolSlot", { Text = "Idol Slot", Suffix = " slot", Tooltip = "The hotbar slot Idol takes on High Cost stages.", Default = mj.idolSlot, Min = 1, Max = 6, Rounding = 0, Callback = jset(mj, "idolSlot") })
+        do -- one entry per modifier family (High Cost covers I to V), named as the game names it
+            local famLabel, labels, labelFam = {}, {}, {}
+            for id, m in Game.data("LevelModifiers") do
+                if type(m) == "table" and m.name and family(id) == id then famLabel[id] = m.name labelFam[m.name] = id table.insert(labels, m.name) end
+            end
+            table.sort(labels)
+            local skipDefault = {}
+            for f in mj.skip do if famLabel[f] then table.insert(skipDefault, famLabel[f]) end end
+            jb:AddDropdown("JoinMistySkip", { Text = "Ignore Modifiers", Tooltip = "The Night stages rotate two modifiers every hour. A stage that carries one of these is not joined (the joiner plays Day instead). High Cost covers every tier and is skipped only if you do not own Idol or Bring Idol on High Cost is off.", Values = labels, Multi = true, Default = skipDefault, Callback = function(v)
+                mj.skip = {}
+                for l, on in v do if on and labelFam[l] then mj.skip[labelFam[l]] = true end end
+                Core.save_config()
+            end })
+        end
+        jb:AddToggle("JoinMistyFallback", { Text = "Play Day When Closed", Tooltip = "Joins the Day stage while the selected stage is closed or locked.", Default = mj.fallback, Callback = jset(mj, "fallback") })
+        jb:AddToggle("JoinMistyMM", { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = mj.mm, Callback = jset(mj, "mm") })
+        jb:AddDivider()
+        jb:AddToggle("JoinTower", { Text = "Auto Join Misty Tower", Tooltip = "Plays the Misty Tower, solo by default (a duo with Use Matchmaking): the next floor you have not cleared (first clears give Dawn Coins).", Default = tw.enable, Callback = jset(tw, "enable") })
+        jb:AddToggle("JoinTowerReplay", { Text = "Replay a Set Floor", Tooltip = "Plays the floor below again instead of the next uncleared one (no first-clear rewards).", Default = tw.replay, Callback = jset(tw, "replay") })
+        jb:AddSlider("JoinTowerFloor", { Text = "Tower Floor", Suffix = " floor", Tooltip = "The floor to replay.", Default = tw.floor, Min = 1, Max = 200, Rounding = 0, Callback = jset(tw, "floor") })
+        jb:AddToggle("JoinTowerMM", { Text = "Use Matchmaking (Tower)", Tooltip = MM_TIP .. " The Misty Tower is a duo mode: you are matched with one other player.", Default = tw.mm, Callback = jset(tw, "mm") })
+    end
     local ev = T:AddLeftGroupbox("Evolve Materials", "wrench")
-    ev:AddDropdown("MistyCraft", { Text = "Auto Craft Evolve Material", Tooltip = "Crafts the selected item whenever you own its Dawn Coins and star fruits. Spends 3,000 Dawn Coins each.", Values = EVOLVE, Multi = true, Default = Core.keys(cfg.craft), Callback = function(v) cfg.craft = {} for n, on in v do if on then cfg.craft[n] = true end end Core.save_config() end })
+    ev:AddDropdown("MistyCraft", { Text = "Auto Craft Evolve Material", Tooltip = "Crafts the selected item whenever you own its Dawn Coins and star fruits. Spends Dawn Coins each time.", Values = EVOLVE, Multi = true, Default = Core.keys(cfg.craft), Callback = function(v) cfg.craft = {} for n, on in v do if on then cfg.craft[n] = true end end Core.save_config() end })
     local def = T:AddRightGroupbox("Defenses", "shield")
     def:AddToggle("MistyEquip", { Text = "Auto Equip Defenses", Tooltip = "Fills your free Defense slots with your best grades, traps and buffs first.", Default = cfg.equip, Callback = set("equip") })
     def:AddToggle("MistyRepair", { Text = "Auto Repair Defenses", Tooltip = "Repairs worn Defenses with Scarlet Ore in the lobby.", Default = cfg.repair, Callback = set("repair") })

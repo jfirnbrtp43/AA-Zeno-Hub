@@ -255,16 +255,16 @@ if Tabs then
     conf:AddToggle("MacroIgnoreTiming", { Text = "Ignore Macro Timing", Tooltip = "Run each step as soon as its wave is reached and it is affordable; recorded wave skips are not sent.", Default = cfg.ignore_timing, Callback = set("ignore_timing") })
     conf:AddToggle("MacroSellTiming", { Text = "No Ignore Sell Timing", Tooltip = "Keep the recorded seconds for sell steps even with Ignore Macro Timing on.", Default = cfg.sell_timing, Callback = set("sell_timing") })
     conf:AddToggle("MacroVoteStart", { Text = "Macro Votes Start", Tooltip = "While a macro plays, the macro votes the match start itself (modes that wait for a vote), so Auto Vote Start in the Game tab is not needed.", Default = cfg.vote_start, Callback = set("vote_start") })
-    conf:AddSlider("MacroFirstDelay", { Text = "First Placement Delay (s)", Tooltip = "Seconds to wait after the match has started before the macro's first step. 0 = no wait.", Default = cfg.first_delay, Min = 0, Max = 30, Rounding = 1, Callback = set("first_delay") })
-    conf:AddSlider("MacroAfterLosses", { Text = "Auto Play After Losses", Tooltip = "After this many lost matches in a row with a stage's macro, Auto Play takes over that stage (Enable Auto Play must be on). 0 = off.", Default = cfg.after_losses, Min = 0, Max = 10, Rounding = 0, Callback = set("after_losses") })
+    conf:AddSlider("MacroFirstDelay", { Text = "First Placement Delay", Tooltip = "How long to wait after the match starts before the first step. 0 = off.", Default = cfg.first_delay, Min = 0, Max = 30, Rounding = 1, Suffix = "s", Callback = set("first_delay") })
+    conf:AddSlider("MacroAfterLosses", { Text = "Auto Play After Losses", Suffix = " losses", Tooltip = "After this many lost matches in a row with a stage's macro, Auto Play takes over that stage (Enable Auto Play must be on). 0 = off.", Default = cfg.after_losses, Min = 0, Max = 10, Rounding = 0, Callback = set("after_losses") })
     conf:AddButton({ Text = "Reset Loss Streaks", Tooltip = "Gives every stage its macro back.", Func = function() cfg.streak = {} Core.save_config() lib:Notify("Loss streaks reset") end })
-    conf:AddSlider("MacroRetries", { Text = "Macro Retry Limit", Tooltip = "Failed tries before a step is skipped. 0 = never skip.", Default = cfg.retries, Min = 0, Max = 100, Rounding = 0, Callback = set("retries") })
+    conf:AddSlider("MacroRetries", { Text = "Macro Retry Limit", Suffix = " tries", Tooltip = "Failed tries before a step is skipped. 0 = never skip.", Default = cfg.retries, Min = 0, Max = 100, Rounding = 0, Callback = set("retries") })
     conf:AddToggle("MacroOverlay", { Text = "Show status bar", Default = cfg.overlay, Callback = function(v)
         set("overlay")(v)
         overlay.gui.Enabled = v and overlay._active == true
     end })
 
-    local info = Tabs.Macro:AddRightGroupbox("Information", "info")
+    local info = Tabs.Macro:AddRightGroupbox("This Match", "info")
     local cur = Hub.mode == "match" and { stageOf(level) } or {}
     info:AddLabel(cur[1] and ("This match: %s, %s"):format(cur[1], tostring(cur[2])) or "Pick a macro per map in Stage Macros; it plays whenever that mode and map loads.", true)
 

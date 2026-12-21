@@ -23,7 +23,7 @@ local joiner = Core.config.joiner or {}
 Core.config.joiner = joiner
 local cfg = joiner.dungeon or {}
 joiner.dungeon = cfg
-local defaults = { enable = false, start = false, shrine = false, chest_depth = 20, chest_end = true, rooms = ROOM_DEFAULT, buy = set(BUY_ORDER), buy_order = BUY_ORDER, decline = set(DECLINE_DEFAULT), preset = "Balanced", room_preset = "Chests & Shrines" }
+local defaults = { enable = false, start = false, shrine = false, chest_depth = 20, chest_end = true, rooms = ROOM_DEFAULT, buy = set(BUY_ORDER), buy_order = BUY_ORDER, decline = set(DECLINE_DEFAULT), preset = "Balanced", room_preset = "Chests & Shrines", need_key = true }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = type(v) == "table" and table.clone(v) or v end end
 
 
@@ -369,6 +369,14 @@ end
 
 local lastPick -- UI label, set below
 
+-- The Plan tab drives the joiner on/off through these (config key: Core.config.joiner.dungeon.enable; UI toggle id JoinDungeonRun).
+function Dungeon.getEnabled() return cfg.enable == true end
+function Dungeon.setEnabled(v)
+    cfg.enable = v == true
+    Core.save_config()
+    pcall(function() Hub.UI.Library.Toggles.JoinDungeonRun:SetValue(cfg.enable) end)
+end
+
 local backoff = 0
 -- Resolves what the server is waiting on, then returns the room to enter ("1".."3"), or nil + reason.
 function Dungeon.next_room(noStart)
@@ -403,6 +411,11 @@ function Dungeon.next_room(noStart)
         elseif not d._started then
             if noStart then return nil, "run finished" end
             if not cfg.start then return nil, "not started" end
+            if cfg.need_key ~= false and (keyCount() or 0) < 1 and Game.profile() then
+                Core.log("dungeon: no Dungeon Run Key, not starting")
+                backoff = os.clock() + 30
+                return nil, "no key"
+            end
             if not call("dungeon_start") then backoff = os.clock() + 15 return nil, "start refused" end
             cfg.run_lost, cfg.run_spent, cfg.run_loot_spent = nil, nil, nil
         else
@@ -592,7 +605,8 @@ if Tabs then
     local T = Tabs.Dungeon
     local run = T:AddLeftGroupbox("Dungeon Run", "skull")
     run:AddToggle("JoinDungeonRun", { Text = "Auto Join Dungeon Run", Tooltip = "Enters the best room of the current run (lobby, and after each dungeon match), and handles shop, shrine and chest rooms.", Default = cfg.enable, Callback = set1("enable") })
-    run:AddToggle("DungeonStart", { Text = "Auto Start Dungeon", Tooltip = "Starts a new run when none is active. A run can cost a Dungeon Run Key, so leave this off to keep yours.", Default = cfg.start, Callback = set1("start") })
+    run:AddToggle("DungeonStart", { Text = "Auto Start Dungeon", Tooltip = "Starts a new run when none is active; each run uses a Dungeon Run Key.", Default = cfg.start, Callback = set1("start") })
+    run:AddToggle("DungeonNeedKey", { Text = "Only Start With a Key", Tooltip = "Skips starting a run while you own no Dungeon Run Key.", Default = cfg.need_key ~= false, Callback = set1("need_key") })
     run:AddToggle("DungeonChestEnd", { Text = "Open All Chests at the End", Tooltip = "After beating the last room (your luck is highest then) every stored chest is opened before leaving. Chest rooms on the way only keep them. Off = chests are never opened.", Default = cfg.chest_end ~= false, Callback = set1("chest_end") })
     lastPick = run:AddLabel("Last pick: -", true)
 

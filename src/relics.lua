@@ -183,7 +183,7 @@ local function evaluate(inv, open)
         local c = { id = id, name = it.name }
         table.insert(out, c)
         if next(cfg.want) and not cfg.want[it.name] then c.why = "not selected"
-        elseif owned(inv, id) >= cfg.cap then c.why = "owned " .. cfg.cap
+        elseif cfg.cap > 0 and owned(inv, id) >= cfg.cap then c.why = "owned " .. cfg.cap
         elseif isChain(id) and not cfg.chains then c.why = "relic chain, off"
         else
             local have = setmetatable({}, { __index = stock })
@@ -311,7 +311,7 @@ if Tabs then
     local jcfg = Core.config.joiner
     local box = Tabs.Joiner:AddRightGroupbox("Relic Farm", "gem")
     box:AddToggle("RelicFarm", { Text = "Auto Farm Relics", Tooltip = "Crafts the relic that needs the fewest runs, farms its missing ingredients on the best open stage, crafts, repeats. Needs a macro or Auto Play for those stages and Priority set in Auto Join Setting.", Default = jcfg.relics.enable, Callback = function(v) jcfg.relics.enable = v Core.save_config() end })
-    box:AddSlider("RelicCap", { Text = "Max Owned Per Relic", Tooltip = "Stop crafting a relic once you own this many.", Default = cfg.cap, Min = 1, Max = 50, Rounding = 0, Callback = function(v) cfg.cap = v Core.save_config() end })
+    box:AddSlider("RelicCap", { Text = "Max Owned Per Relic", Tooltip = "Stops crafting a relic once you own this many. 0 = off, no limit.", Default = cfg.cap, Min = 0, Max = 50, Rounding = 0, Suffix = " owned", Callback = function(v) cfg.cap = v Core.save_config() end })
     box:AddToggle("RelicChains", { Text = "Allow Relic Chains", Tooltip = "Also craft relics made from other relics (Tear Crown). Off by default: the server decides which owned copies are used up.", Default = cfg.chains, Callback = function(v) cfg.chains = v Core.save_config() end })
     local names = {}
     for _, id in relics do table.insert(names, Items[id].name) end

@@ -138,7 +138,7 @@ if Tabs and J and J.mode_names then
         Core.save_config()
         refresh()
     end })
-    winsSl = box:AddSlider("CycleWins", { Text = "Step Wins", Tooltip = "Wins this step plays before the next one starts.", Default = 5, Min = 1, Max = 100, Rounding = 0, Callback = function(v)
+    winsSl = box:AddSlider("CycleWins", { Text = "Step Wins", Suffix = " wins", Tooltip = "Wins this step plays before the next one starts.", Default = 5, Min = 1, Max = 100, Rounding = 0, Callback = function(v)
         if loading then return end
         local s = cfg.steps[picked]
         if type(s) == "table" then s.wins = v Core.save_config() refresh() end

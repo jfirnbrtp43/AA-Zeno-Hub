@@ -27,7 +27,7 @@ while not Players.LocalPlayer do task.wait() end
 
 local DEV_DIR = "Zeno Hub/Dev/"
 -- Hosted build for friends: the public repo's main branch, served raw. Machines with Dev files still prefer those.
-local BASE_URL = "https://raw.githubusercontent.com/tfooio/AA-Zeno-Hub/main/"
+local BASE_URL = "https://raw.githubusercontent.com/jfirnbrtp43/AA-Zeno-Hub/main/"
 -- Luarmor build (tools/build_bundle.py): BUNDLED becomes the table of every module, BOOT the line that starts the protected loader
 -- again (reload and teleport). Both stay nil in the repo copy.
 local BUNDLED = nil
@@ -103,7 +103,7 @@ if qot and not env.ZenoHubQueued then
     qot("if getgenv().ZenoHubBooted then return end getgenv().ZenoHubBooted = true " .. boot)
 end
 
--- Re-run the loader (after a config import or reset) so every module reads the new hub.json.
+-- Re-run the loader (after a config reset) so every module reads the new hub.json.
 function Hub.reload()
     local src = BUNDLED and bundled_boot() or DEV and readfile(DEV_DIR .. "loader.lua") or game:HttpGet(BASE_URL .. "loader.lua")
     Hub.unload()
@@ -212,6 +212,9 @@ loadMod("Watchdog", "watchdog", function() return Hub.require("watchdog") end)
 
 -- After Macro (its config and dropdowns) and Units (picture code): the second macro window opens from a button in the Macro tab.
 loadMod("Studio", "studio", function() return Hub.require("studio") end)
+
+-- After Joiner and every mode module it reads; at run time only (Hub.Joiner, Hub.Dungeon, ...).
+loadMod("Plan", "plan", function() return Hub.require("plan") end)
 
 -- Last: puts every module's boxes in their column and order (docs/features/ui-layout.md).
 loadMod("Layout", "layout", function() return Hub.require("layout") end)

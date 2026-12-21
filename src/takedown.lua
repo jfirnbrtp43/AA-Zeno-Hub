@@ -398,8 +398,8 @@ local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then -- lobby and match: the farm runs across both
     for _ = 1, 40 do if collection() then break end task.wait(0.5) end -- the unit list needs the profile
     local box = Tabs.Joiner:AddRightGroupbox("Takedown Farm", "swords")
-    box:AddLabel("Farms takedowns to each selected unit's evolve requirement, or worthiness to 400%, one unit after another.", true)
-    box:AddToggle("TDEnable", { Text = "Takedown Farm", Default = cfg.enable, Callback = function(v)
+    box:AddLabel("Farms takedowns or worthiness on each selected unit, one after another.", true)
+    box:AddToggle("TDEnable", { Text = "Takedown Farm", Tooltip = "Farms the selected units until each reaches its goal.", Default = cfg.enable, Callback = function(v)
         cfg.enable = v
         if not v then cfg.target, cfg.running = nil, nil end
         Core.save_config()

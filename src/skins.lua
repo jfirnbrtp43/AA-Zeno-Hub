@@ -156,6 +156,14 @@ function Skins.sell(set, rarity, tag, keepOne)
     return res
 end
 
+-- The Sell Duplicate Skins toggle both tabs use: saved with the config, no confirmation; one copy of every skin always stays.
+function Skins.addSellToggle(box, id, sell, tip)
+    box:AddToggle(id, { Text = "Sell Duplicate Skins", Tooltip = tip, Default = sell.enable == true, Callback = function(v)
+        sell.enable = v and true or false
+        Core.save_config()
+    end })
+end
+
 -- One unit, always put back on its slot. Returns true when the skin is on.
 local function apply(step)
     local o = profile().collection.owned_units[step.unit]

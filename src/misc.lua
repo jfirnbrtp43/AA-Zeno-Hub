@@ -1,5 +1,5 @@
 -- Misc and Settings tabs (docs/features/misc-settings.md): Teleport to Lobby if Players Join, Walk To Units,
--- UI control, failsafe (auto rejoin), script config export / import / reset, themes, information.
+-- UI control, failsafe (auto rejoin, Leave Match If ...), script config reset, Advanced kill switches, themes, about.
 -- Options live in Core.config.misc (hub.json).
 local Hub = ...
 local Core = Hub.Core
@@ -14,8 +14,11 @@ local MATCH = Hub.mode == "match"
 
 local cfg = Core.config.misc or {}
 Core.config.misc = cfg
+-- 2026-12: Leave Match If I Deal No Damage / My Damage is Low became sliders (0 = off); the old on/off keys are folded in once.
+if cfg.leave_idle ~= nil then cfg.idle_secs = cfg.leave_idle and cfg.idle_secs or 0 cfg.leave_idle = nil end
+if cfg.leave_low ~= nil then cfg.low_dmg = cfg.leave_low and cfg.low_dmg or 0 cfg.leave_low = nil end
 local defaults = { lobby_on_join = false, walk_units = false, ui_key = "RightControl", ui_button = false, auto_rejoin = true,
-    leave_idle = false, idle_secs = 120, leave_weak = false, weak_dmg = 0, weak_wave = 24, leave_low = false, low_dmg = 100000, min_players = 0 }
+    idle_secs = 0, leave_weak = false, weak_dmg = 0, weak_wave = 24, low_dmg = 0, min_players = 0 }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 -- Walk Around and Rejoin Ping Freeze were removed 2026-11-10 (Walk To Units covers the first, the second never fired in the logs).
 cfg.walk, cfg.ping_freeze = nil, nil
@@ -53,12 +56,12 @@ end
 
 -- Misc > Players
 local players = Tabs.Misc:AddRightGroupbox("Players", "users")
-players:AddToggle("LobbyOnJoin", { Text = "Teleport to Lobby if Players Join", Tooltip = "Match only: returns to the lobby when another player is in your server. Players listed in Joiner > Party Player are ignored.", Default = cfg.lobby_on_join, Callback = set("lobby_on_join") })
+players:AddToggle("LobbyOnJoin", { Text = "Teleport to Lobby if Players Join", Tooltip = "Match only: returns to the lobby when another player is in your server. Players in your party-farming list are ignored.", Default = cfg.lobby_on_join, Callback = set("lobby_on_join") })
 
--- A name token matches a player by (the start of) their user name or display name.
+-- A name token matches a player by exact user name or display name.
 local function matches(p, token)
     token = token:lower()
-    return p.Name:lower():sub(1, #token) == token or p.DisplayName:lower():sub(1, #token) == token
+    return p.Name:lower() == token or p.DisplayName:lower() == token
 end
 local function exempt(p)
     local names = (Core.config.party and Core.config.party.names) or ""
@@ -119,9 +122,9 @@ if MATCH then
                 lastMove = os.clock() -- the clock starts at wave 1
             else
                 if mine.Value ~= lastDmg then lastDmg, lastMove = mine.Value, os.clock() end
-                if cfg.leave_idle and os.clock() - lastMove >= cfg.idle_secs then
+                if cfg.idle_secs > 0 and os.clock() - lastMove >= cfg.idle_secs then
                     Misc.rejoin(("no damage for %d s"):format(cfg.idle_secs))
-                elseif cfg.leave_low and wave.Value >= cfg.weak_wave and mine.Value < cfg.low_dmg then
+                elseif cfg.low_dmg > 0 and wave.Value >= cfg.weak_wave and mine.Value < cfg.low_dmg then
                     Misc.rejoin(("my damage %d is under %d at wave %d"):format(mine.Value, cfg.low_dmg, wave.Value))
                 elseif cfg.min_players > 0 and #Players:GetPlayers() < cfg.min_players then
                     Misc.rejoin(("only %d players left, minimum %d"):format(#Players:GetPlayers(), cfg.min_players))
@@ -163,25 +166,10 @@ function Misc.walkTo(pos)
 end
 if secure then
     secure:AddToggle("WalkToUnits", { Text = "Walk To Units", Tooltip = "Match only: the character walks to the unit Auto Play just placed or upgraded.", Default = cfg.walk_units, Callback = set("walk_units") })
-    local idleSecs, weakDmg, weakWave
-    local function showIdle(on) if idleSecs then idleSecs:SetVisible(on) end end
-    local function showWeak(on) if weakDmg then weakDmg:SetVisible(on) weakWave:SetVisible(on) end end
-    secure:AddToggle("LeaveIdle", { Text = "Leave if I Deal No Damage", Tooltip = "Match only. Goes back to the lobby when your units have dealt no damage for the time below (counted from wave 1), so an idle account is not banned for being idle. Leave it off for teams that only farm or buff.", Default = cfg.leave_idle, Callback = function(v) cfg.leave_idle = v Core.save_config() showIdle(v) end })
-    idleSecs = secure:AddSlider("IdleSecs", { Text = "No Damage for (s)", Default = cfg.idle_secs, Min = 30, Max = 600, Rounding = 0, Callback = set("idle_secs") })
-    secure:AddToggle("LeaveWeak", { Text = "Leave on Weak Teammates", Tooltip = "Match only, other players only. Goes back to the lobby when a teammate (not one listed in Joiner > Party Player) has dealt no more than the damage below by the wave below.", Default = cfg.leave_weak, Callback = function(v) cfg.leave_weak = v Core.save_config() showWeak(v) end })
-    weakDmg = secure:AddSlider("WeakDmg", { Text = "Teammate Damage at most", Default = cfg.weak_dmg, Min = 0, Max = 100000, Rounding = 0, Callback = set("weak_dmg") })
-    weakWave = secure:AddSlider("WeakWave", { Text = "Check from Wave", Default = cfg.weak_wave, Min = 1, Max = 100, Rounding = 0, Callback = set("weak_wave") })
-    local lowDmg
-    secure:AddToggle("LeaveLow", { Text = "Leave if My Damage is Low", Tooltip = "Match only. Goes back to the lobby when your own damage is still under the amount below at the wave set under Check from Wave. For Summer Hunt runs where you must pull your weight.", Default = cfg.leave_low, Callback = function(v) cfg.leave_low = v Core.save_config() if lowDmg then lowDmg:SetVisible(v) end end })
-    lowDmg = secure:AddSlider("LowDmg", { Text = "My Damage at least", Default = cfg.low_dmg, Min = 0, Max = 10000000, Rounding = 0, Callback = set("low_dmg") })
-    lowDmg:SetVisible(cfg.leave_low)
-    secure:AddSlider("MinPlayers", { Text = "Leave if Fewer Players Than", Tooltip = "Match only. Goes back to the lobby when the server has fewer players than this (counting you). 0 = off. Use it for a party run that is worthless once a friend drops.", Default = cfg.min_players, Min = 0, Max = 6, Rounding = 0, Callback = set("min_players") })
-    showIdle(cfg.leave_idle)
-    showWeak(cfg.leave_weak)
 end
 
--- Settings > Information
-local info = Tabs.Settings:AddLeftGroupbox("Information", "info")
+-- Settings > About
+local info = Tabs.Settings:AddLeftGroupbox("About", "info")
 info:AddLabel("Zeno Hub | Anime Adventures", true)
 info:AddLabel(("Version: %s"):format(Hub.version ~= "" and Hub.version or "hosted build"), true)
 info:AddLabel("Auto Execute on Teleport: always on (the hub queues itself before every teleport).", true)
@@ -204,11 +192,21 @@ if cfg.ui_button then showButton(true) end
 ui:AddDropdown("UITheme", { Text = "Window Theme", Values = { "Zeno Purple", "Stadium Crimson", "AA Classic Gold" }, Default = (Core.config.ui and Core.config.ui.theme) or "Zeno Purple",
     Tooltip = "Color theme for Zeno Hub. Applies on the next reload.",
     Callback = function(v) Core.config.ui = Core.config.ui or {} Core.config.ui.theme = v Core.save_config() end })
-ui:AddButton({ Text = "Unload Hub (double-click)", Risky = true, Tooltip = "Stops every loop and removes this window until the next teleport or run.", DoubleClick = true, Func = function() Hub.unload() end })
+ui:AddButton({ Text = "Unload Hub (double-click)", Risky = true, Tooltip = "Stops the hub and closes this window; it comes back at the next teleport or when you run it again.", DoubleClick = true, Func = function() Hub.unload() end })
 
 -- Settings > Failsafe
-local fs = Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy")
+local fs = Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy") -- match.lua creates it first
 fs:AddToggle("AutoRejoin", { Text = "Auto Rejoin", Tooltip = "If you get kicked or disconnected, teleport back to the lobby. Only works while the script is running in the game; it cannot reopen a closed Roblox client.", Default = cfg.auto_rejoin, Callback = set("auto_rejoin") })
+-- Leave Match If ...: the lobby-return rules (match only; the loop is at the top of this file). 0 = off.
+fs:AddSlider("LeaveIdle", { Text = "Leave Match If I Deal No Damage", Suffix = " s", Tooltip = "Match only: back to the lobby when your units deal no damage for this long (counted from wave 1). 0 = off.", Default = cfg.idle_secs, Min = 0, Max = 600, Rounding = 0, Callback = set("idle_secs") })
+local weakDmg
+fs:AddToggle("LeaveWeak", { Text = "Leave Match If Weak Teammates", Tooltip = "Match only: back to the lobby when another player (not one in your party-farming list) has dealt too little damage by the wave below.", Default = cfg.leave_weak, Callback = function(v) cfg.leave_weak = v Core.save_config() if weakDmg then weakDmg:SetVisible(v) end end })
+weakDmg = fs:AddSlider("WeakDmg", { Text = "Weak Teammate Damage", Suffix = " damage", Tooltip = "A teammate who dealt this much damage or less counts as weak.", Default = cfg.weak_dmg, Min = 0, Max = 100000, Rounding = 0, Callback = set("weak_dmg") })
+weakDmg:SetVisible(cfg.leave_weak)
+fs:AddSlider("LowDmg", { Text = "Leave Match If My Damage is Low", Suffix = " damage", Tooltip = "Match only: back to the lobby when your damage is still under this at the wave below. 0 = off.", Default = cfg.low_dmg, Min = 0, Max = 10000000, Rounding = 0, Callback = set("low_dmg") })
+fs:AddSlider("WeakWave", { Text = "Check Damage from Wave", Suffix = " wave", Tooltip = "The wave from which the weak teammate and low damage checks start.", Default = cfg.weak_wave, Min = 1, Max = 100, Rounding = 0, Callback = set("weak_wave") })
+fs:AddSlider("MinPlayers", { Text = "Leave Match If Fewer Players Than", Suffix = " players", Tooltip = "Match only: back to the lobby when the server has fewer players than this, counting you. 0 = off.", Default = cfg.min_players, Min = 0, Max = 6, Rounding = 0, Callback = set("min_players") })
+Misc.failsafe = fs -- other modules add their own failsafe options to this box
 table.insert(Hub.connections, GuiService.ErrorMessageChanged:Connect(function()
     local msg = GuiService:GetErrorMessage()
     if cfg.auto_rejoin and msg ~= "" then
@@ -224,59 +222,30 @@ task.spawn(function()
     end
 end)
 
--- Settings > Script Config. The file is hub.json (every module's options) without the webhook URL.
+-- Settings > Script Config. Reset keeps the whole webhook table (URL, Discord user id, ping list, emoji ids); the old settings go to hub.backup.json.
 local cfgBox = Tabs.Settings:AddRightGroupbox("Script Config", "file-json")
-local function exportText()
-    local copy = HttpService:JSONDecode(HttpService:JSONEncode(Core.config))
-    if copy.webhook then copy.webhook.url = nil end
-    return HttpService:JSONEncode({ zeno_config = 1, config = copy })
-end
-local function swap(new)
-    local keepUrl = Core.config.webhook and Core.config.webhook.url
+local function swap()
+    local keepWebhook = Core.config.webhook
     pcall(writefile, Core.paths.config .. "/hub.backup.json", HttpService:JSONEncode(Core.config))
     for k in Core.config do Core.config[k] = nil end
-    for k, v in new do Core.config[k] = v end
-    if keepUrl then Core.config.webhook = Core.config.webhook or {} Core.config.webhook.url = keepUrl end
+    if keepWebhook then Core.config.webhook = keepWebhook end
     Core.save_config()
-    notify("Config applied, reloading the hub.")
+    notify("Settings reset, reloading the hub.")
     task.delay(1, Hub.reload)
 end
-cfgBox:AddButton({ Text = "Copy Config to Clipboard", Tooltip = "Copies the config as JSON. The webhook URL is left out.", Func = function()
-    if not setclipboard then return notify("This executor has no setclipboard.") end
-    setclipboard(exportText())
-    notify("Config copied.")
-end })
-cfgBox:AddButton({ Text = "Send Config via Webhook", Tooltip = "Sends the config as a .json file to your Discord webhook (Webhook tab). The webhook URL itself is not in the file.", Func = function()
-    local url = Core.config.webhook and Core.config.webhook.url
-    local request = request or http_request or (syn and syn.request)
-    if type(url) ~= "string" or not (url:find("^https://discord%.com/api/webhooks/") or url:find("^https://discordapp%.com/api/webhooks/")) then return notify("Set a valid Webhook URL first.") end
-    if not request then return notify("This executor has no request function.") end
-    local b = "zeno" .. os.time()
-    local body = "--" .. b .. "\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n"
-        .. HttpService:JSONEncode({ username = "Zeno Hub", content = "Zeno Hub config" })
-        .. "\r\n--" .. b .. "\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"zeno_config.json\"\r\nContent-Type: application/json\r\n\r\n"
-        .. exportText() .. "\r\n--" .. b .. "--\r\n"
-    local ok, res = pcall(request, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. b }, Body = body })
-    local code = ok and res and res.StatusCode
-    notify(code and code < 300 and "Config sent." or ("Send failed: " .. tostring(code or res)))
-end })
-cfgBox:AddInput("ImportConfig", { Text = "Import Config", Tooltip = "Paste the config JSON, or a raw / Discord attachment URL, then press Import Config.", Default = "", Placeholder = "JSON or URL" })
-function Misc.import(text)
-    text = (text or ""):match("^%s*(.-)%s*$")
-    Core.log("config import:", #text, "chars")
-    if text:find("^https?://") then
-        local ok, body = pcall(game.HttpGet, game, text)
-        if not ok then return notify("Could not download that URL.") end
-        text = body
-    end
-    local ok, t = pcall(HttpService.JSONDecode, HttpService, text)
-    if not ok or type(t) ~= "table" or t.zeno_config ~= 1 or type(t.config) ~= "table" then return notify("That is not a Zeno Hub config.") end
-    task.defer(swap, t.config)
+function Misc.reset() task.defer(swap) end
+cfgBox:AddButton({ Text = "Reset Settings (double-click)", Risky = true, Tooltip = "Resets every setting to its default and reloads; the webhook settings are kept and a backup is saved in hub.backup.json.", DoubleClick = true, Func = Misc.reset })
+
+-- Settings > Advanced: kill switches for the features that are always on (honored by lobby.lua and the other owners).
+local adv = Tabs.Settings:AddRightGroupbox("Advanced", "wrench")
+Core.config.advanced = Core.config.advanced or {}
+local function advToggle(key, text, tip)
+    adv:AddToggle("Adv_" .. key, { Text = text, Tooltip = tip .. " Turn off only if a game update breaks it.", Default = Core.config.advanced[key] ~= false, Callback = function(v) Core.config.advanced[key] = v Core.save_config() end })
 end
-cfgBox:AddButton({ Text = "Import Config (double-click)", Risky = true, Tooltip = "Replaces your settings with the pasted config (a backup is kept in hub.backup.json) and reloads the hub. Your webhook URL stays.", DoubleClick = true, Func = function()
-    Misc.import(Library.Options.ImportConfig.Value)
-end })
-function Misc.reset() task.defer(swap, {}) end
-cfgBox:AddButton({ Text = "Reset Script Config (double-click)", Risky = true, Tooltip = "Back to defaults (a backup is kept in hub.backup.json) and reload the hub. Your webhook URL stays.", DoubleClick = true, Func = Misc.reset })
+advToggle("claimers", "Auto Claimers", "Claims quests, daily missions, level milestones and the battlepass, and accepts quests, in the lobby.")
+advToggle("codes", "Redeem Codes", "Redeems new game codes when you join the lobby.")
+advToggle("votestart", "Vote Start", "Votes to start the match.")
+advToggle("autoability", "Auto Ability", "Uses unit abilities automatically.")
+advToggle("placeanywhere", "Place Anywhere", "Lets units be placed outside the normal spots.")
 
 return Misc

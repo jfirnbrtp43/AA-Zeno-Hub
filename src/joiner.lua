@@ -17,29 +17,47 @@ local defaults = {
     challenge = { enable = false, rewards = {}, done = nil },
     daily = { enable = false, done = nil },
     mansion = { enable = false, hard = false },
-    portal = { enable = false, portals = {} },
+    portal = { enable = false, portals = {}, order = "Lowest Tier First", min = 1, max = 5, highFrom = 6, lanes = true, skip = {} },
     relics = { enable = false },
     takedown = { enable = false }, -- src/takedown.lua owns the rest of this table
-    misty = { enable = false, stage = "Night First", fallback = true, leave = true },
-    tower = { enable = false, floor = 0 },
+    misty = { enable = false, stage = "Night First", fallback = true, leave = true, idol = true, idolSlot = 6, skip = { high_cost = true } }, -- skip: ignored modifier families
+    tower = { enable = false, replay = false, floor = 1 },
+    paused = false, -- Pause Joiners: no new match is started by any joiner path; lobby jobs and running matches go on
     team = {},-- mode key -> team slot "1".."6" loaded before that joiner starts (Team Equipper)
 }
-for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
+-- Tower Floor 0 meant "next uncleared floor": now an explicit Replay Floor toggle.
+if type(cfg.tower) == "table" and cfg.tower.replay == nil then cfg.tower.replay = (tonumber(cfg.tower.floor) or 0) > 0 end
+if type(cfg.tower) == "table" then cfg.tower.floor = math.max(1, tonumber(cfg.tower.floor) or 1) end
+for k, v in defaults do
+    if cfg[k] == nil then cfg[k] = v
+    elseif type(v) == "table" and k ~= "order" and type(cfg[k]) == "table" then
+        for k2, v2 in v do if cfg[k][k2] == nil then cfg[k][k2] = v2 end end
+    end
+end
 -- Portal tiers (user, 2026-11-04): tiered portals (Sky Portal: portal_depth 3 to 8) are opened lowest or highest tier first, within Lowest / Highest Tier;
 -- lanes: on a map with more than one lane Auto Play places where the lanes have met (src/summer.lua; every stage since 2026-11-09, toggle in the Auto Play tab).
 -- Portals without a tier ignore the tier options.
-if cfg.misty.leave == nil then cfg.misty.leave = true end
-if cfg.misty.idol == nil then cfg.misty.idol = true end
-cfg.misty.idolSlot = cfg.misty.idolSlot or 6
-cfg.misty.skip = cfg.misty.skip or { high_cost = true } -- ignored modifiers (family ids): High Cost by default
-cfg.portal.order = cfg.portal.order or "Lowest Tier First"
-cfg.portal.min = cfg.portal.min or 1
-cfg.portal.max = cfg.portal.max or 5
-cfg.portal.highFrom = cfg.portal.highFrom or 6 -- tiers from here load the team of Portal Team (High Tier), when one is set
-if cfg.portal.lanes == nil then cfg.portal.lanes = true end
-cfg.portal.skip = cfg.portal.skip or {} -- modifier family -> true: portals carrying it are never opened (user, 2026-11-20: no High Cost portals)
 
 local Joiner = {}
+-- Pause Joiners and the status line (Plan tab reads both).
+local status = { now = "Starting", next = "-", note = nil }
+local notes, notified = {}, {}
+function Joiner.paused() return cfg.paused == true end
+function Joiner.setPaused(v) cfg.paused = v and true or false Core.save_config() end
+function Joiner.status() return { now = status.now, next = status.next, note = status.note } end
+-- A mode that is on but has nothing selected: kept as a note, one toast per session per mode.
+local function note(modeName, text)
+    notes[modeName] = text
+    local list = {}
+    for _, t in notes do table.insert(list, t) end
+    table.sort(list)
+    status.note = #list > 0 and table.concat(list, "; ") or nil
+    if text and not notified[modeName] then
+        notified[modeName] = true
+        local L = Hub.UI and Hub.UI.Library
+        if L and L.Notify then pcall(L.Notify, L, { Title = "Zeno Hub", Description = text, Time = 6 }) end
+    end
+end
 local function alive() return env.ZenoHub == Hub end
 
 local Worlds, Levels = Game.data("Worlds"), Game.data("Levels")
@@ -109,6 +127,7 @@ end
 -- its own popup (NotificationWindowsUI._show_matchmaking_captcha), so we go through that popup: read the code it shows, type it into its box and
 -- press Yes; the popup then sends request_matchmaking(id). A code accepted within 300 s skips the window; a second try within 30 s is refused by the game.
 function Joiner.matchmake(id)
+    if cfg.paused then return false end
     -- The game's popup UI does not exist for the first seconds after a lobby load (log 2026-11-23 00:11: "attempt to index nil with 'show_matchmaking_popup'"): wait for it.
     local ui
     for _ = 1, 60 do
@@ -117,22 +136,33 @@ function Joiner.matchmake(id)
         if ui and ui.show_matchmaking_popup then break end
         task.wait(0.5)
     end
-    if not (ui and ui.show_matchmaking_popup) then return false end
-    local sent
+    if not (ui and ui.show_matchmaking_popup) then Core.log("joiner: matchmaking popup not available") return false end
+    local sent, capErr
     -- Marks the next match as matchmade (read by Auto Play's Follow Teammates' Placement); saved because OnTeleport does not fire.
     cfg.mmAt = os.time()
     Core.save_config()
     ui:show_matchmaking_popup({ _SkipFirst = true, OnFinish = function() end, OnMatchmaking = function() sent = true Game.invoke("request_matchmaking", id) end })
     for _ = 1, 40 do
-        local w = ui.Popups:FindFirstChild("CaptchaWindow")
-        if w and w.Captcha.Text ~= "" and w.TypeBox.Text == "" then
-            w.TypeBox.Text = w.Captcha.Text
-            -- Fire inside task.spawn: the game's handler yields.
-            for _, c in getconnections(w.ButtonHolder.Yes.Activated) do task.spawn(c.Fire, c) end
-        end
-        if sent then return true end
+        -- The captcha UI is the game's own: an error here must not skip the cleanup below.
+        local okc, errc = pcall(function()
+            local w = ui.Popups:FindFirstChild("CaptchaWindow")
+            if w and w.Captcha.Text ~= "" and w.TypeBox.Text == "" then
+                w.TypeBox.Text = w.Captcha.Text
+                -- Fire inside task.spawn: the game's handler yields.
+                for _, c in getconnections(w.ButtonHolder.Yes.Activated) do task.spawn(c.Fire, c) end
+            end
+        end)
+        if not okc and not capErr then capErr = true Core.log("ERROR joiner captcha", errc) end
+        if sent then return true end -- checked even after a captcha error: the queue was already entered
         task.wait(0.25)
     end
+    cfg.mmAt = nil
+    -- Not sent: close the popup and leave the queue so the next try starts clean.
+    pcall(function()
+        local w = ui.Popups:FindFirstChild("CaptchaWindow")
+        if w then w:Destroy() end
+    end)
+    pcall(Game.invoke, "leave_matchmaking")
     return false
 end
 
@@ -416,7 +446,7 @@ function modes.tower()
     local w = E.get_current(workspace:GetServerTimeNow(), E.DEFAULT_SLOT)
     local s = session()
     if not w or not s then return nil, "no tower" end
-    local floor = cfg.tower.floor and cfg.tower.floor > 0 and cfg.tower.floor or E.get_floor_reached(s, w)
+    local floor = cfg.tower.replay and cfg.tower.floor or E.get_floor_reached(s, w)
     local lv = E.get_floor_level_id(w, floor)
     if not lv or not E.is_floor_unlocked(s, w, floor) then return nil, "floor locked" end
     return { openLevel = lv, name = "Misty Tower floor " .. floor, mm = Levels[lv]._MATCHMAKING and lv or nil }
@@ -443,7 +473,50 @@ local function order()
     end
     return out
 end
+-- Plan tab: mode on/off and priority. Each mode's switch is the one its own tab uses (config key + UI toggle id), so both stay in sync.
+local ENABLE = { -- UI name -> { read(), write(v), toggle id }
+    World = { "world", "JoinWorld" }, Legend = { "legend", "JoinLegend" }, Raid = { "raid", "JoinRaid" }, ["Infinity Mansion"] = { "mansion", "JoinMansion" },
+    Artifact = { "artifact", "JoinArtifact" }, Challenge = { "challenge", "JoinChallenge" }, ["Daily Challenge"] = { "daily", "JoinDaily" }, Portal = { "portal", "JoinPortal" },
+    ["Relic Farm"] = { "relics", "RelicFarm" }, ["Takedown Farm"] = { "takedown", "TDEnable" }, ["Misty Village"] = { "misty", "JoinMisty" }, ["Misty Tower"] = { "tower", "JoinTower" },
+}
+function Joiner.modeEnabled(name)
+    if name == "Dungeon Run" then return Hub.Dungeon and Hub.Dungeon.getEnabled() or false end
+    if name == "Summer Hunt" then return Core.config.summer and Core.config.summer.enable == true or false end
+    if name == "Heaven's Stadium" then return Core.config.stadium and Core.config.stadium.on == true or false end
+    local e = ENABLE[name]
+    return e ~= nil and cfg[e[1]] ~= nil and cfg[e[1]].enable == true
+end
+function Joiner.setModeEnabled(name, v)
+    v = v and true or false
+    if name == "Dungeon Run" then if Hub.Dungeon then Hub.Dungeon.setEnabled(v) end return end
+    local t, key, id
+    if name == "Summer Hunt" then t, key, id = Core.config.summer, "enable", "SummerHunt"
+    elseif name == "Heaven's Stadium" then t, key, id = Core.config.stadium, "on", "StadiumOn"
+    elseif ENABLE[name] then t, key, id = cfg[ENABLE[name][1]], "enable", ENABLE[name][2] end
+    if not t then return end
+    -- the toggle's own callback writes the key (and does extras, e.g. Takedown clears its target); no UI: write it here
+    local tg = Hub.UI and Hub.UI.Library and Hub.UI.Library.Toggles[id]
+    if tg then pcall(tg.SetValue, tg, v) end
+    if t[key] ~= v then t[key] = v Core.save_config() end
+end
+-- Mode names in priority order (cfg.order without gaps or unknown entries) and a one-step move.
+function Joiner.orderNames()
+    local out, seen = {}, {}
+    for _, n in cfg.order do if MODES[n] and not seen[n] then seen[n] = true table.insert(out, n) end end
+    return out
+end
+function Joiner.moveMode(name, dir)
+    local list = Joiner.orderNames()
+    local i = table.find(list, name)
+    if not i or not list[i + dir] then return end
+    list[i], list[i + dir] = list[i + dir], list[i]
+    cfg.order = list
+    Core.save_config()
+end
+
 local backoff = {} -- mode -> os.clock() before which it is not retried
+local MODE_OF = {} -- mode key -> UI name
+for n, k in MODES do MODE_OF[k] = n end
 
 -- Team Equipper: load the mode's team slot (load_team_loadout "<slot>", the Teams screen's Load button) unless the hotbar
 -- already holds exactly that team. The server drops a call sent right after another, so check the profile and retry once.
@@ -547,6 +620,7 @@ local function equipTeam(mode, override)
 end
 
 local function try(mode)
+    if cfg.paused then return false, "paused" end
     -- Summer Hunt joins itself (team for the weather, matchmaking or pad): src/summer.lua. false = nothing to join now (toggle off, waiting for Starfall), so the next mode runs.
     if mode == "summer" then return Hub.Summer ~= nil and Hub.Summer.join() end
     -- Heaven's Stadium enters itself too (src/stadium.lua: Fight / Climb / Survival, main lobby -> Stadium lobby); its team loads first.
@@ -571,6 +645,8 @@ local function try(mode)
         if not Joiner.matchmake(plan.mm) then
             Core.log("joiner: matchmaking not entered", mode)
             if plan.tag then cfg[mode].done = nil end
+            cfg.mmAt = nil -- Auto Play reads it for 2 h: a failed queue is not a matchmade match
+            Core.save_config()
             return false
         end
         task.wait(120) -- UNVERIFIED: how long a queue can take; leave it and let the next try start fresh
@@ -578,6 +654,8 @@ local function try(mode)
             Core.log("joiner: no match found, leaving matchmaking", mode)
             pcall(Game.invoke, "leave_matchmaking")
             if plan.tag then cfg[mode].done = nil end
+            cfg.mmAt = nil
+            Core.save_config()
         end
         return true
     end
@@ -661,20 +739,50 @@ if Hub.mode == "lobby" then
             local hold = (Hub.Lobby and Hub.Lobby.hold and Hub.Lobby.hold()) or (Hub.Takedown and Hub.Takedown.busy)
             -- Cycle Farmer: only the current step's mode is tried, whatever the per-mode switches say.
             local cyc = Hub.Cycle and Hub.Cycle.active()
-            for _, mode in (hold and {} or cyc and { cyc } or order()) do
-                -- Party farming, Follow Host: this account joins the host's pad instead of making its own.
-                if Hub.Party and Hub.Party.following() then break end
-                -- Summer Hunt's switch is Auto Summer Hunt in the Summer tab (Core.config.summer), not a Joiner config table.
-                -- Heaven's Stadium's switch is Auto Play in the Stadium tab (Core.config.stadium).
+            local en = {} -- enabled modes in priority order (names), for the status line
+            for _, mode in (cyc and { cyc } or order()) do
                 local on = mode == "summer" and Core.config.summer and Core.config.summer.enable or mode == "stadium" and Core.config.stadium and Core.config.stadium.on or cfg[mode] and cfg[mode].enable
-                if (cyc or on) and (backoff[mode] or 0) < os.clock() then
-                    -- An error in a remote or a pad value used to end this loop for the whole lobby visit, with nothing in the hub log.
-                    local ok, started, why = xpcall(try, debug.traceback, mode)
-                    if not ok then
-                        Core.log("ERROR joiner", mode, started)
-                        backoff[mode] = os.clock() + 30
-                    elseif started then backoff[mode] = os.clock() + ((mode == "summer" or mode == "stadium") and 0 or 60) break end -- the Hunt holds the lower modes itself while its join is in flight
-                    if cyc and ok then pcall(Hub.Cycle.report, started, why) end
+                if cyc or on then table.insert(en, MODE_OF[mode] or mode) end
+            end
+            status.next = en[2] or "-"
+            if cfg.paused then
+                status.now = "Paused"
+            elseif hold then
+                status.now = "Lobby jobs (summons, shops, claims)"
+            elseif Hub.Party and Hub.Party.following() then
+                status.now = "Following the host"
+            else
+                status.now = en[1] and (en[1] .. " (waiting)") or "Nothing to join"
+                for _, mode in (cyc and { cyc } or order()) do
+                    -- Party farming, Follow Host: this account joins the host's pad instead of making its own.
+                    -- Summer Hunt's switch is Auto Summer Hunt in the Summer tab (Core.config.summer), not a Joiner config table.
+                    -- Heaven's Stadium's switch is Auto Play in the Stadium tab (Core.config.stadium).
+                    local on = mode == "summer" and Core.config.summer and Core.config.summer.enable or mode == "stadium" and Core.config.stadium and Core.config.stadium.on or cfg[mode] and cfg[mode].enable
+                    if (cyc or on) and (backoff[mode] or 0) < os.clock() then
+                        local label = MODE_OF[mode] or mode
+                        status.now = label .. " (trying)"
+                        -- An error in a remote or a pad value used to end this loop for the whole lobby visit, with nothing in the hub log.
+                        local ok, started, why = xpcall(try, debug.traceback, mode)
+                        if not ok then
+                            Core.log("ERROR joiner", mode, started)
+                            backoff[mode] = os.clock() + 30
+                            status.now = label .. " (error, retrying)"
+                        elseif started then
+                            backoff[mode] = os.clock() + ((mode == "summer" or mode == "stadium") and 0 or 60) -- the Hunt holds the lower modes itself while its join is in flight
+                            status.now = label .. " (joining)"
+                            note(label, nil)
+                            if cyc and ok then pcall(Hub.Cycle.report, started, why) end
+                            break
+                        else
+                            status.now = label .. (why and (" (" .. tostring(why) .. ")") or " (waiting)")
+                            if why == "no world" or why == "no portal selected" then
+                                note(label, label .. " Joiner: " .. (why == "no world" and "no world selected" or why))
+                            else
+                                note(label, nil)
+                            end
+                        end
+                        if cyc and ok then pcall(Hub.Cycle.report, started, why) end
+                    end
                 end
             end
             task.wait(3)
@@ -690,20 +798,11 @@ if Tabs then
     local T = Tabs.Joiner
 
     local setting = T:AddLeftGroupbox("Auto Join Setting", "settings-2")
-    setting:AddSlider("JoinCooldown", { Text = "Joiner Cooldown (second)", Tooltip = "Wait in the lobby before joining.", Default = cfg.cooldown, Min = 0, Max = 60, Rounding = 0, Callback = set(cfg, "cooldown") })
-    setting:AddLabel("Priority: when several joiners are on, the first available one in this order is joined. Use the arrows to move a mode.", true)
-    local MODE_ICONS = { World = "globe", Legend = "crown", Raid = "swords", ["Infinity Mansion"] = "castle", Artifact = "gem", Challenge = "trophy", ["Daily Challenge"] = "calendar-check",
-        Portal = "orbit", ["Dungeon Run"] = "skull", ["Relic Farm"] = "gem", ["Takedown Farm"] = "swords", ["Misty Village"] = "moon", ["Misty Tower"] = "tower-control", ["Summer Hunt"] = "sun", ["Heaven's Stadium"] = "castle" }
-    local items = {}
-    for _, n in MODE_NAMES do items[#items + 1] = { key = n, text = n, icon = MODE_ICONS[n] } end
-    Hub.UIKit.rankList(Hub.UI.Library, setting, "JoinPriorityList", {
-        items = items,
-        get = function() return cfg.order end,
-        set = function(keys) for i, k in keys do cfg.order[i] = k end Core.save_config() end,
-    })
+    setting:AddSlider("JoinCooldown", { Text = "Joiner Cooldown", Suffix = " s", Tooltip = "Waits this long in the lobby before joining. 0 = off.", Default = cfg.cooldown, Min = 0, Max = 60, Rounding = 0, Callback = set(cfg, "cooldown") })
+    setting:AddLabel("Order and on / off for every joiner: Plan tab.", true)
 
     -- Team Equipper: one team slot per joiner, named as on the in-game Teams screen.
-    local team = T:AddLeftGroupbox("Team Equipper", "users")
+    local team = T:AddLeftGroupbox("Team Loadout", "users")
     team:AddLabel("Loads the chosen team slot right before that joiner starts, so it changes your equipped units. None keeps your hotbar.", true)
     local pd = Game.profile()
     local teamValues = { "None" }
@@ -753,34 +852,6 @@ if Tabs then
     raid:AddDropdown("JoinRaidLevel", { Text = "Select Level", Values = { "Level 1", "Level 2", "Level 3", "Level 4", "Level 5" }, Default = cfg.raid.level, Callback = set(cfg.raid, "level") })
     raid:AddToggle("JoinRaidMM", { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = cfg.raid.mm, Callback = set(cfg.raid, "mm") })
 
-    local misty = T:AddRightGroupbox("Misty Village Joiner", "moon")
-    misty:AddToggle("JoinMisty", { Text = "Auto Join Misty Village", Tooltip = "Joins a Misty Village stage on a raid pad (Hard).", Default = cfg.misty.enable, Callback = set(cfg.misty, "enable") })
-    misty:AddDropdown("JoinMistyStage", { Text = "Select Stage", Tooltip = "Night First plays the Night stage whenever the village is at night, Day otherwise. Night and Blood Moon need one Day clear. Day gives Scarlet Ore, Night pays 5x the Dawn Coins and relic shards, Blood Moon is far harder.", Values = { "Night First", "Blood Moon First", "Day", "Night", "Blood Moon" }, Default = cfg.misty.stage, Callback = set(cfg.misty, "stage") })
-    misty:AddToggle("JoinMistyLeave", { Text = "Leave for Night or Blood Moon", Tooltip = "Leaves a Day or Night match as soon as a better stage you selected (Night First, Blood Moon First, Night, Blood Moon) opens, so the joiner takes it.", Default = cfg.misty.leave, Callback = set(cfg.misty, "leave") })
-    misty:AddToggle("JoinMistyIdol", { Text = "Bring Idol on High Cost", Tooltip = "The Night stages rotate their modifiers every hour. When the stage you are about to join has High Cost, an Idol you own goes into the slot below (she negates High Cost); the unit she replaced comes back on a stage without it. Does nothing if you do not own her.", Default = cfg.misty.idol, Callback = set(cfg.misty, "idol") })
-    misty:AddSlider("JoinMistyIdolSlot", { Text = "Idol Slot", Tooltip = "The hotbar slot Idol takes on High Cost stages.", Default = cfg.misty.idolSlot, Min = 1, Max = 6, Rounding = 0, Callback = set(cfg.misty, "idolSlot") })
-    do -- one entry per modifier family (High Cost covers I to V), named as the game names it
-        local famLabel, labels, labelFam = {}, {}, {}
-        for id, m in Game.data("LevelModifiers") do
-            if type(m) == "table" and m.name and family(id) == id then famLabel[id] = m.name labelFam[m.name] = id table.insert(labels, m.name) end
-        end
-        table.sort(labels)
-        local skipDefault = {}
-        for f in cfg.misty.skip do if famLabel[f] then table.insert(skipDefault, famLabel[f]) end end
-        misty:AddDropdown("JoinMistySkip", { Text = "Ignore Modifiers", Tooltip = "The Night stages rotate two modifiers every hour. A stage that carries one of these is not joined (the joiner plays Day instead). High Cost covers every tier and is skipped only if you do not own Idol or Bring Idol on High Cost is off.", Values = labels, Multi = true, Default = skipDefault, Callback = function(v)
-            cfg.misty.skip = {}
-            for l, on in v do if on and labelFam[l] then cfg.misty.skip[labelFam[l]] = true end end
-            Core.save_config()
-        end })
-    end
-    misty:AddToggle("JoinMistyFallback", { Text = "Play Day When Closed", Tooltip = "Joins the Day stage while the selected stage is closed or locked.", Default = cfg.misty.fallback, Callback = set(cfg.misty, "fallback") })
-    misty:AddToggle("JoinMistyMM", { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = cfg.misty.mm, Callback = set(cfg.misty, "mm") })
-
-    misty:AddDivider()
-    misty:AddToggle("JoinTower", { Text = "Auto Join Misty Tower", Tooltip = "Plays the Misty Tower, solo by default (a duo with Use Matchmaking): the next floor you have not cleared (first clears give Dawn Coins).", Default = cfg.tower.enable, Callback = set(cfg.tower, "enable") })
-    misty:AddSlider("JoinTowerFloor", { Text = "Tower Floor", Tooltip = "0 = the next uncleared floor. Another number replays that floor (no first-clear rewards).", Default = cfg.tower.floor, Min = 0, Max = 200, Rounding = 0, Callback = set(cfg.tower, "floor") })
-    misty:AddToggle("JoinTowerMM", { Text = "Use Matchmaking (Tower)", Tooltip = MM_TIP .. " The Misty Tower is a duo mode: you are matched with one other player.", Default = cfg.tower.mm, Callback = set(cfg.tower, "mm") })
-
     local art = T:AddRightGroupbox("Artifact Joiner", "gem")
     art:AddToggle("JoinArtifact", { Text = "Auto Join Artifact Stage", Tooltip = "Joins this week's Artifact stage (Hard) on a raid pad. The stage changes weekly; the hub follows it.", Default = cfg.artifact.enable, Callback = set(cfg.artifact, "enable") })
     do -- this week's two stages (read when the hub loads: a stage that rotated out falls back to Auto)
@@ -812,8 +883,8 @@ if Tabs then
     portal:AddToggle("JoinPortal", { Text = "Auto Join Portal", Tooltip = "Opens a portal from your inventory (one try each) and starts it solo.", Default = cfg.portal.enable, Callback = set(cfg.portal, "enable") })
     portal:AddDropdown("JoinPortalSelect", { Text = "Select Portal", Tooltip = "Only these portals are opened. Empty = none.", Values = PORTALS, Multi = true, Default = Core.keys(cfg.portal.portals), Callback = multi(cfg.portal, "portals") })
     portal:AddDropdown("JoinPortalOrder", { Text = "Portal Tier Order", Tooltip = "Tiered portals (Sky Portal) are opened lowest or highest tier first. Portals without a tier, like the secret Explosion Mage's Portal, always come first.", Values = { "Lowest Tier First", "Highest Tier First" }, Default = cfg.portal.order, Callback = set(cfg.portal, "order") })
-    portal:AddSlider("JoinPortalMin", { Text = "Lowest Tier", Tooltip = "Tiered portals below this tier are skipped.", Default = cfg.portal.min, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "min") })
-    portal:AddSlider("JoinPortalMax", { Text = "Highest Tier", Tooltip = "Tiered portals above this tier are skipped. Tier 3 / 4 / 5 / 6 / 8 Sky Portals have a difficulty scale of about 6 / 12 / 18 / 48 / 116.", Default = cfg.portal.max, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "max") })
+    portal:AddSlider("JoinPortalMin", { Text = "Lowest Tier", Suffix = " tier", Tooltip = "Tiered portals below this tier are skipped.", Default = cfg.portal.min, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "min") })
+    portal:AddSlider("JoinPortalMax", { Text = "Highest Tier", Suffix = " tier", Tooltip = "Tiered portals above this tier are skipped.", Default = cfg.portal.max, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "max") })
     -- One entry per modifier family (High Cost covers I to V), labelled with the tier I name from the game data.
     local famLabel, labels = {}, {}
     for id, m in Game.data("LevelModifiers") do
@@ -829,7 +900,7 @@ if Tabs then
         for l, on in v do if on and labelFam[l] then cfg.portal.skip[labelFam[l]] = true end end
         Core.save_config()
     end })
-    portal:AddSlider("JoinPortalHighFrom", { Text = "High Tier Team From", Tooltip = "Tiered portals at or above this tier load Portal Team (High Tier) from the Team Equipper box (the Vegito team, say). Below it the normal Portal Team, or your hotbar, is used.", Default = cfg.portal.highFrom, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "highFrom") })
+    portal:AddSlider("JoinPortalHighFrom", { Text = "High Tier Team From", Suffix = " tier", Tooltip = "Tiered portals at or above this tier load Portal Team (High Tier) from the Team Loadout box (the Vegito team, say). Below it the normal Portal Team, or your hotbar, is used.", Default = cfg.portal.highFrom, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "highFrom") })
 
     local daily = T:AddRightGroupbox("Daily Challenge Joiner", "calendar")
     daily:AddToggle("JoinDaily", { Text = "Auto Join Daily Challenge", Tooltip = "Solo, from the daily pad.", Default = cfg.daily.enable, Callback = set(cfg.daily, "enable") })

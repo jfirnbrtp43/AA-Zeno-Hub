@@ -281,7 +281,7 @@ local function canPlaceWall()
     local price = tonumber(w.wall_price)
     if not (cfg.buyWalls and w.free_wall and price) then return false end
     local res = LP:FindFirstChild("_stats") and LP._stats:FindFirstChild("resource")
-    return price <= cfg.buyMax and res ~= nil and res.Value >= price
+    return (cfg.buyMax <= 0 or price <= cfg.buyMax) and res ~= nil and res.Value >= price
 end
 local function replaceWalls()
     local a = workspace:FindFirstChild("_arena")
@@ -870,7 +870,7 @@ if T then
     g:AddToggle("StadiumOn", { Text = "Auto Play", Tooltip = "In the lobby it enters the mode below. In a Stadium match it places and upgrades your units around the enemy paths, starts the match, skips waves and replays. Only works in Heaven's Stadium.", Default = cfg.on, Callback = set("on") })
     g:AddDropdown("StadiumMode", { Text = "Mode", Tooltip = "Fight replays a floor you cleared and loses no HP. Climb plays your next floor: a win moves you up, a loss costs HP and a floor. Host Survival starts a Survival run alone (1 Host Key each). Join Survival joins other players' Survival lobbies (free, never spends a Host Key). Group Survival plays Survival with the Group names below, one host at a time.", Values = { "Fight", "Climb", "Host Survival", "Join Survival", "Group Survival" }, Default = cfg.mode, Callback = function(v) set("mode")(v) showMode() end })
     highest = g:AddToggle("StadiumHighest", { Text = "Highest Floor", Tooltip = "Fight: your best cleared floor. Climb: your next floor. Off uses the floor below.", Default = cfg.highest, Callback = set("highest") })
-    floor = g:AddSlider("StadiumFloor", { Text = "Floor", Default = cfg.floor, Min = 1, Max = 200, Rounding = 0, Callback = set("floor") })
+    floor = g:AddSlider("StadiumFloor", { Text = "Floor", Suffix = " floor", Default = cfg.floor, Min = 1, Max = 200, Rounding = 0, Callback = set("floor") })
     -- players in this server plus the ones already picked (a friend may be loading in)
     local function groupValues()
         local t, seen = {}, {}
@@ -904,17 +904,17 @@ if T then
     m:AddToggle("StadiumHeal", { Text = "Auto Heal (Texture Gum)", Tooltip = "Uses Texture Gum automatically in the lobby (before entering) or before Wave 1 / after a match when your Stadium HP is below max.", Default = cfg.heal, Callback = set("heal") })
     m:AddToggle("StadiumMoves", { Text = "Use Moves", Tooltip = "Moves a unit that reaches much less of the enemy path than it would at the busiest entry (after walls or new doors change the paths).", Default = cfg.moves, Callback = set("moves") })
     m:AddToggle("StadiumBoosts", { Text = "Use Boosts", Tooltip = "At the results screen: on uses your Candy Buckets and Fortune Teacups (up to the game's limit each), off picks Don't Use. One of the two has to be picked before the next floor.", Default = cfg.boosts, Callback = set("boosts") })
-    m:AddSlider("StadiumHordeWave", { Text = "Stop Auto Hordes at Wave", Tooltip = "0 = leave the game's Auto Hordes alone. Otherwise Auto Hordes is Yes before this wave and switches to the choice below from it (every run starts on Yes again).", Default = cfg.hordeWave, Min = 0, Max = 100, Rounding = 0, Callback = function(v) set("hordeWave")(v) if hordeThen then hordeThen:SetVisible(v > 0) end end })
+    m:AddSlider("StadiumHordeWave", { Text = "Stop Auto Hordes", Tooltip = "Switches Auto Hordes to the choice below from this wave on. 0 = off, leaves the game's setting alone.", Default = cfg.hordeWave, Min = 0, Max = 100, Rounding = 0, Suffix = " wave", Callback = function(v) set("hordeWave")(v) if hordeThen then hordeThen:SetVisible(v > 0) end end })
     hordeThen = m:AddDropdown("StadiumHordeThen", { Text = "Then Auto Hordes", Values = { "No", "Ask" }, Default = cfg.hordeThen, Callback = set("hordeThen") })
     hordeThen:SetVisible((cfg.hordeWave or 0) > 0)
 
     local w = T:AddLeftGroupbox("Survival Walls", "brick-wall")
     w:AddToggle("StadiumFunnel", { Text = "Auto Walls (Funnel)", Tooltip = "Survival only: places your walls so the enemies come into the base through as few gaps as possible, on longer paths, and your units group at that gap. Planned again when new doors open.", Default = cfg.funnel, Callback = set("funnel") })
     w:AddToggle("StadiumWalls", { Text = "Replace Broken Walls", Tooltip = "Survival only: puts a wall back where one was destroyed, while you have walls left.", Default = cfg.walls, Callback = set("walls") })
-    w:AddToggle("StadiumRepairWalls", { Text = "Repair Damaged Walls", Tooltip = "Survival only: repairs damaged walls (0 < HP < max) before they break.", Default = cfg.repairWalls, Callback = set("repairWalls") })
-    w:AddSlider("StadiumWallReserve", { Text = "Reserve Walls for Repairs", Tooltip = "Keeps this many free walls in reserve when Auto Walls (Funnel) plans, so you have walls left for repairs or replacements.", Default = cfg.wallReserve, Min = 0, Max = 4, Rounding = 0, Callback = set("wallReserve") })
-    w:AddToggle("StadiumBuyWalls", { Text = "Buy Walls to Replace", Tooltip = "When your free walls are used up, Replace Broken Walls buys the next wall with match money (the game's price: 2,500, then 1.5 times more each).", Default = cfg.buyWalls, Callback = function(v) set("buyWalls")(v) if buyMax then buyMax:SetVisible(v) end end })
-    buyMax = w:AddSlider("StadiumBuyMax", { Text = "Max Wall Price", Tooltip = "No wall is bought above this price.", Default = cfg.buyMax, Min = 2500, Max = 100000, Rounding = 0, Callback = set("buyMax") })
+    w:AddToggle("StadiumRepairWalls", { Text = "Repair Damaged Walls", Tooltip = "Survival only: repairs damaged walls before they break.", Default = cfg.repairWalls, Callback = set("repairWalls") })
+    w:AddSlider("StadiumWallReserve", { Text = "Reserve Walls for Repairs", Tooltip = "Free walls Auto Walls keeps back for repairs. 0 = off.", Default = cfg.wallReserve, Min = 0, Max = 4, Rounding = 0, Suffix = " walls", Callback = set("wallReserve") })
+    w:AddToggle("StadiumBuyWalls", { Text = "Buy Walls to Replace", Tooltip = "When your free walls are used up, Replace Broken Walls buys the next wall with match money (the game's price rises with each wall).", Default = cfg.buyWalls, Callback = function(v) set("buyWalls")(v) if buyMax then buyMax:SetVisible(v) end end })
+    buyMax = w:AddSlider("StadiumBuyMax", { Text = "Max Wall Price", Tooltip = "No wall is bought above this price. 0 = no limit.", Default = cfg.buyMax, Min = 0, Max = 100000, Rounding = 0, Suffix = " money", Callback = set("buyMax") })
     buyMax:SetVisible(cfg.buyWalls)
 
     -- Own copy of Auto Play's unit settings (cfg.unit_stadium in the Auto Play config): used only in Stadium matches, the Auto Play tab keeps its own.
@@ -927,7 +927,7 @@ if T then
         Core.save_config()
         if AP and AP.refreshLists then AP.refreshLists() end
     end })
-    box:AddSlider("StadiumRing", { Text = "Distance From Base", Tooltip = "0 = right alongside the base circle. Otherwise how many studs from the base the unit groups stand, on the enemy paths. Farm units stand on the side away from the paths.", Default = cfg.ring, Min = 0, Max = 60, Rounding = 0, Callback = set("ring") })
+    box:AddSlider("StadiumRing", { Text = "Distance From Base", Tooltip = "How far from the base your units stand. 0 = off, right beside the base.", Default = cfg.ring, Min = 0, Max = 60, Rounding = 0, Suffix = " studs", Callback = set("ring") })
     local sel, loading, sliders = 1, false, {}
     local function entry(create)
         local id = AP and AP.slotUnit(sel)
@@ -954,12 +954,12 @@ if T then
         loading = false
     end
     -- Same layout as the Auto Play tab: the hotbar portrait strip, then Caps / Waves tabs for the clicked unit, then the Place / Upgrade Order lists.
-    local units = T:AddRightGroupbox("Units", "users")
+    local units = T:AddRightGroupbox("Team", "users")
     if AP and AP.addStrip then AP.addStrip(units, "StadiumUnitStrip", function(i) sel = i refresh() end) end
     local function perUnit(tab, name)
         local f
         for _, x in FIELDS do if x[1] == name then f = x end end
-        sliders[name] = tab:AddSlider("Stadium_" .. name, { Text = f[2], Tooltip = f[5], Default = 0, Min = f[3], Max = f[4], Rounding = 0, Callback = function(v)
+        sliders[name] = tab:AddSlider("Stadium_" .. name, { Text = f[2], Tooltip = f[5], Default = 0, Min = f[3], Max = f[4], Rounding = 0, Suffix = (name == "wave" or name == "uwave") and " wave" or nil, Callback = function(v)
             if loading then return end
             local e, st, id = entry(true)
             if not e then return end
@@ -983,14 +983,17 @@ if T then
     if AP and AP.addOrderList then
         local SV = AP.stadiumView
         local function sync() pcall(refresh) end
-        AP.addOrderList(T:AddRightGroupbox("Place Order", "list-ordered"), "Stadium_order_list", {
+        local function capped(gb) gb.MaxHeight = 260 return gb end -- scrolls inside the box instead of burying what is below
+        local placeBox = capped(T:AddRightGroupbox("Place Order", "list-ordered"))
+        local upBox = capped(T:AddRightGroupbox("Upgrade Order", "arrow-up-narrow-wide"))
+        AP.addOrderList(placeBox, "Stadium_order_list", {
             field = "order", V = SV, hint = "Script = hotbar order. Custom = your order, kept per unit; the first unit takes the first entry. Skip leaves the unit out.",
             isCustom = function() return cfg.place_custom end,
             setCustom = function(v) cfg.place_custom = v Core.save_config() end,
             skipped = function(slot) return SV.limit[slot] == -1 end,
             toggle = function(slot) SV.limit[slot] = SV.limit[slot] == -1 and 0 or -1 Core.save_config() sync() end,
         })
-        AP.addOrderList(T:AddRightGroupbox("Upgrade Order", "arrow-up-narrow-wide"), "Stadium_uorder_list", {
+        AP.addOrderList(upBox, "Stadium_uorder_list", {
             field = "uorder", V = SV, hint = "Script = the Upgrade Method decides. Custom = your order, kept per unit. Skip never upgrades the unit.",
             extra = function(b)
                 b:AddToggle("StadiumUpgradeOne", { Text = "One at a time", Default = cfg.upgrade_one, Callback = set("upgrade_one"),
@@ -1005,6 +1008,7 @@ if T then
             toggle = function(slot) SV.ulimit[slot] = SV.ulimit[slot] == -2 and 0 or -2 Core.save_config() sync() end,
         })
         AP.refreshLists()
+        pcall(function() placeBox:Resize() upBox:Resize() end)
     end
     task.spawn(function() -- refresh only when the team changes, so a slider being dragged is not reset
         local last

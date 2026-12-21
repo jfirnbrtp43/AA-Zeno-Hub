@@ -67,6 +67,7 @@ local C = THEMES[themeName]
 
 -- Verified native AA icon asset IDs (from PlayerGui.LeftUI_test.Buttons & items, 2026-12-16)
 local TAB_ICONS = {
+    ["Plan"]         = "rbxassetid://100082807370629", -- List (same asset as Macro)
     ["Stadium"]      = "rbxassetid://85224815436524", -- Stadium Shop / Arena
     ["Auto Play"]    = "rbxassetid://82634775887645", -- Play
     ["Macro"]        = "rbxassetid://100082807370629", -- List
@@ -83,12 +84,12 @@ local TAB_ICONS = {
     ["Info"]         = "rbxassetid://110817000724077", -- Search/Info
     ["Settings"]     = "rbxassetid://85179001780358", -- Settings/Lock
 }
--- Sidebar grouping: PLAY / EVENTS / HUB (LayoutOrder keeps tabs cleanly grouped without changing ui.lua)
+-- Sidebar grouping: DAILY / EVENTS AND MODES / HUB (LayoutOrder keeps tabs cleanly grouped without changing ui.lua).
+-- A tab that does not exist yet (Plan) just never shows; its slot is ready.
 local TAB_ORDER = {
-    ["Stadium"] = 11, ["Auto Play"] = 12, ["Macro"] = 13, ["Dungeon"] = 14,
-    ["Summer"] = 21, ["Misty"] = 22, ["Halloween"] = 23,
-    ["Lobby"] = 31, ["Joiner"] = 32, ["Units"] = 33, ["Game"] = 34, ["Webhook"] = 35,
-    ["Misc"] = 36, ["Info"] = 37, ["Settings"] = 38,
+    ["Plan"] = 11, ["Auto Play"] = 12, ["Units"] = 13, ["Game"] = 14, ["Lobby"] = 15, ["Joiner"] = 16,
+    ["Dungeon"] = 21, ["Summer"] = 22, ["Misty"] = 23, ["Halloween"] = 24, ["Stadium"] = 25,
+    ["Macro"] = 31, ["Webhook"] = 32, ["Misc"] = 33, ["Info"] = 34, ["Settings"] = 35,
 }
 
 local Library = { Options = {}, Toggles = {}, Unloaded = false, IsMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled, Native = true }
@@ -287,7 +288,7 @@ local sidebar = new("ScrollingFrame", { Name = "Tabs", BackgroundColor3 = C.side
 corner(sidebar, 10) stroke(sidebar, Color3.new(0, 0, 0), 2)
 new("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
 new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, sidebar)
-for _, grp in { { 10, "PLAY" }, { 20, "EVENTS" }, { 30, "HUB" } } do
+for _, grp in { { 10, "DAILY" }, { 20, "EVENTS AND MODES" }, { 30, "HUB" } } do
     local hdr = label(sidebar, { LayoutOrder = grp[1], Size = UDim2.new(1, 0, 0, 16), Text = grp[2], TextSize = 11, TextColor3 = C.pLine, TextXAlignment = Enum.TextXAlignment.Left })
     new("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, grp[1] > 10 and 3 or 0) }, hdr)
 end

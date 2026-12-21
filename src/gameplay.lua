@@ -1,4 +1,4 @@
--- Game tab: Auto Sell Unit / Auto Sell Farm, Auto Leave, Performance (Performance Mode, Black Screen), Place Anywhere.
+-- Game tab: Auto Sell Unit / Auto Sell Farm, Auto Leave, Auto Modifier, Performance (Performance Mode, Black Screen); Place Anywhere is always on.
 -- Options live in Core.config.game (hub.json) so they apply after every teleport.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
@@ -12,13 +12,19 @@ local cfg = Core.config.game or {}
 cfg.pause_auto_upgrade = nil -- a toggle of 2026-11-22 that touched the game's own Auto Upgrade; removed (user: leave it alone)
 Core.config.game = cfg
 local defaults = {
-    sell = { enable = false, wave = 0, types = {} },
-    sell_farm = { enable = false, wave = 0, types = {} },
+    sell = { enable = false, wave = 0, last = false, types = {} },
+    sell_farm = { enable = false, wave = 0, last = false, types = {} },
     leave = { enable = false, wave = 0 },
-    black_screen = false, performance_mode = false, place_anywhere = true, freeze_anim = false,
+    black_screen = false, performance_mode = false, freeze_anim = false,
     modifier = { enable = false, rank = {}, cap = {} },
 }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
+cfg.place_anywhere = nil -- always on now (kill switch: Core.config.advanced.placeanywhere)
+-- Wave 0 used to mean "the last wave": old saves keep that through the new Sell at Last Wave toggle (slider 0 = off).
+for _, o in { cfg.sell, cfg.sell_farm } do
+    if o.last == nil then o.last = o.wave == 0 end
+end
+cfg.modifier.off = cfg.modifier.off or {}
 -- Delete Map and Boost FPS were removed 2026-11-10 (Performance Mode does both): whoever had one on keeps the effect through Performance Mode.
 if cfg.delete_map or cfg.boost_fps then cfg.performance_mode = true Core.save_config() end
 cfg.delete_map, cfg.boost_fps = nil, nil
@@ -47,6 +53,13 @@ local CARDS = { "Yen I", "Yen II", "Yen III", "Active Cooldown I", "Active Coold
 for i, c in CARDS do
     if cfg.modifier.rank[c] == nil then cfg.modifier.rank[c] = i end
     if cfg.modifier.cap[c] == nil then cfg.modifier.cap[c] = 0 end
+end
+-- Same cards grouped by kind, for the Allowed Modifiers list.
+local CARDS_BY_CATEGORY = {}
+for _, pre in { "Yen", "Cooldown", "Active Cooldown", "Boss Damage", "Attack", "Double Attack", "Range", "Random Blessings", "Random Curses", "Enemy ", "Explosive", "New Path" } do
+    for _, c in CARDS do
+        if c:sub(1, #pre) == pre and not table.find(CARDS_BY_CATEGORY, c) then table.insert(CARDS_BY_CATEGORY, c) end
+    end
 end
 local function alive() return env.ZenoHub == Hub end
 
@@ -232,22 +245,34 @@ if Tabs then
     local T = Tabs.Game
 
     local sell = T:AddLeftGroupbox("Auto Sell", "badge-dollar-sign")
-    sell:AddToggle("SellUnit", { Text = "Auto Sell Unit", Tooltip = "Sells every unit you have placed in this match at the wave below (your collection is not touched). Unsellable units (Bulby) are skipped.", Default = cfg.sell.enable, Callback = set(cfg.sell, "enable") })
-    sell:AddSlider("SellUnitWave", { Text = "Sell at Wave", Tooltip = "0 = the stage's last wave; stages with no last wave are skipped.", Default = cfg.sell.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.sell, "wave") })
+    sell:AddToggle("SellUnit", { Text = "Sell Units in Match", Tooltip = "Sells the units you placed in the current match; your collection is not touched.", Default = cfg.sell.enable, Callback = set(cfg.sell, "enable") })
+    sell:AddSlider("SellUnitWave", { Text = "Sell Units at", Suffix = " wave", Tooltip = "Sells at this wave. 0 = off.", Default = cfg.sell.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.sell, "wave") })
+    sell:AddToggle("SellUnitLast", { Text = "Sell at Last Wave", Tooltip = "Also sells at the stage's last wave. Infinite stages have none.", Default = cfg.sell.last, Callback = set(cfg.sell, "last") })
     sell:AddDropdown("SellUnitTypes", { Text = "Select Stage Type", Tooltip = "None selected = every stage type.", Values = Game.STAGE_TYPES, Multi = true, Default = Core.keys(cfg.sell.types), Callback = set(cfg.sell, "types") })
     sell:AddDivider()
-    sell:AddToggle("SellFarm", { Text = "Auto Sell Farm", Tooltip = "Sells your placed farm (money) units at the wave below. Your collection is not touched. Unsellable units are skipped.", Default = cfg.sell_farm.enable, Callback = set(cfg.sell_farm, "enable") })
-    sell:AddSlider("SellFarmWave", { Text = "Sell at Wave", Tooltip = "0 = the stage's last wave.", Default = cfg.sell_farm.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.sell_farm, "wave") })
+    sell:AddToggle("SellFarm", { Text = "Sell Farms in Match", Tooltip = "Sells the farm units you placed in the current match; your collection is not touched.", Default = cfg.sell_farm.enable, Callback = set(cfg.sell_farm, "enable") })
+    sell:AddSlider("SellFarmWave", { Text = "Sell Farms at", Suffix = " wave", Tooltip = "Sells at this wave. 0 = off.", Default = cfg.sell_farm.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.sell_farm, "wave") })
+    sell:AddToggle("SellFarmLast", { Text = "Sell at Last Wave", Tooltip = "Also sells at the stage's last wave. Infinite stages have none.", Default = cfg.sell_farm.last, Callback = set(cfg.sell_farm, "last") })
     sell:AddDropdown("SellFarmTypes", { Text = "Select Stage Type", Tooltip = "None selected = every stage type.", Values = Game.STAGE_TYPES, Multi = true, Default = Core.keys(cfg.sell_farm.types), Callback = set(cfg.sell_farm, "types") })
 
     local leave = T:AddLeftGroupbox("Auto Leave", "log-out")
     leave:AddToggle("AutoLeave", { Text = "Auto Leave", Tooltip = "Return to the lobby at the wave below, after that wave's sales.", Default = cfg.leave.enable, Callback = set(cfg.leave, "enable") })
-    leave:AddSlider("AutoLeaveWave", { Text = "Leave at Wave", Tooltip = "0 = never leave.", Default = cfg.leave.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.leave, "wave") })
+    leave:AddSlider("AutoLeaveWave", { Text = "Leave at", Suffix = " wave", Tooltip = "0 = off.", Default = cfg.leave.wave, Min = 0, Max = 100, Rounding = 0, Callback = set(cfg.leave, "wave") })
 
     local mod = T:AddRightGroupbox("Auto Modifier", "layers")
     mod:AddToggle("ModAuto", { Text = "Auto Select Modifier", Tooltip = "Pick the offered modifier with the best priority (lowest number) that is under its cap.", Default = cfg.modifier.enable, Callback = set(cfg.modifier, "enable") })
+    -- Allowed cards: a searchable list in category order; a card left out is picked only when nothing else is offered.
+    local allowed = {}
+    for _, c in CARDS do if not cfg.modifier.off[c] then allowed[c] = true end end
+    local function setAllowed(map)
+        for _, c in CARDS do cfg.modifier.off[c] = not map[c] or nil end
+        Core.save_config()
+    end
+    local allowDD = mod:AddDropdown("ModAllowed", { Text = "Allowed Modifiers", Tooltip = "Search and tick the modifiers the script may pick.", Values = CARDS_BY_CATEGORY, Multi = true, Searchable = true, Default = allowed, Callback = setAllowed })
+    mod:AddButton("All On", function() local m = {} for _, c in CARDS do m[c] = true end allowDD:SetValue(m) end)
+    mod:AddButton("None", function() allowDD:SetValue({}) end)
     local prio = T:AddRightGroupbox("Modifier Priority", "list-ordered")
-    prio:AddLabel("Top card is picked first. - N + = most picks per run (0 = no limit). Type a number or use the arrows (Shift = 5, Ctrl = top or bottom).", true)
+    prio:AddLabel("Top card is picked first; the number is the most picks per run.", true)
     local CARD_ICONS = { { "Yen", "coins" }, { "Active Cooldown", "timer-reset" }, { "Cooldown", "timer" }, { "Boss", "skull" }, { "Blessings", "sparkles" }, { "Shield", "shield" },
         { "Explosive", "bomb" }, { "Curses", "ghost" }, { "Health", "heart" }, { "Speed", "gauge" }, { "Regen", "heart-pulse" }, { "Double", "zap" }, { "Attack", "swords" },
         { "Range", "crosshair" }, { "New Path", "route" } }
@@ -281,9 +306,6 @@ if Tabs then
     perf:AddToggle("PerfBlackScreen", { Text = "Black Screen (right-click shows the game)", Tooltip = "Match only. Turns 3D rendering off to save power. While it is on, right-click to bring the picture back or hide it again.", Default = cfg.black_screen, Callback = set(cfg, "black_screen", blackScreen) })
 
     perf:AddToggle("PerfFreezeAnim", { Text = "Freeze Unit Animations", Tooltip = "Match only. Stops the unit and enemy animations on your screen to save frames.", Default = cfg.freeze_anim, Callback = set(cfg, "freeze_anim") })
-
-    local place = T:AddLeftGroupbox("Placement (match only)", "map-pin")
-    place:AddToggle("PlaceAnywhere", { Text = "Place Anywhere", Tooltip = "Click-place units on the road and on top of other units. A click inside a copy of the same unit is moved 0.85 studs aside (the server refuses closer). Unit cap and money still apply.", Default = cfg.place_anywhere, Callback = set(cfg, "place_anywhere") })
 end
 -- Apply saved choices after a teleport (toggle callbacks do not fire for their Default).
 if cfg.performance_mode then omega(true) end
@@ -323,7 +345,7 @@ local okPlace, placement = pcall(Game.loader().load_client_service, script, "Pla
 if okPlace and placement then
     local origOnPlace = placement.on_place
     placement.on_place = function(...)
-        if cfg.place_anywhere and placement.equipped_unit_uuid and placement.p then
+        if (Core.config.advanced or {}).placeanywhere ~= false and placement.equipped_unit_uuid and placement.p then
             placement.can_place = true
             if typeof(placement.p) == "Vector3" then placement.p = nudge(placement.p, placement.equipped_unit_uuid) end
         end
@@ -334,14 +356,15 @@ end
 
 -- Sell / Leave ------------------------------------------------------------------------------------------
 local defs = Game.data("Units")
-local stageType = Game.stage(Game.loader().LevelData)
+local stageType -- read on first use: LevelData may not exist yet at load
+local function stageNow() if not stageType then local ok, v = pcall(function() return Game.stage(Game.loader().LevelData) end) stageType = ok and v or nil end return stageType end
 local waveVal, lastVal = workspace:WaitForChild("_wave_num"), workspace:WaitForChild("_is_last_wave")
 
 local function applies(opt)
-    return opt.enable and (not next(opt.types) or (stageType and opt.types[stageType]))
+    return opt.enable and (not next(opt.types) or (stageNow() and opt.types[stageNow()]))
 end
--- Wave 0 means the last wave, which needs _is_last_wave (infinite stages never set it).
-local function reached(wave) return (wave == 0 and lastVal.Value) or (wave > 0 and waveVal.Value >= wave) end
+-- "Last wave" needs _is_last_wave (infinite stages never set it); wave 0 = off.
+local function reached(o) return (o.last and lastVal.Value) or (o.wave > 0 and waveVal.Value >= o.wave) end
 
 local function sellAll(farmOnly)
     local n = 0
@@ -361,8 +384,8 @@ local done = {}
 Gameplay.done = done -- read by Auto Play: nothing is placed or upgraded once its units were sold
 local function check()
     if not alive() then return end
-    if applies(cfg.sell_farm) and not done.farm and reached(cfg.sell_farm.wave) then done.farm = true sellAll(true) end
-    if applies(cfg.sell) and not done.sell and reached(cfg.sell.wave) then done.sell = true sellAll(false) end
+    if applies(cfg.sell_farm) and not done.farm and reached(cfg.sell_farm) then done.farm = true sellAll(true) end
+    if applies(cfg.sell) and not done.sell and reached(cfg.sell) then done.sell = true sellAll(false) end
     if cfg.leave.enable and cfg.leave.wave > 0 and not done.leave and waveVal.Value >= cfg.leave.wave then
         done.leave = true
         Core.log("auto leave at wave", waveVal.Value)
@@ -420,7 +443,7 @@ table.insert(Hub.connections, game:GetService("ReplicatedStorage").endpoints.ser
     for slot, v in options do
         local c = cardOf(v.title)
         local cap = pilot and 0 or (cfg.modifier.cap[c] or 0) -- the Hunt autopilot has its own caps; a Game-tab cap would hide a card (a Star card too) from it
-        local rank = (cap > 0 and (picked[c] or 0) >= cap) and math.huge or (cfg.modifier.rank[c] or 1000)
+        local rank = (cap > 0 and (picked[c] or 0) >= cap) and math.huge or (cfg.modifier.off[c] and not pilot and 1e8) or (cfg.modifier.rank[c] or 1000)
         local pilotRank = rank ~= math.huge and Hub.Summer and Hub.Summer.cardRank(c, v) -- Summer autopilot: its own card order
         if pilotRank then rank = pilotRank end
         if rank ~= math.huge and rank > -1e8 and Hub.Summer and Hub.Summer.avoidCard(c) then rank = 1e9 end -- Summer autopilot: no regen cards without a bleed unit (not for a Star card)

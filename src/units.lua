@@ -163,7 +163,7 @@ end
 local function statusText(e)
     if e.status then return e.status, S.FontColor end
     if owned[e.id] then return "In your collection", S.AccentColor end
-    return "Not in your collection: no picture, its model is not loaded", S.FontColor
+    return "You don't own this unit yet. Picture unavailable.", S.FontColor
 end
 local function makeHero(e)
     local frame = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })

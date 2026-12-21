@@ -274,8 +274,16 @@ do
     local ok, k = pcall(function() return Hub.AutoPlay and Hub.AutoPlay.mapKey and Hub.AutoPlay.mapKey() end)
     startId = ok and k and idLabel[(tostring(k):gsub("%W", "_"))] and (tostring(k):gsub("%W", "_")) or nil
 end
-ui.drop = box:AddDropdown("MP_Map", { Text = "Map", Tooltip = "Maps this machine has saved (each one the first time Auto Play ran on it). Spots are per map, every mode that uses the map shares them.",
-    Values = labels, Default = startId and idLabel[startId] or nil, Callback = function(v) select(byLabel[v]) end })
+box:AddButton({ Text = "Use My Current Map", Tooltip = "Picks the map you are standing in.", Func = function()
+    local ok, k = pcall(function() return Hub.AutoPlay and Hub.AutoPlay.mapKey and Hub.AutoPlay.mapKey() end)
+    local id = ok and k and k ~= "-" and tostring(k):gsub("%W", "_") or nil
+    local l = id and idLabel[id]
+    if not l then return lib:Notify("Join a match first, or this map is not saved yet") end
+    ui.drop:SetValue(l)
+end })
+-- Searchable: the list filters by the typed text on the whole entry, which holds both the display name and the internal name.
+ui.drop = box:AddDropdown("MP_Map", { Text = "Map", Tooltip = "Search by display or internal name. Spots are per map and shared by every mode that uses it.",
+    Values = labels, Searchable = true, Default = startId and idLabel[startId] or nil, Callback = function(v) select(byLabel[v]) end })
 box:AddLabel("Pick a unit, then click the map once: all its copies are placed there. Click the spot again to remove it. Zoom in for precision and drag to move the map. Grey dots are other units' spots.", true)
 
 local slotRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
@@ -346,7 +354,7 @@ end)
 box:AddUIPassthrough("MP_Plot", { Instance = holder, Height = 340 })
 box:AddSlider("MP_Zoom", { Text = "Zoom", Tooltip = "Zoom the map; drag it to move around.", Default = 1, Min = 1, Max = 10, Rounding = 1, Suffix = "x", Callback = function(v) view.z = v ui.applyView() end })
 ui.status = box:AddLabel("-", true)
-box:AddLabel("Colours: green = ground any unit can stand on (the game's own placement rule), brown = hill ground (hill units), purple = ground hidden under scenery (not usable), dark = nothing placeable found, or outside the scan (48 studs around the route). White dots = the enemy route, S = spawn, B = your base.", true)
+box:AddLabel("Green = ground, brown = hill, purple = blocked, white dots = enemy route.", true)
 
 box:AddButton({ Text = "Clear This Unit's Spot", Func = function()
     local id = unitOf(sel)

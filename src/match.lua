@@ -1,4 +1,4 @@
--- Match flow (Auto tab): auto vote start, auto wave skip, next / replay / lobby after game_finished, anti-AFK.
+-- Match flow (Game tab): auto vote start, auto wave skip, next / replay / lobby after game_finished, anti-AFK.
 -- Options live in Core.config.auto (hub.json) so they survive every teleport without a SaveManager config.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
@@ -9,7 +9,8 @@ local env = getgenv()
 local cfg = Core.config.auto or {}
 Core.config.auto = cfg
 cfg.finish = nil -- replaced by the next/replay/lobby toggles
-local defaults = { vote_start = false, wave_skip = false, skip_stop = 0, skip_types = {}, next = false, replay = false, lobby = false, finish_delay = 3, anti_afk = true, load_failsafe = true, load_timeout = 60, vote_lose = false, lose_hp = 30, lose_wave = 1 }
+cfg.vote_start = nil -- no toggle any more: always on (Core.config.advanced.votestart = false is the kill switch)
+local defaults = { wave_skip = false, skip_stop = 0, skip_types = {}, next = false, replay = false, lobby = false, finish_delay = 3, anti_afk = true, load_failsafe = true, load_timeout = 60, vote_lose = false, lose_hp = 30, lose_wave = 1 }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 
 local function alive() return env.ZenoHub == Hub end
@@ -26,28 +27,29 @@ local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
     local function set(key) return function(v) cfg[key] = v Core.save_config() end end
     local play = Tabs.Game:AddLeftGroupbox("Gameplay", "gamepad-2")
-    play:AddToggle("AutoVoteStart", { Text = "Auto Vote Start", Default = cfg.vote_start, Callback = set("vote_start") })
     local loseHp, loseWave
     local function showLose(on) if loseHp then loseHp:SetVisible(on) loseWave:SetVisible(on) end end
-    play:AddToggle("AutoVoteLose", { Text = "Auto Vote to Lose", Tooltip = "Ends a match that is clearly lost: votes to lose once the base HP is under the limit and still dropping. Never in dungeons (a lost room costs a life).", Default = cfg.vote_lose, Callback = function(v) cfg.vote_lose = v Core.save_config() showLose(v) end })
-    loseHp = play:AddSlider("LoseHp", { Text = "Vote when Base HP under (%)", Default = cfg.lose_hp, Min = 5, Max = 80, Rounding = 0, Callback = set("lose_hp") })
-    loseWave = play:AddSlider("LoseWave", { Text = "Not before Wave", Default = cfg.lose_wave, Min = 1, Max = 100, Rounding = 0, Callback = set("lose_wave") })
+    play:AddToggle("AutoVoteLose", { Text = "Auto Vote to Lose", Tooltip = "Votes to lose a match that is clearly lost. Skipped where a loss forfeits rewards (Cycle, Relic, Takedown, Stadium, Summer Hunt, Dungeon).", Default = cfg.vote_lose, Callback = function(v) cfg.vote_lose = v Core.save_config() showLose(v) end })
+    loseHp = play:AddSlider("LoseHp", { Text = "Vote when Base HP under", Default = cfg.lose_hp, Min = 5, Max = 80, Rounding = 0, Suffix = "%", Callback = set("lose_hp") })
+    loseWave = play:AddSlider("LoseWave", { Text = "Not before Wave", Suffix = " wave", Default = cfg.lose_wave, Min = 1, Max = 100, Rounding = 0, Callback = set("lose_wave") })
     showLose(cfg.vote_lose)
     local skip = Tabs.Game:AddLeftGroupbox("Auto Skip Wave", "fast-forward")
     skip:AddToggle("AutoWaveSkip", { Text = "Auto Skip Wave", Tooltip = "Turns on the game's own Auto Skip Wave setting and votes skip.", Default = cfg.wave_skip, Callback = set("wave_skip") })
-    skip:AddSlider("AutoSkipStop", { Text = "Stop Skip at Wave", Tooltip = "Turn Auto Skip off from this wave on. 0 = never stop. Only in the stage types below.", Default = cfg.skip_stop, Min = 0, Max = 100, Rounding = 0, Callback = set("skip_stop") })
-    skip:AddDropdown("AutoSkipTypes", { Text = "Select Stage Type", Tooltip = "Where Stop Skip at Wave applies; other types keep skipping.", Values = (function() local v = table.clone(Game.STAGE_TYPES) table.insert(v, "Tournament") return v end)(), Multi = true, Default = Core.keys(cfg.skip_types), Callback = set("skip_types") })
+    skip:AddSlider("AutoSkipStop", { Text = "Stop Skip at Wave", Tooltip = "Turns Auto Skip off from this wave on. 0 = off.", Default = cfg.skip_stop, Min = 0, Max = 100, Rounding = 0, Callback = set("skip_stop") })
+    skip:AddDropdown("AutoSkipTypes", { Text = "Select Stage Type", Tooltip = "Where Stop Skip at Wave applies. None selected = every stage.", Values = (function() local v = table.clone(Game.STAGE_TYPES) table.insert(v, "Tournament") return v end)(), Multi = true, Default = Core.keys(cfg.skip_types), Callback = set("skip_types") })
     local fin = Tabs.Game:AddRightGroupbox("Game Finished", "flag")
-    fin:AddLabel("First available of Next, Replay, Lobby. A Dungeon run, Relic Farm, Summer Hunt or banner teleport can override it.", true)
+    fin:AddLabel("Returns to the lobby unless Next or Replay is on. Cycle, Takedown, Stadium, Summer Hunt, Relic Farm, Dungeon, a party follower and Misty Village take over when active.", true)
     fin:AddToggle("AutoNext", { Text = "Auto Next", Default = cfg.next, Callback = set("next") })
     fin:AddToggle("AutoReplay", { Text = "Auto Replay", Default = cfg.replay, Callback = set("replay") })
     fin:AddToggle("AutoLobby", { Text = "Auto Return Lobby", Default = cfg.lobby, Callback = set("lobby") })
-    fin:AddSlider("AutoFinishDelay", { Text = "Delay (s)", Default = cfg.finish_delay, Min = 0, Max = 30, Rounding = 0, Callback = set("finish_delay") })
+    fin:AddSlider("AutoFinishDelay", { Text = "Delay", Default = cfg.finish_delay, Min = 0, Max = 30, Rounding = 0, Suffix = " s", Callback = set("finish_delay") })
     local secure = Tabs.Misc:AddLeftGroupbox("Secure", "shield")
     Hub.SecureBox = secure -- src/misc.lua adds Walk To Units here
     secure:AddToggle("AntiAfk", { Text = "Anti-AFK", Default = cfg.anti_afk, Callback = set("anti_afk") })
-    secure:AddToggle("LoadFailsafe", { Text = "Loading Failsafe", Tooltip = "If the game's loading screen stays up for the time below, teleport to the lobby.", Default = cfg.load_failsafe, Callback = set("load_failsafe") })
-    secure:AddSlider("LoadTimeout", { Text = "Loading Timeout (s)", Default = cfg.load_timeout, Min = 30, Max = 300, Rounding = 0, Callback = set("load_timeout") })
+    local fsBox = Tabs.Settings and (Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy")) or secure
+    Hub.FailsafeBox = fsBox -- src/misc.lua (Auto Rejoin) and src/watchdog.lua (Stall Watchdog) add theirs here
+    fsBox:AddToggle("LoadFailsafe", { Text = "Loading Failsafe", Tooltip = "If the game's loading screen stays up for the time below, teleport to the lobby.", Default = cfg.load_failsafe, Callback = set("load_failsafe") })
+    fsBox:AddSlider("LoadTimeout", { Text = "Loading Timeout", Default = cfg.load_timeout, Min = 30, Max = 300, Rounding = 0, Suffix = " s", Callback = set("load_timeout") })
 end
 
 -- Loading failsafe: the game's own PlayerGui.Loading screen stuck up means the teleport or spawn hung (seen
@@ -103,14 +105,14 @@ local function can_replay(victory)
     local L = Game.loader()
     local ld = L.LevelData
     -- shortcut: portals, contracts, dungeons and infinite tower need a pick UI; skipped until their own chats.
-    if ld._is_map_or_portal_level or ld._event_contract or ld._dungeon or ld._gamemode == "infinite_tower" then return false end
+    if ld._is_map_or_portal_level or ld._dungeon or ld._gamemode == "infinite_tower" then return false end
     if ld._is_actual_storymode and victory then return true end
     return Game.data("GameplaySettings").REPLAY_GAMEMODES[ld._gamemode]
         or L.load_core_service(script, "LevelServiceCore").level_can_replay(ld, victory)
 end
 
 -- Ordered list of finish calls that are enabled and available; each is a fallback for the one before.
-function Match.finish_chain(victory)
+local function build_chain(victory)
     -- Lobby tab: a selected summon target just became featured, so skip replay / next and go summon.
     if Hub.Lobby then
         local ok, want = pcall(Hub.Lobby.want_lobby)
@@ -163,8 +165,15 @@ function Match.finish_chain(victory)
         local ok, uuid = pcall(Hub.Joiner.next_portal)
         if ok and uuid then table.insert(chain, { "set_game_finished_vote", "replay", { item_uuid = uuid } }) end
     end
-    if cfg.lobby then table.insert(chain, { "teleport_back_to_lobby" }) end
+    -- Lobby is the default: when Auto Return Lobby is on, or nothing above applied (no Next / Replay on, or none available), so a match never sits on the results screen.
+    if cfg.lobby or #chain == 0 then table.insert(chain, { "teleport_back_to_lobby" }) end
     return chain
+end
+function Match.finish_chain(victory)
+    local ok, chain = pcall(build_chain, victory)
+    if ok then return chain end
+    Core.log("ERROR finish chain, going back to the lobby:", chain)
+    return { { "teleport_back_to_lobby" } }
 end
 
 local s2c = game:GetService("ReplicatedStorage"):WaitForChild("endpoints"):WaitForChild("server_to_client")
@@ -209,18 +218,23 @@ end))
 
 -- Auto Skip: the game's own setting does the voting (it kept voting with our votes off), so the stop wave
 -- turns that setting off for the rest of the match; it is turned back on at the next match load.
-local stageType = Game.stage(Game.loader().LevelData)
--- LevelData can still be nil right after a teleport (a dungeon room: the module crashed here and vote start, skip and the finish chain never ran)
+-- LevelData can still be nil right after a teleport (a dungeon room: the module crashed here and vote start, skip and the finish chain never ran), so it is read lazily.
 local function tournament() local ld = Game.loader().LevelData return ld ~= nil and ld._tournament ~= nil end
+local function stageNow() local ok, t = pcall(function() return Game.stage(Game.loader().LevelData) end) return ok and t or nil end
+local function anyTicked() for _, v in cfg.skip_types do if v then return true end end return false end
 if cfg.skip_stop > 0 then -- one line per match, so a stop that never fires can be traced (user, 2026-11-29: tournaments)
-    Core.log("auto skip stop: type", stageType, "ticked", tostring(cfg.skip_types[stageType] == true), "tournament", tostring(tournament()),
-        "ticked", tostring(cfg.skip_types.Tournament == true), "stop wave", cfg.skip_stop, "auto skip on", tostring(cfg.wave_skip))
+    task.delay(10, function()
+        Core.log("auto skip stop: type", tostring(stageNow()), "ticked", tostring(anyTicked()), "tournament", tostring(pcall(tournament) and tournament()),
+            "stop wave", cfg.skip_stop, "auto skip on", tostring(cfg.wave_skip))
+    end)
 end
 local function skipStopped()
+    if cfg.skip_stop <= 0 or workspace._wave_num.Value < cfg.skip_stop then return false end
+    if not anyTicked() then return true end -- no stage type ticked = every stage
     -- Tournament (user, 2026-11-29): the game flags it with LevelData._tournament; Game.stage keeps its world's type, so macros and Auto Play
     -- settings saved for those stages still match, and the tick is checked here on its own.
-    local typed = stageType and cfg.skip_types[stageType] or (cfg.skip_types.Tournament and tournament())
-    return cfg.skip_stop > 0 and typed and workspace._wave_num.Value >= cfg.skip_stop
+    local st = stageNow()
+    return (st and cfg.skip_types[st]) or (cfg.skip_types.Tournament and tournament()) or false
 end
 -- The profile is not readable in a match, so remember what this match already sent.
 local sentSkip
@@ -269,17 +283,21 @@ table.insert(Hub.connections, s2c:WaitForChild("start_vote_wave_skip").OnClientE
     if skipOn() and not skipStopped() then call("vote_wave_skip") end
 end))
 
--- Vote start: story auto-starts; other modes wait in "Vote start" until someone votes.
+-- Vote start: story auto-starts; other modes wait in "Vote start" until someone votes. Always on (Core.config.advanced.votestart = false turns it off).
 -- The server errors on votes sent in the first seconds after load, so keep retrying until voting ends.
+local function voteStartOn() local a = Core.config.advanced return not (type(a) == "table" and a.votestart == false) end
 task.spawn(function()
     local data = workspace:WaitForChild("_DATA", 30)
     local vf = data and data:WaitForChild("VoteStart", 10)
     vf = vf and vf:WaitForChild("VotingFinished", 10)
+    if not vf then Core.log("ERROR vote start: VoteStart.VotingFinished not found, auto vote start is off this match") end
+    local lastErr
     -- Keeps running after voting ends: a seamless replay resets VotingFinished in the same match.
     while alive() and vf do
-        if (cfg.vote_start or forced()) and not vf.Value then
+        if (voteStartOn() or forced()) and not vf.Value then
             if not (Hub.Stadium and Hub.Stadium.preStartBusy and Hub.Stadium.preStartBusy()) then
-                pcall(Game.invoke, "vote_start")
+                local ok, err = pcall(Game.invoke, "vote_start")
+                if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("vote start refused:", lastErr) end
             end
         end
         task.wait(2)
@@ -296,24 +314,34 @@ local function baseHp()
     local hum = fake and fake:FindFirstChildOfClass("Humanoid")
     if hum and hum.MaxHealth > 0 then return hum.Health / hum.MaxHealth * 100 end
 end
+-- A loss forfeits the rewards in these modes (the hub's own farms need the win), so the vote never fires there.
+local function forfeits()
+    if (Hub.Cycle and Hub.Cycle.active and Hub.Cycle.active()) or (Hub.Relics and Hub.Relics.want_lobby()) or (Hub.Takedown and Hub.Takedown.piloting())
+        or (Hub.Stadium and Hub.Stadium.piloting()) or (Hub.Summer and Hub.Summer.piloting()) then return true end
+    local ld = Game.loader().LevelData
+    return ld == nil or ld._dungeon ~= nil and ld._dungeon ~= false
+end
 task.spawn(function()
     local data = workspace:WaitForChild("_DATA", 30)
     local started, finished = data and data:WaitForChild("GameStarted", 10), data and data:WaitForChild("GameFinished", 10)
-    local samples, lastVote = {}, -math.huge
+    local samples, lastVote, lastErr = {}, -math.huge, nil
     while alive() and started and finished do
         task.wait(1)
-        local hp = baseHp()
-        if not hp then continue end
-        local now = os.clock()
-        table.insert(samples, { now, hp })
-        while now - samples[1][1] > 10 do table.remove(samples, 1) end
-        if cfg.vote_lose and not Game.loader().LevelData._dungeon and started.Value and not finished.Value
-            and hp > 0 and hp < cfg.lose_hp and workspace._wave_num.Value >= cfg.lose_wave
-            and samples[1][2] > hp and now - lastVote > 30 then
-            lastVote = now
-            Core.log("vote to lose: base", math.floor(hp), "% wave", workspace._wave_num.Value)
-            call("vote_lose_game", true)
-        end
+        local ok, err = pcall(function()
+            local hp = baseHp()
+            if not hp then return end
+            local now = os.clock()
+            table.insert(samples, { now, hp })
+            while now - samples[1][1] > 10 do table.remove(samples, 1) end
+            if cfg.vote_lose and started.Value and not finished.Value and not forfeits()
+                and hp > 0 and hp < cfg.lose_hp and workspace._wave_num.Value >= cfg.lose_wave
+                and samples[1][2] > hp and now - lastVote > 30 then
+                lastVote = now
+                Core.log("vote to lose: base", math.floor(hp), "% wave", workspace._wave_num.Value)
+                call("vote_lose_game", true)
+            end
+        end)
+        if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("ERROR vote to lose:", lastErr) end
     end
 end)
 

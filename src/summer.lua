@@ -21,7 +21,7 @@ if cfg.follow.enable == nil then cfg.follow.enable = true end
 cfg.follow.units = cfg.follow.units or 3 -- teammates' damage units to wait for
 cfg.follow.wave = cfg.follow.wave or 7 -- or this wave, whichever comes first
 cfg.shop = cfg.shop or { enable = false, keep = 2000 } -- Auto Summon Summer Banner: on / Summer Pearls to leave untouched (a first run keeps 2,000; an existing saved value is not touched)
-cfg.sellSkins = cfg.sellSkins or { enable = false, rarity = { Rare = true } } -- Auto Sell Skins: on / skin rarities to sell
+cfg.sellSkins = cfg.sellSkins or { enable = false, rarity = { Rare = true } } -- Sell Duplicate Skins: on / skin rarities to sell
 cfg.merchant = cfg.merchant or { enable = false, items = {}, known = {}, gemKeep = 5000 } -- Auto Buy Summer Merchant: on / item ids to buy / ids seen so far / gems never spent
 cfg.bingo = cfg.bingo or { enable = false } -- Auto Claim Summer Bingo
 cfg.portals = nil -- the Summer portal options moved into the Portal Joiner (Joiner tab): Joiner config portal = { order, min, max, lanes }
@@ -49,7 +49,7 @@ end
 local ORDER = { "clear", "rain", "underwater", "windy", "snow", "fire", "sandstorm", "mana", "downpour", "meteor_shower" }
 local WEATHERS = {}
 for _, id in ORDER do if Weather[id] then table.insert(WEATHERS, id) end end
-local function weatherName(id) return id == "default" and "Any weather (default)" or (Weather[id] and Weather[id].name) or id end
+local function weatherName(id) return id == "default" and "Default Team (all weathers)" or (Weather[id] and Weather[id].name) or id end
 
 -- Only Join on Starfall (CartiHub parity, 2026-11-17): Star Golems drop Broken Stars in Starfall weather. Starfall is the `meteor_shower` weather
 -- id (the event pad's default); its display name in the Weather data is UNVERIFIED. src/watchdog.lua reads this so the wait is not a stall.
@@ -648,7 +648,7 @@ end
 
 local ITEMS = Game.data("Items")
 -- Auto Sell Skins (user, 2026-11-02): the shared code in src/skins.lua, this event's set summer2.
-function Summer.sellSkins() return Hub.Skins.sell("summer2", cfg.sellSkins.rarity, "summer") end
+function Summer.sellSkins() return Hub.Skins.sell("summer2", cfg.sellSkins.rarity, "summer", true) end
 if LOBBY then
     task.spawn(function()
         while alive() do
@@ -1106,18 +1106,18 @@ if Tabs then
     local followT, followU, followW, hpS, speedS, cbox, wbox
     local hunt_box = Tabs.Summer:AddLeftGroupbox("Summer Hunt", "sun")
     if not LOBBY then hunt_box:AddLabel("Works in the lobby only (saved here).", true) end
-    hunt_box:AddToggle("SummerMM", { Text = "Use Matchmaking", Tooltip = "Queues in Global Matchmaking instead of the solo pad; the hub types the game's captcha for you. Turning it on shows the Follow Teammates options.", Default = cfg.matchmaking, Callback = function(v) cfg.matchmaking = v Core.save_config() applyVis() end })
     hunt_box:AddToggle("SummerHunt", { Text = "Auto Summer Hunt", Tooltip = "Fully automatic: in the lobby it plans and equips the team for the current weather (this swaps your equipped units), joins the Summer Hunt and starts it. In the Hunt, Auto Play and the abilities run on their own settings (your saved Auto Play settings are not used). At match end it returns to the lobby when the hour changed.", Default = cfg.enable, Callback = function(v) cfg.enable = v Core.save_config() end })
     hunt_box:AddToggle("SummerStarfall", { Text = "Only Join on Starfall Weather", Tooltip = "The lobby waits (and does not count as stalled) until the Hunt pad shows Starfall, the weather where Star Golems drop Broken Stars. Pair it with Always Take Star Cards.", Default = cfg.onlyStarfall, Callback = function(v) cfg.onlyStarfall = v Core.save_config() end })
     hunt_box:AddToggle("SummerManual", { Text = "Use My Saved Teams", Tooltip = "Use the teams saved under Weather Teams instead of the planner (a weather without a team falls back to the planner).", Default = cfg.manual, Callback = function(v) cfg.manual = v Core.save_config() end })
     hunt_box:AddDropdown("SummerRole", { Text = "Multi Farm Role", Tooltip = "Only used when Party Farming has neither Host Mode nor Follow Host on (they decide the role: Host Mode = Host, Follow Host = Member). Off: solo, plays the Vegito team. Host: invites the players listed in Joiner > Party Farming into a party, waits for them, then joins the Hunt and starts it; a party plays Elyssia, Zombie, Aqua, the best pearl-bonus unit, a buffer and Bulby. Member: accepts the host's invite (turn on Auto Accept Party Invite there) and equips the party team; the host does the joining.", Values = { "Off", "Host", "Member" }, Default = cfg.role, Callback = function(v) cfg.role = v Core.save_config() end })
+    hunt_box:AddToggle("SummerMM", { Text = "Use Matchmaking", Tooltip = "Queues in Global Matchmaking instead of the solo pad; the hub types the game's captcha for you. Turning it on shows the Follow Teammates options.", Default = cfg.matchmaking, Callback = function(v) cfg.matchmaking = v Core.save_config() applyVis() end })
     followT = hunt_box:AddToggle("SummerFollow", { Text = "Follow Teammates' Placement", Tooltip = "Only with Use Matchmaking on and no party: farms go down at once, the other units wait for the other players' damage units (or the wave below), then stand where theirs stand along the path. In a party or with friends your units place normally.", Default = cfg.follow.enable, Callback = function(v) cfg.follow.enable = v Core.save_config() applyVis() end })
-    followU = hunt_box:AddSlider("SummerFollowUnits", { Text = "Wait for Teammate Units", Tooltip = "Damage units of the other players to wait for before placing yours.", Default = cfg.follow.units, Min = 1, Max = 12, Rounding = 0, Callback = function(v) cfg.follow.units = v Core.save_config() end })
-    followW = hunt_box:AddSlider("SummerFollowWave", { Text = "Place Anyway at Wave", Tooltip = "Your units are placed at this wave even when the teammates have not placed enough.", Default = cfg.follow.wave, Min = 1, Max = 30, Rounding = 0, Callback = function(v) cfg.follow.wave = v Core.save_config() end })
+    followU = hunt_box:AddSlider("SummerFollowUnits", { Text = "Wait for Teammate Units", Suffix = " units", Tooltip = "Damage units of the other players to wait for before placing yours.", Default = cfg.follow.units, Min = 1, Max = 12, Rounding = 0, Callback = function(v) cfg.follow.units = v Core.save_config() end })
+    followW = hunt_box:AddSlider("SummerFollowWave", { Text = "Place Anyway at Wave", Suffix = " wave", Tooltip = "Your units are placed at this wave even when the teammates have not placed enough.", Default = cfg.follow.wave, Min = 1, Max = 30, Rounding = 0, Callback = function(v) cfg.follow.wave = v Core.save_config() end })
     hunt_box:AddDropdown("SummerCardMode", { Text = "Card Preset", Tooltip = "Easy: buffs only, debuff cards ignored. Medium: also Enemy Regen and Enemy Shield, nothing else. Hard: the card tuner (takes more debuff cards after a win, fewer after a loss). Impossible: every debuff card, highest tier first, for the biggest pearl reward. Custom: your own order from Custom Card Priority. Medium shows the Enemy Health / Speed Cap sliders, Custom shows the two priority lists.", Values = CARD_MODES, Default = cfg.cardMode, Callback = function(v) cfg.cardMode = v Core.save_config() applyVis() end })
-    hunt_box:AddToggle("SummerStarCards", { Text = "Always Take Star Cards", Tooltip = "Inside Auto Summer Hunt, always takes the card that gives 5 Star Remnants (the late tier III debuff cards at waves 38, 41 and 47, and Random Curses II), whatever the preset or the health / speed caps say, and the Starfall card Wishing Star (+100% Star Golem Chance, the golems drop Broken Star). Those debuff cards make the stage harder.", Default = cfg.starCards, Callback = function(v) cfg.starCards = v Core.save_config() end })
-    hpS = hunt_box:AddSlider("SummerHpCap", { Text = "Enemy Health Cap (%)", Tooltip = "Medium preset: Enemy Health cards are taken until their total extra enemy health reaches this; a card that would pass it is skipped.", Default = cfg.hpCap, Min = 0, Max = 500, Rounding = 0, Callback = function(v) cfg.hpCap = v Core.save_config() end })
-    speedS = hunt_box:AddSlider("SummerSpeedCap", { Text = "Enemy Speed Cap (%)", Tooltip = "Medium preset: same as the health cap, for Enemy Speed cards.", Default = cfg.speedCap, Min = 0, Max = 200, Rounding = 0, Callback = function(v) cfg.speedCap = v Core.save_config() end })
+    hunt_box:AddToggle("SummerStarCards", { Text = "Always Take Star Cards", Tooltip = "Inside Auto Summer Hunt, always takes the cards that give Star Remnants and the Starfall card Wishing Star, even when the preset or caps say no. Some of them make the stage harder.", Default = cfg.starCards, Callback = function(v) cfg.starCards = v Core.save_config() end })
+    hpS = hunt_box:AddSlider("SummerHpCap", { Text = "Enemy Health Cap", Suffix = "%", Tooltip = "Medium preset: Enemy Health cards are taken until their total extra enemy health reaches this; a card that would pass it is skipped.", Default = cfg.hpCap, Min = 0, Max = 500, Rounding = 0, Callback = function(v) cfg.hpCap = v Core.save_config() end })
+    speedS = hunt_box:AddSlider("SummerSpeedCap", { Text = "Enemy Speed Cap", Suffix = "%", Tooltip = "Medium preset: same as the health cap, for Enemy Speed cards.", Default = cfg.speedCap, Min = 0, Max = 200, Rounding = 0, Callback = function(v) cfg.speedCap = v Core.save_config() end })
     local status = hunt_box:AddLabel("Weather: -", true)
     local plan = hunt_box:AddLabel("Plan: -", true)
     if LOBBY then
@@ -1212,11 +1212,11 @@ if Tabs then
     applyVis()
 
     local shop = Tabs.Summer:AddRightGroupbox("Summer Shop", "shopping-cart")
-    shop:AddToggle("SummerShopStars", { Text = "Auto Summon Summer Banner", Tooltip = "Summons the Summer banner (150 Summer Pearls a pull, x10 while the pearls allow, then singles). It spends every pearl above Keep Summer Pearls.", Default = cfg.shop.enable, Callback = function(v) cfg.shop.enable = v Core.save_config() end })
-    shop:AddSlider("SummerShopKeep", { Text = "Keep Summer Pearls", Tooltip = "Pearls the auto buy never spends (for the 5,000-pearl items).", Default = cfg.shop.keep, Min = 0, Max = 100000, Rounding = 0, Callback = function(v) cfg.shop.keep = v Core.save_config() end })
+    shop:AddToggle("SummerShopStars", { Text = "Auto Summon Summer Banner", Tooltip = "Summons the Summer banner, in tens while the pearls allow, then singles. It spends every pearl above Keep Summer Pearls.", Default = cfg.shop.enable, Callback = function(v) cfg.shop.enable = v Core.save_config() end })
+    shop:AddSlider("SummerShopKeep", { Text = "Keep Summer Pearls", Suffix = " pearls", Tooltip = "Pearls the auto buy never spends, so you can save for the Merchant's big items.", Default = cfg.shop.keep, Min = 0, Max = 100000, Rounding = 0, Callback = function(v) cfg.shop.keep = v Core.save_config() end })
 
-    shop:AddToggle("SummerSellSkins", { Text = "Auto Sell Skins (DELETES them)", Tooltip = "Permanently deletes this event's skins of the rarities below (the game has no sell for skins). One copy of a skin stays while a unit that can wear it has no summer skin yet.", Default = cfg.sellSkins.enable, Callback = function(v) cfg.sellSkins.enable = v Core.save_config() end })
-    shop:AddDropdown("SummerSellRarity", { Text = "Select Auto Sell Rarity (Skins)", Tooltip = "Rare is Ichigo's, Epic Sakamoto's and Bulby's, Legendary Homura's, Frieren's, Gilgamesh's, Law's and Saber's, Mythic Giselle's.", Values = { "Rare", "Epic", "Legendary", "Mythic" }, Multi = true, Default = Core.keys(cfg.sellSkins.rarity), Callback = function(v)
+    Hub.Skins.addSellToggle(shop, "SummerSellSkins", cfg.sellSkins, "Deletes extra copies of this event's skins in the rarities below; one copy of each skin always stays.")
+    shop:AddDropdown("SummerSellRarity", { Text = "Skin Rarities to Sell", Tooltip = "Rare is Ichigo's, Epic Sakamoto's and Bulby's, Legendary Homura's, Frieren's, Gilgamesh's, Law's and Saber's, Mythic Giselle's.", Values = { "Rare", "Epic", "Legendary", "Mythic" }, Multi = true, Default = Core.keys(cfg.sellSkins.rarity), Callback = function(v)
         cfg.sellSkins.rarity = {}
         for name, on in v do if on then cfg.sellSkins.rarity[name] = true end end
         Core.save_config()
@@ -1236,13 +1236,13 @@ if Tabs then
         table.sort(names)
         return names, chosen
     end
-    mbox:AddToggle("SummerMerchantBuy", { Text = "Auto Buy Summer Merchant", Tooltip = "Buys the ticked items from Bulby's shop (gems to Summer Pearls first, then the pearl items) while you are in the lobby. The banner summon spends every pearl above Keep Summer Pearls, so raise that to save for the 5,000-pearl items.", Default = cfg.merchant.enable, Callback = function(v) cfg.merchant.enable = v Core.save_config() end })
-    local mitems = mbox:AddDropdown("SummerMerchantItems", { Text = "Select Merchant Items", Tooltip = "Every item the shop has shown (filled in when you are in the lobby); a new item starts ticked.", Values = (merchantLabels()), Multi = true, Default = {}, Callback = function(v)
+    mbox:AddToggle("SummerMerchantBuy", { Text = "Auto Buy Summer Merchant", Tooltip = "Buys the ticked items from Bulby's shop (gems to Summer Pearls first, then the pearl items) while you are in the lobby. The banner summon spends every pearl above Keep Summer Pearls, so raise Keep Summer Pearls to save for its big items.", Default = cfg.merchant.enable, Callback = function(v) cfg.merchant.enable = v Core.save_config() end })
+    local mitems = mbox:AddDropdown("SummerMerchantItems", { Text = "Merchant Items", Tooltip = "Every item the shop has shown (filled in when you are in the lobby); a new item starts ticked.", Values = (merchantLabels()), Multi = true, Default = {}, Callback = function(v)
         cfg.merchant.items = {}
         for name, on in v do if on and labelItem[name] then cfg.merchant.items[labelItem[name]] = true end end
         Core.save_config()
     end })
-    mbox:AddSlider("SummerMerchantGems", { Text = "Keep Gems", Tooltip = "Gems the gem exchange never spends.", Default = cfg.merchant.gemKeep, Min = 0, Max = 100000, Rounding = 0, Callback = function(v) cfg.merchant.gemKeep = v Core.save_config() end })
+    mbox:AddSlider("SummerMerchantGems", { Text = "Keep Gems", Suffix = " gems", Tooltip = "Gems the Merchant never turns into pearls.", Default = cfg.merchant.gemKeep, Min = 0, Max = 100000, Rounding = 0, Callback = function(v) cfg.merchant.gemKeep = v Core.save_config() end })
     local function refreshMerchant()
         local names, chosen = merchantLabels()
         mitems:SetValues(names)
@@ -1262,7 +1262,7 @@ if Tabs then
         end)
     end
     -- In the Shop box, not the Merchant's: it claims a reward board, it buys nothing.
-    shop:AddToggle("SummerBingo", { Text = "Auto Claim Summer Bingo", Tooltip = "Claims the Summer Bingo board whenever a row, column or diagonal is ready (checked every 30 s in the lobby).", Default = cfg.bingo.enable, Callback = function(v) cfg.bingo.enable = v Core.save_config() end })
+    shop:AddToggle("SummerBingo", { Text = "Auto Claim Summer Bingo", Tooltip = "Claims the Summer Bingo board whenever a row, column or diagonal is ready (checked regularly in the lobby).", Default = cfg.bingo.enable, Callback = function(v) cfg.bingo.enable = v Core.save_config() end })
 
     -- Team editor: one weather at a time, six slots (slot order is your hotbar order, so Auto Play's per-slot settings follow it).
     local box = Tabs.Summer:AddLeftGroupbox("Weather Teams", "users")
@@ -1299,7 +1299,7 @@ if Tabs then
         for i = 1, 6 do slots[i]:SetValue(t[i] and t[i] ~= "" and labelOf[t[i]] or nil) end
         loading = false
     end
-    box:AddDropdown("SummerWeather", { Text = "Weather", Tooltip = "Pick a weather, then set its six slots. Used only with Use My Saved Teams. Any weather (default) is used when a weather has no team of its own.", Values = weatherLabels, Default = weatherName(cfg.edit), Callback = function(v)
+    local weatherDd = box:AddDropdown("SummerWeather", { Text = "Edit Team For", Tooltip = "The Default Team is used for every weather; pick a weather only to give it its own team. A weather left empty uses the Default Team.", Values = weatherLabels, Default = weatherName(cfg.edit), Callback = function(v)
         cfg.edit = weatherOf[v] or "default"
         show()
     end })
@@ -1325,7 +1325,7 @@ if Tabs then
             end
         end)
     end
-    box:AddButton({ Text = "Fill Saved Teams from Planner (double-click)", Tooltip = "Writes the planner's team for every weather into the saved teams, so you can adjust single slots.", DoubleClick = true, Func = function()
+    box:AddButton({ Text = "Fill Teams from Planner (double-click)", Tooltip = "Fills the Default Team and every weather with the planner's team, so you can adjust single slots.", DoubleClick = true, Func = function()
         local ok, err = pcall(function()
             for _, id in WEATHERS do cfg.teams[id] = (Summer.plan(id)) end
             cfg.teams.default = (Summer.plan("clear"))
@@ -1336,14 +1336,25 @@ if Tabs then
         lib:Notify(ok and "Saved teams filled from the planner" or "Planner failed, details are in the log", 4)
         if not ok then Core.log("ERROR summer fill", err) end
     end })
-    box:AddButton({ Text = "Copy to All Weathers (double-click)", Tooltip = "Copies this weather's team to every weather, then edit the ones that differ.", DoubleClick = true, Func = function()
-        local src = cfg.teams[cfg.edit] or {}
-        for _, id in WEATHERS do cfg.teams[id] = table.clone(src) end
-        cfg.teams.default = table.clone(src)
-        Core.save_config()
-        lib:Notify("Copied to every weather", 4)
+    box:AddButton({ Text = "Use My Equipped Team", Tooltip = "Sets the Default Team to the six units you have equipped now.", Func = function()
+        local ok, err = pcall(function()
+            local team, n = {}, 0
+            for _, o in profile().collection.owned_units do
+                local slot = tonumber(o.equipped_slot)
+                if slot and slot >= 1 and slot <= 6 then team[slot] = o.unit_id n += 1 addUnit(o.unit_id) end
+            end
+            if n == 0 then error("no equipped units", 0) end
+            cfg.teams.default = team
+            Core.save_config()
+            for i = 1, 6 do slots[i]:SetValues(names) end
+            cfg.edit = "default"
+            weatherDd:SetValue(weatherName("default"), true)
+            show()
+        end)
+        lib:Notify(ok and "Default Team set to your equipped team" or "Could not read your equipped team (lobby only)", 4)
+        if not ok then Core.log("ERROR summer equipped team", err) end
     end })
-    box:AddButton({ Text = "Clear This Weather (double-click)", Risky = true, DoubleClick = true, Func = function()
+    box:AddButton({ Text = "Clear This Team (double-click)", Risky = true, DoubleClick = true, Tooltip = "Empties the team shown above.", Func = function()
         cfg.teams[cfg.edit] = nil
         Core.save_config()
         show()

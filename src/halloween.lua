@@ -11,7 +11,7 @@ Core.config.halloween = cfg
 cfg.banner = cfg.banner or { enable = false, keep = 0 } -- Halloween2026: 100 Halloween Candies a pull
 cfg.candy = cfg.candy or { enable = false, keep = 0, items = {}, known = {} } -- event_shop2: the 3,500 candy items
 cfg.shop = cfg.shop or { enable = false, keep = 0, items = {}, prio = {} } -- Stadium shop, paid with arena_ticket
-cfg.sellSkins = cfg.sellSkins or { enable = false, rarity = { Rare = true } } -- Auto Sell Skins, as on the Summer tab
+cfg.sellSkins = cfg.sellSkins or { enable = false, rarity = { Rare = true } } -- Sell Duplicate Skins, as on the Summer tab
 cfg.equip = cfg.equip or { enable = false, all = false } -- Auto Equip Halloween Skins / also the older Halloween skins
 cfg.challenge = cfg.challenge or { enable = false, ids = {}, known = {} } -- NPC challenges of the Stadium lobby (Pink Gunner, ...)
 
@@ -225,18 +225,18 @@ if T then
     local function section(tbl, key) return function(v) tbl[key] = v Core.save_config() end end
     -- Same parts as the Summer and Dungeon tabs (user, 2026-12-13: one box per job, item dropdowns, the shared rank list for priorities).
     local b = T:AddLeftGroupbox("Halloween Banner", "ghost")
-    b:AddToggle("HalloweenBanner", { Text = "Auto Summon Halloween Banner", Tooltip = "Summons the Halloween banner (100 Candies a pull, x10 while the candies allow, then singles).", Default = cfg.banner.enable, Callback = section(cfg.banner, "enable") })
-    b:AddSlider("HalloweenBannerKeep", { Text = "Keep Candies", Tooltip = "The banner leaves this many Candies untouched.", Default = cfg.banner.keep, Min = 0, Max = 20000, Rounding = 0, Callback = section(cfg.banner, "keep") })
+    b:AddToggle("HalloweenBanner", { Text = "Auto Summon Halloween Banner", Tooltip = "Summons the Halloween banner, in tens while the Candies allow, then singles.", Default = cfg.banner.enable, Callback = section(cfg.banner, "enable") })
+    b:AddSlider("HalloweenBannerKeep", { Text = "Keep Candies", Suffix = " candies", Tooltip = "The banner leaves this many Candies untouched.", Default = cfg.banner.keep, Min = 0, Max = 20000, Rounding = 0, Callback = section(cfg.banner, "keep") })
 
-    b:AddToggle("HalloweenSellSkins", { Text = "Auto Sell Skins (DELETES them)", Tooltip = "Permanently deletes this event's skins of the rarities below (the game has no sell for skins). One copy of every skin always stays.", Default = cfg.sellSkins.enable, Callback = section(cfg.sellSkins, "enable") })
-    b:AddDropdown("HalloweenSellRarity", { Text = "Select Auto Sell Rarity (Skins)", Tooltip = "Rare is Sakura's, Epic Bulma's and Speedwagon's, Legendary Usopp's, Albedo's, Sasuke's and Elyssia's, Mythic Megumin's and Rukia's.", Values = { "Rare", "Epic", "Legendary", "Mythic" }, Multi = true, Default = Core.keys(cfg.sellSkins.rarity), Callback = function(v)
+    Hub.Skins.addSellToggle(b, "HalloweenSellSkins", cfg.sellSkins, "Deletes extra copies of this event's skins in the rarities below; one copy of each skin always stays.")
+    b:AddDropdown("HalloweenSellRarity", { Text = "Skin Rarities to Sell", Tooltip = "Rare is Sakura's, Epic Bulma's and Speedwagon's, Legendary Usopp's, Albedo's, Sasuke's and Elyssia's, Mythic Megumin's and Rukia's.", Values = { "Rare", "Epic", "Legendary", "Mythic" }, Multi = true, Default = Core.keys(cfg.sellSkins.rarity), Callback = function(v)
         cfg.sellSkins.rarity = {}
         for k, on in v do if on then cfg.sellSkins.rarity[k] = true end end
         Core.save_config()
     end })
 
     -- Same parts as the Summer tab's Summer Skins box.
-    local sk = T:AddLeftGroupbox("Halloween Skins", "shirt")
+    local sk = T:AddRightGroupbox("Halloween Skins", "shirt")
     if not LOBBY then sk:AddLabel("Works in the lobby only.", true) end
     sk:AddToggle("HalloweenEquip", { Text = "Auto Equip Halloween Skins", Tooltip = "Puts each owned Halloween skin on the best copy of its unit (evolved first, then traits, then xp). Hotbar units are taken off and put back in the same slot.", Default = cfg.equip.enable, Callback = section(cfg.equip, "enable") })
     sk:AddToggle("HalloweenEquipAll", { Text = "Include older Halloween skins", Tooltip = "Off: only this event's skins. On: every owned *_halloween skin too.", Default = cfg.equip.all, Callback = section(cfg.equip, "all") })
@@ -249,8 +249,8 @@ if T then
     end })
     sk:AddButton({ Text = "Equip Halloween Skins", Tooltip = "Equips them once now.", Func = function() task.spawn(Halloween.equipSkins) end })
 
-    local cs = T:AddLeftGroupbox("Candy Shop", "candy")
-    cs:AddToggle("HalloweenCandy", { Text = "Auto Buy Candy Shop", Tooltip = "Buys the selected 3,500-Candy items (one each) before the banner summon.", Default = cfg.candy.enable, Callback = section(cfg.candy, "enable") })
+    local cs = T:AddRightGroupbox("Halloween Candy Shop", "candy")
+    cs:AddToggle("HalloweenCandy", { Text = "Auto Buy Halloween Candy Shop", Tooltip = "Buys the selected Candy Shop items (one each) before the banner summon.", Default = cfg.candy.enable, Callback = section(cfg.candy, "enable") })
     local labels, byLabel = {}, {}
     for _, it in candyItems() do
         local l = ("%s (%d)"):format(name(it.id), it.cost)
@@ -260,18 +260,18 @@ if T then
     if #labels > 0 then
         local def = {}
         for l, id in byLabel do def[l] = cfg.candy.items[id] or nil end
-        cs:AddDropdown("HalloweenCandyItems", { Text = "Select Candy Items", Values = labels, Multi = true, Default = def, Callback = function(v)
+        cs:AddDropdown("HalloweenCandyItems", { Text = "Candy Shop Items", Values = labels, Multi = true, Default = def, Callback = function(v)
             for l, id in byLabel do cfg.candy.items[id] = v[l] == true end
             Core.save_config()
         end })
     end
-    cs:AddSlider("HalloweenCandyKeep", { Text = "Keep Candies", Tooltip = "The candy shop leaves this many Candies untouched.", Default = cfg.candy.keep, Min = 0, Max = 20000, Rounding = 0, Callback = section(cfg.candy, "keep") })
+    cs:AddSlider("HalloweenCandyKeep", { Text = "Keep Candies", Suffix = " candies", Tooltip = "The candy shop leaves this many Candies untouched.", Default = cfg.candy.keep, Min = 0, Max = 20000, Rounding = 0, Callback = section(cfg.candy, "keep") })
 
     -- Stadium parts live on the Stadium tab (user, 2026-12-14); the code stays here, the option ids are unchanged so saved choices carry over.
     local ST = Hub.UI.Tabs.Stadium or T
     local s = ST:AddRightGroupbox("Stadium Shop", "shopping-bag")
     s:AddToggle("HalloweenShop", { Text = "Auto Buy Stadium Shop", Tooltip = "Spends your Arena Tickets in the Stadium shop on the selected items, top of the Buy Order first.", Default = cfg.shop.enable, Callback = section(cfg.shop, "enable") })
-    s:AddSlider("HalloweenShopKeep", { Text = "Keep Tickets", Tooltip = "Leaves this many Arena Tickets unspent.", Default = cfg.shop.keep, Min = 0, Max = 50000, Rounding = 0, Callback = section(cfg.shop, "keep") })
+    s:AddSlider("HalloweenShopKeep", { Text = "Keep Tickets", Suffix = " tickets", Tooltip = "Leaves this many Arena Tickets unspent.", Default = cfg.shop.keep, Min = 0, Max = 50000, Rounding = 0, Callback = section(cfg.shop, "keep") })
     local shopLabels, shopId, shopDef = {}, {}, {}
     for i, id in SHOP_DEFAULT do
         if cfg.shop.items[id] == nil then cfg.shop.items[id] = i <= 8 end -- upgrades and Defenses on, the two consumable Boosts off
@@ -279,7 +279,7 @@ if T then
         table.insert(shopLabels, name(id)) shopId[name(id)] = id
         if cfg.shop.items[id] then shopDef[name(id)] = true end
     end
-    s:AddDropdown("HalloweenShopItems", { Text = "Select Shop Items", Values = shopLabels, Multi = true, Default = shopDef, Callback = function(v)
+    s:AddDropdown("HalloweenShopItems", { Text = "Stadium Shop Items", Values = shopLabels, Multi = true, Default = shopDef, Callback = function(v)
         for l, id in shopId do cfg.shop.items[id] = v[l] == true end
         Core.save_config()
     end })
@@ -316,7 +316,7 @@ if T then
     if #clabels > 0 then
         local def = {}
         for l, id in cby do def[l] = cfg.challenge.ids[id] or nil end
-        c:AddDropdown("HalloweenChallengeIds", { Text = "Select Challenges", Values = clabels, Multi = true, Default = def, Callback = function(v)
+        c:AddDropdown("HalloweenChallengeIds", { Text = "Challenges", Values = clabels, Multi = true, Default = def, Callback = function(v)
             for l, id in cby do cfg.challenge.ids[id] = v[l] == true end
             Core.save_config()
         end })

@@ -18,16 +18,16 @@ local function store()
 end
 local function upOn() return stad() and Hub.Stadium.cfg().upgrade or cfg.upgrade end
 local METHODS = { "Cheapest first (farms first)", "Smart (best value per yen)", "Hotbar left to right (until Max)", "Customize order (Upgrade Order)", "Round robin (lowest level first)" }
-local KINDS = { "Enemy path (auto)", "My saved position" }
 local PRIOS = { "Game default", "first", "last", "strongest", "weakest", "closest", "farthest" }
+local UNIT_PRIOS = { "Use global", "first", "last", "strongest", "weakest", "closest", "farthest" } -- per unit; "soaring" is added for units that can stand on a hill
 local defaults = {
     enable = false, upgrade = false, upgrade_place = false, focus_farm = false, opening = true, fuse = true, fuse_on = "Better One", fuse_nosoar = false,
     order = six(function(i) return i end), wave = six(function() return 0 end), limit = six(function() return 0 end),
     ulimit = six(function() return 0 end), uorder = six(function(i) return i end), uwave = six(function() return 0 end),
     method = METHODS[1], upgrade_one = false, priority = PRIOS[1], boss_priority = PRIOS[1], mode_preset = {},
-    distance = 50, ground = 60, hill = 80, margin = 0.3, pack = true,
+    distance = 50, ground = 60, hill = 80, margin = 0, pack = true,
     hybrid_hill = true, -- units that can stand on ground or hills (not buffers, not farms) take a hill when one is in reach: only units on a hill hit Soaring enemies
-    kind = {}, mid = {}, slotpos = {}, -- per stage key
+    kind = {}, mid = {}, slotpos = {}, -- no longer used (saved positions were removed); kept so the Summer autopilot copies still have the keys
     follow = { enable = true, units = 3, wave = 7 }, -- Follow Teammates' Placement in matchmade matches (see the wrapper after `local hb`)
     unit = {}, -- per unit id: { limit, ulimit, wave, uwave, order, uorder }, saved sparse (v7 below)
     learned = {}, use_learned = true, -- per map, filled by the Map Picker (key names kept): learned[map][unit id] = { {x, y, z}, ... }, the n-th copy of that unit takes the n-th spot
@@ -39,8 +39,8 @@ if cfg.place_custom == nil then
     for i = 1, 6 do if cfg.order[i] ~= i then cfg.place_custom = true end end
 end
 local function placeOrd(slot) return (stad() and Hub.Stadium.cfg().place_custom or not stad() and cfg.place_custom) and cfg.order[slot] or slot end
--- Stage types used to be stored under the Nousigi names.
-for key, v in cfg.kind do if v == "Middle Position" then cfg.kind[key] = "My saved position" elseif v == "Path (auto)" then cfg.kind[key] = nil end end
+-- Saved positions, Center Units On and Space Between Units were removed (user, 2026-12-19): old saved values are ignored, units always center on the enemy path and stand as tight as the rules allow.
+cfg.margin = 0
 -- v2: the default upgrade method became Smart; the old default was never a deliberate choice.
 if (cfg.version or 1) < 2 then
     if cfg.method == METHODS[3] then cfg.method = METHODS[1] end
@@ -76,6 +76,7 @@ end
 local FIELDS = { "limit", "ulimit", "wave", "uwave", "order", "uorder" }
 local function isRank(f) return f == "order" or f == "uorder" end
 cfg.unit = cfg.unit or {}
+-- cfg.unit[id].priority (per-unit Target) is a string saved beside the FIELDS; it is not a FIELDS view because cfg.priority is the global Target Priority.
 if cfg.version < 7 then
     local legacy, any = {}, false
     for _, f in FIELDS do
@@ -161,20 +162,9 @@ local function mapKey()
     return tostring(level.map or map)
 end
 
-local function setPos(tbl, key, slot, v)
-    tbl[key] = tbl[key] or {}
-    tbl[key][slot] = v
-    Core.save_config()
-end
-
 ------------------------------------------------------------------ UI
 local Tabs = Hub.UI and Hub.UI.Tabs
 local ui = {}
-local function standing()
-    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    return hrp and { hrp.Position.X, hrp.Position.Y, hrp.Position.Z }
-end
-local function posText(p) return p and ("%.0f, %.0f, %.0f"):format(p[1], p[2], p[3]) or "none" end
 if Tabs then
     local lib = Hub.UI.Library
     -- The Auto Play tab edits only its own unit settings; the Stadium tab keeps a separate set (cfg.unit_stadium), also inside a Stadium match.
@@ -195,17 +185,20 @@ if Tabs then
         if v and AutoPlay.start then AutoPlay.start() end
     end })
     main:AddToggle("AutoPlayUpgrade", { Text = "Enable Auto Upgrade", Tooltip = "Upgrades the placed units, biggest gain per yen first.", Default = cfg.upgrade, Callback = set("upgrade") })
-    main:AddToggle("AutoPlayShowPlan", { Text = "Show Plan", Tooltip = "Draws the spots the units still to place would take: a small stud with the hotbar slot number each, the path point, a green ring (ground radius) and a blue ring (hill radius) for the longest-range unit.", Default = false, Callback = function(v)
+    main:AddToggle("AutoPlayShowPlan", { Text = "Show Plan", Tooltip = "Draws the spots the units still to place would take, with the path point and the ground and hill reach.", Default = false, Callback = function(v)
         if AutoPlay.showPlan then AutoPlay.showPlan(v) elseif v then lib:Notify("Show Plan works inside a match") end
     end })
-    main:AddSlider("AP_Distance", { Text = "Distance Percentage", Tooltip = "Where along the enemy path your units stand: 0% = enemy spawn, 100% = your base.", Default = cfg.distance, Min = 0, Max = 100, Rounding = 0, Suffix = "%", Callback = set("distance") })
-    main:AddSlider("AP_Hill", { Text = "Hill Percentage", Tooltip = "The same for hill units (and units that can use either): how far from the path point they may stand on hills, as a share of their range.", Default = cfg.hill, Min = 0, Max = 100, Rounding = 0, Suffix = "%", Callback = set("hill") })
-    main:AddToggle("AP_HybridHill", { Text = "Hybrid Units on Hills", Tooltip = "Units that can stand on ground or hills (not buffers, not money units) take a hill spot when one is within Hill Percentage of the path point, because Soaring enemies only take damage from units on a hill. With no hill in reach they stand on the ground as before.", Default = cfg.hybrid_hill, Callback = set("hybrid_hill") })
+    main:AddSlider("AP_Distance", { Text = "Distance", Tooltip = "Where along the enemy path your units stand, from the enemy spawn to your base.", Default = cfg.distance, Min = 0, Max = 100, Rounding = 0, Suffix = "%", Callback = set("distance") })
+    main:AddSlider("AP_Hill", { Text = "Hill Reach", Tooltip = "How far from that point hill units (and units that can use either) may stand on hills, as a share of their range.", Default = cfg.hill, Min = 0, Max = 100, Rounding = 0, Suffix = "%", Callback = set("hill") })
+    main:AddToggle("AP_HybridHill", { Text = "Hybrid Units on Hills", Tooltip = "Units that can stand on ground or hills (not buffers, not money units) take a hill spot when one is within Hill Reach, because Soaring enemies only take damage from units on a hill.", Default = cfg.hybrid_hill, Callback = set("hybrid_hill") })
     -- Same saved key as the old Joiner > Portal Joiner toggle (joiner.portal.lanes), now for every stage.
     local jp = Core.config.joiner and Core.config.joiner.portal
     if jp then
-        main:AddToggle("AP_Lanes", { Text = "Place Where Lanes Meet", Tooltip = "On a map with more than one enemy lane (Sky Island, Shibuya, Assassin Park) the units stand where every lane is within 18 studs of the others, instead of at Distance Percentage. Maps with one lane are not changed.", Default = jp.lanes ~= false, Callback = function(v) jp.lanes = v Core.save_config() end })
+        main:AddToggle("AP_Lanes", { Text = "Place Where Lanes Meet", Tooltip = "On a map with more than one enemy lane (Sky Island, Shibuya, Assassin Park) the units stand where the lanes come together, instead of at Distance. Maps with one lane are not changed.", Default = jp.lanes ~= false, Callback = function(v) jp.lanes = v Core.save_config() end })
     end
+    main:AddToggle("AP_Pack", { Text = "Pack Units Tight", Tooltip = "Units stand close together and may stand on the road. Needs Place Anywhere on (Game tab).", Default = cfg.pack, Callback = set("pack") })
+    -- The Map Picker's spots (Map Picker box, saved per map); the key AutoPlayUseLearned is the old name, kept so saved configs still match.
+    main:AddToggle("AutoPlayUseLearned", { Text = "Use Map Picker Spots", Tooltip = "Each unit is placed at the spot you picked for it in the Map Picker.", Default = cfg.use_learned, Callback = set("use_learned") })
     ui.status = main:AddLabel("Status: -", true)
     ui.slots = main:AddLabel("Slots: -", true)
 
@@ -213,7 +206,7 @@ if Tabs then
     local units = Game.data("Units")
     local sel, loading = 1, false
     local sliders, shown, lastEq = {}, "", {}
-    local strip = Tabs.AutoPlay:AddLeftGroupbox("Units", "users")
+    local strip = Tabs.AutoPlay:AddLeftGroupbox("Team", "users")
     local function new(class, props, parent)
         local o = Instance.new(class)
         for k, v in props do o[k] = v end
@@ -279,6 +272,20 @@ if Tabs then
         return e
     end
     function AutoPlay.addStrip(box, id, onPick) return buildStrip(box, id, onPick) end
+    -- Per-unit Target dropdown (cfg.unit[id].priority). Soaring is listed only for units that can stand on a hill: the game offers it only to a unit with the _on_hill attribute.
+    local unitTarget
+    local function showTarget()
+        if not unitTarget then return end
+        local id = lastEq[sel]
+        local d = id and units[id]
+        local vals = table.clone(UNIT_PRIOS)
+        if d and (d.hill_unit or d.hybrid_placement) then table.insert(vals, "soaring") end
+        local own = id and cfg.unit[id] and cfg.unit[id].priority
+        loading = true
+        unitTarget:SetValues(vals)
+        unitTarget:SetValue(table.find(vals, own) and own or UNIT_PRIOS[1])
+        loading = false
+    end
     local mainStrip = buildStrip(strip, "AP_UnitStrip", function(i) AutoPlay.selectSlot(i) end)
     function AutoPlay.selectSlot(i)
         sel = i
@@ -286,6 +293,7 @@ if Tabs then
         loading = true
         for field, s in sliders do s:SetValue(V[field][i]) end
         loading = false
+        showTarget()
         paintStrip(mainStrip)
     end
     -- The hotbar changes when the team does (Teams / Team Equipper): rebuild the portraits when the six ids differ.
@@ -317,6 +325,7 @@ if Tabs then
             end })
     end
     local per = Tabs.AutoPlay:AddLeftTabbox()
+    per.Name = "Unit Limits" -- layout.lua puts it right under the Team box
     local t1 = per:AddTab("Caps")
     t1:AddLabel("Place Cap: copies to place. 0 = as many as allowed, -1 = leave this unit out.", true)
     perUnit(t1, "limit", "Place Cap", -1, 10)
@@ -326,6 +335,18 @@ if Tabs then
     t2:AddLabel("Wave a unit starts being placed or upgraded. 0 = from the start.", true)
     perUnit(t2, "wave", "Place on Wave", 0, 60)
     perUnit(t2, "uwave", "Upgrade on Wave", 0, 60)
+    local t3 = per:AddTab("Target")
+    t3:AddLabel("Who this unit shoots at. Use global follows the Target tab on the right.", true)
+    unitTarget = t3:AddDropdown("AP_unit_priority", { Text = "Target", Values = UNIT_PRIOS, Default = UNIT_PRIOS[1], Callback = function(v)
+        local id = lastEq[sel]
+        if loading or not id then return end
+        local u = cfg.unit[id] or {}
+        cfg.unit[id] = u
+        u.priority = v ~= UNIT_PRIOS[1] and v or nil
+        if next(u) == nil then cfg.unit[id] = nil end
+        Core.save_config()
+    end })
+    showTarget()
 
     -- Everything else, grouped by purpose.
     local adv = Tabs.AutoPlay:AddRightTabbox()
@@ -335,53 +356,18 @@ if Tabs then
     local fb = (Hub.Units and Hub.Units.box("vegito")) or a1
     fb:AddDropdown("AutoPlayFuseOn", { Text = "Fuse On", Tooltip = "Which unit casts the fusion: the stronger one (better stats), Carrot or Vego.", Values = { "Better One", "Carrot", "Vego" }, Default = cfg.fuse_on, Callback = set("fuse_on") })
     fb:AddToggle("AutoPlayFuseSoar", { Text = "Only Fuse on Maps Without Soar Enemies", Tooltip = "Skips the fusion for the round once a Soaring enemy shows up.", Default = cfg.fuse_nosoar, Callback = set("fuse_nosoar") })
-    a1:AddDropdown("AP_Method", { Text = "Upgrade Method", Tooltip = "Cheapest first = buys any upgrade it can afford, farm units first, then the cheapest (never waits on an expensive one). The others: Smart = most damage per yen, or hotbar order, your own order, or the lowest level first. Upgrade Cap always applies.", Values = METHODS, Default = cfg.method, Callback = set("method", function(v)
+    a1:AddDropdown("AP_Method", { Text = "Upgrade Method", Tooltip = "How the next upgrade is chosen. Upgrade Cap always applies.", Values = METHODS, Default = cfg.method, Callback = set("method", function(v)
         if v ~= METHODS[4] then cfg.method_script = v end -- what Script mode in the Upgrade Order list returns to
         if AutoPlay.refreshLists then AutoPlay.refreshLists() end
     end) })
 
-    a1:AddToggle("AutoPlayFollow", { Text = "Follow Teammates' Placement", Tooltip = "Matchmaking only (never in a party): farms go down at once, your other units wait for the other players' damage units, then stand where theirs do.", Default = cfg.follow.enable, Callback = function(v) cfg.follow.enable = v Core.save_config() end })
-    a1:AddSlider("AutoPlayFollowUnits", { Text = "Wait for Teammate Units", Tooltip = "Damage units of the other players to wait for before placing yours.", Default = cfg.follow.units, Min = 1, Max = 12, Rounding = 0, Callback = function(v) cfg.follow.units = v Core.save_config() end })
-    a1:AddSlider("AutoPlayFollowWave", { Text = "Place Anyway at Wave", Tooltip = "Your units are placed at this wave even when the others have not placed enough.", Default = cfg.follow.wave, Min = 1, Max = 30, Rounding = 0, Callback = function(v) cfg.follow.wave = v Core.save_config() end })
-
-    local a2 = adv:AddTab("Position")
-    ui.stage = a2:AddLabel("Stage: join a match", true)
-    a2:AddSlider("AP_Gap", { Text = "Space Between Units", Tooltip = "Extra studs left between units (they only need to not touch).", Default = cfg.margin, Min = 0, Max = 6, Rounding = 1, Callback = set("margin") })
-    a2:AddToggle("AP_Pack", { Text = "Pack Units Tight", Tooltip = "Needs Place Anywhere on (Game tab). Units stand 1 stud apart around the path point and may stand on the road. Off: hitboxes must not touch, the road is avoided, Space Between Units applies.", Default = cfg.pack, Callback = set("pack") })
-    -- The Map Picker's spots (Map Picker box, saved per map); the key AutoPlayUseLearned is the old name, kept so saved configs still match.
-    a2:AddToggle("AutoPlayUseLearned", { Text = "Use Map Picker Spots", Tooltip = "Each unit is placed at the spot you picked for it in the Map Picker. Units without a spot use the usual placing.", Default = cfg.use_learned, Callback = set("use_learned") })
-    ui.kind = a2:AddDropdown("AP_Kind", { Text = "Center Units On", Tooltip = "The enemy path (automatic), or a position you saved for this stage.", Values = KINDS, Default = KINDS[1], Callback = function(v)
-        cfg.kind[stageKey()] = v ~= KINDS[1] and v or nil
-        Core.save_config()
-    end })
-    ui.target = a2:AddDropdown("AP_Target", { Text = "Save Position For", Values = { "All units", "Slot 1", "Slot 2", "Slot 3", "Slot 4", "Slot 5", "Slot 6" }, Default = "All units" })
-    local function targetSlot() local v = ui.target.Value return v == "All units" and "mid" or tonumber(v:match("%d")) end
-    local function assign(p)
-        local key, t = stageKey(), targetSlot()
-        if t == "mid" then cfg.mid[key] = p else setPos(cfg.slotpos, key, tostring(t), p) end
-        Core.save_config()
-        if AutoPlay.refreshLabels then AutoPlay.refreshLabels() end
-    end
-    a2:AddButton({ Text = "Save My Position", Tooltip = "Saves where your character stands. A slot position wins over the one for all units.", Func = function()
-        local p = standing()
-        if p then assign(p) else lib:Notify("No character") end
-    end })
-    a2:AddInput("AP_Coords", { Text = "Or Type Coordinates", Placeholder = "X, Y, Z then Enter", Default = "", Finished = true, Callback = function(v)
-        local x, y, z = (v or ""):match("(-?[%d%.]+)[,%s]+(-?[%d%.]+)[,%s]+(-?[%d%.]+)")
-        if x then assign({ tonumber(x), tonumber(y), tonumber(z) }) else lib:Notify("Use X, Y, Z") end
-    end })
-    a2:AddButton({ Text = "Clear This Position", Func = function() assign(nil) end })
-    a2:AddButton({ Text = "Clear All Positions (this stage) (double-click)", Risky = true, DoubleClick = true, Func = function()
-        local key = stageKey()
-        cfg.mid[key], cfg.slotpos[key] = nil, nil
-        Core.save_config()
-        if AutoPlay.refreshLabels then AutoPlay.refreshLabels() end
-    end })
-    ui.posinfo = a2:AddLabel("Saved: none", true)
+    a1:AddToggle("AutoPlayFollow", { Text = "Follow Teammates' Placement", Tooltip = "Matchmaking only: your damage units wait for the other players' and stand where theirs do.", Default = cfg.follow.enable, Callback = function(v) cfg.follow.enable = v Core.save_config() end })
+    a1:AddSlider("AutoPlayFollowUnits", { Text = "Wait for Teammate Units", Suffix = " units", Tooltip = "Damage units of the other players to wait for before placing yours.", Default = cfg.follow.units, Min = 1, Max = 12, Rounding = 0, Callback = function(v) cfg.follow.units = v Core.save_config() end })
+    a1:AddSlider("AutoPlayFollowWave", { Text = "Place Anyway at", Suffix = " wave", Tooltip = "Your units are placed at this wave even when the others have not placed enough.", Default = cfg.follow.wave, Min = 1, Max = 30, Rounding = 0, Callback = function(v) cfg.follow.wave = v Core.save_config() end })
 
     local a4 = adv:AddTab("Target")
-    a4:AddDropdown("AP_Priority", { Text = "Target Priority", Tooltip = "Who your units shoot at. Game default leaves it alone.", Values = PRIOS, Default = cfg.priority, Callback = set("priority") })
-    a4:AddDropdown("AP_BossPriority", { Text = "Boss Target Priority", Tooltip = "Used while the stage's boss is alive. Game default = no change.", Values = PRIOS, Default = cfg.boss_priority, Callback = set("boss_priority") })
+    a4:AddDropdown("AP_Priority", { Text = "Target Priority", Tooltip = "Who your units shoot at. Game default leaves it alone. A unit's own Target (Team box) wins.", Values = PRIOS, Default = cfg.priority, Callback = set("priority") })
+    a4:AddDropdown("AP_BossPriority", { Text = "Boss Target Priority", Tooltip = "Who your units shoot at while the stage's boss is alive.", Values = PRIOS, Default = cfg.boss_priority, Callback = set("boss_priority") })
 
     -- Order lists: Script = the hub decides, Custom = your order. Use / Skip leaves a unit in or out, the arrows move it.
     local lists = {}
@@ -510,23 +496,6 @@ if Tabs then
     function AutoPlay.unitName(i) return unitName(i, lastEq) end -- for the Map Picker
     function AutoPlay.unitId(i) return lastEq[i] end -- unit id of hotbar slot i (nil = empty), for the Map Picker
 end
-
-function AutoPlay.refreshLabels()
-    if not ui.stage then return end
-    local key = stageKey()
-    ui.stage:SetText("Stage: " .. key)
-    local parts = { "all units " .. posText(cfg.mid[key]) }
-    for slot, p in cfg.slotpos[key] or {} do table.insert(parts, ("Slot %s %s"):format(slot, posText(p))) end
-    local learned = cfg.learned[mapKey()]
-    if learned then
-        local n = 0
-        for _, l in learned do n += #l end
-        table.insert(parts, ("picked %d spots"):format(n))
-    end
-    ui.posinfo:SetText("Saved: " .. table.concat(parts, "; "))
-    ui.kind:SetValue(cfg.kind[key] or KINDS[1])
-end
-if Tabs then pcall(AutoPlay.refreshLabels) end
 
 local lastStatus
 local function status(text)
@@ -1032,7 +1001,7 @@ AutoPlay.entryPaths = StadiumPlay.entryPaths
 AutoPlay.entryAnchors = StadiumPlay.entryAnchors
 AutoPlay.arenaMove = StadiumPlay.arenaMove
 
--- Candidate spots for a slot, nearest first. `center` is the origin: the path point at Distance Percentage, or a saved position.
+-- Candidate spots for a slot, nearest first. `center` is the origin: the path point at Distance.
 -- Ground units may stand on ground within Ground Percentage of their range from it, hill units (and units that use either) on
 -- hills within Hill Percentage; `boost` widens both radii when nothing in the pass before passed the hitbox check. Candidates are
 -- ordered by the square spiral around the origin (the origin cell first), the same origin for every unit, so the first free cell
@@ -1183,7 +1152,7 @@ local function pickedSpot(h)
 end
 
 local copyNo = 0 -- Stadium: copies of this unit already standing (set by place / planSpots before centerFor): copy k takes entry n + k, so copies spread over the entries
--- Where a slot's units are centered: Stadium arenaCenter, else the unit's picked spot, slot position, Middle Position, or path point.
+-- Where a slot's units are centered: Stadium arenaCenter, else the unit's picked spot, else the path point.
 local function centerFor(slot, h, placed)
     if stad() then
         local ok, c = pcall(StadiumPlay.arenaCenter, slot, h, placed, copyNo)
@@ -1191,13 +1160,7 @@ local function centerFor(slot, h, placed)
     end
     local picked = h and pickedSpot(h)
     if picked then return picked, true, true end
-    local key = stageKey()
-    local sp = cfg.slotpos[key] and cfg.slotpos[key][tostring(slot)]
-    local mid = cfg.mid[key]
-    local midV = mid and Vector3.new(mid[1], mid[2], mid[3])
-    if sp then return Vector3.new(sp[1], sp[2], sp[3]), true end
-    if midV and cfg.kind[key] == KINDS[2] then return midV, true end
-    local c = midV or auraPoint() or pathPoint(cfg.distance / 100)
+    local c = auraPoint() or pathPoint(cfg.distance / 100)
     if not c then
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         c = hrp and hrp.Position
@@ -1212,6 +1175,12 @@ table.insert(Hub.connections, game.ReplicatedStorage:WaitForChild("endpoints"):W
 end))
 
 AutoPlay.pickedSpot, AutoPlay.mapKey = pickedSpot, mapKey -- exposed for checks from the executor
+local prioTry = setmetatable({}, { __mode = "k" }) -- unit -> os.clock() of the last change_priority call
+-- The unit's own Target (Team box), or nil = use the global one. "soaring" only counts while the unit stands on a hill (the game's own rule: get_valid_priorities).
+local function unitPrio(h, u)
+    local own = (store()[h.id] or {}).priority
+    if own and own ~= UNIT_PRIOS[1] and (own ~= "soaring" or u:GetAttribute("_on_hill")) then return own end
+end
 local logLine
 -- One placement for a hotbar slot. Returns true, or false and a reason.
 local slotBlock = {} -- slot -> os.clock() until which the slot is not tried again
@@ -1268,8 +1237,10 @@ local function place(slot, h, units, live)
                     local q = u:GetPivot().Position
                     if isCopy(u, h) and (q.X - c.pos.X) ^ 2 + (q.Z - c.pos.Z) ^ 2 < 1 then
                         u:SetAttribute("_ap_hill", c.cls == "H")
-                        if cfg.priority ~= PRIOS[1] and roleOf(h.def) ~= "farm" and u._stats.priority.Value ~= cfg.priority then
-                            pcall(Game.invoke, "change_priority", u, cfg.priority)
+                        local want = unitPrio(h, u) or (cfg.priority ~= PRIOS[1] and cfg.priority) or nil
+                        if want and roleOf(h.def) ~= "farm" and u._stats.priority.Value ~= want then
+                            prioTry[u] = os.clock()
+                            pcall(Game.invoke, "change_priority", u, want)
                         end
                     end
                 end
@@ -1361,13 +1332,15 @@ local function applyPriorities(units)
     local want = boss and cfg.boss_priority or cfg.priority
     if want == PRIOS[1] then want = bossMode and "first" or nil end
     if boss ~= bossMode then bossMode = boss logLine(boss and ("boss alive: target " .. cfg.boss_priority) or "boss gone: target back") end
-    if not want then return end
     local n = 0
     for _, u in units do
         local slot = slotOf(hb, u)
-        if slot and roleOf(hb[slot].def) ~= "farm" and u._stats.priority.Value ~= want and n < 6 then
+        local w = slot and (unitPrio(hb[slot], u) or want)
+        -- re-applied when the game resets it; a value that did not stick is not tried again for 10 s
+        if w and roleOf(hb[slot].def) ~= "farm" and u._stats.priority.Value ~= w and n < 6 and os.clock() - (prioTry[u] or 0) > 10 then
             n += 1
-            pcall(Game.invoke, "change_priority", u, want)
+            prioTry[u] = os.clock()
+            pcall(Game.invoke, "change_priority", u, w)
         end
     end
 end

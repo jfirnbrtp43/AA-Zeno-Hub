@@ -1,5 +1,5 @@
 -- Stall watchdog (docs/features/summer-update.md): an unattended Auto Summer Hunt that stops moving is retried, then rejoined, and the webhook says so.
--- Any mode: a match left on the end screen goes back to the lobby (endScreenCheck).
+-- Any mode, joiner or not: a match left on the end screen goes back to the lobby (endScreenCheck).
 -- Lobby: no teleport into a Hunt within Lobby Stall minutes -> retry the join at once, at twice that -> rejoin the lobby. Match (autopilot Hunt): the wave
 -- (or the end screen) has not changed for Match Stall minutes -> rejoin the lobby. The rejoin is remembered in the config so the next lobby reports it
 -- recovered. A summary of the Hunt rounds goes out every Summary Every hours. Needs a valid URL in the Webhook tab; without one it only logs.
@@ -91,17 +91,13 @@ local function lobbyCheck()
     end
 end
 
--- End screen (user, 2026-11-09): a match started by a joiner or Auto Summer Hunt never stays on the end screen. GameFinished up for 3 min with the hub
+-- End screen (user, 2026-11-09): a match never stays on the end screen, whether a joiner started it or not. GameFinished up for 3 min with the hub
 -- alive means the finish chain did not get us out (every call tried once, an empty chain after a portal loss with Auto Return Lobby off, a dungeon room
 -- that would not open): the lobby remote first, the rejoin a minute later. A dungeon gets 10 min, its last room may still be opening chests
 -- (they are kept: the lobby opens them too). A seamless replay drops GameFinished and resets this.
 local function unattended()
-    if Core.config.party and Core.config.party.follow then return true end -- a follower gets 2 min for the host's pick (below), Summer member or not
-    if summerOn() then return not (Hub.Summer and Hub.Summer.party_role and Hub.Summer.party_role() == "Member") end -- a member follows the host
-    for _, m in Core.config.joiner or {} do
-        if type(m) == "table" and m.enable then return true end
-    end
-    return false
+    -- a Summer member follows the host's pick; everyone else (follower, joiner, Auto Summer Hunt, none of them) gets the rescue
+    return not (summerOn() and Hub.Summer and Hub.Summer.party_role and Hub.Summer.party_role() == "Member")
 end
 local finAt, finStage = nil, 0
 local function endScreenCheck()
@@ -166,12 +162,12 @@ end)
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
     local function set(key) return function(v) cfg[key] = v Core.save_config() end end
-    local box = Tabs.Misc:AddLeftGroupbox("Stall Watchdog", "shield")
-    box:AddToggle("WatchdogEnable", { Text = "Stall Watchdog", Tooltip = "While Auto Summer Hunt runs: retries a lobby that never starts a Hunt, rejoins a match whose wave stopped, and reports both to the webhook (Webhook tab). Reports 'recovered' after the rejoin. With any joiner or Auto Summer Hunt on: a match that sits on the end screen for 3 minutes (a dungeon: 10) goes back to the lobby.", Default = cfg.enable, Callback = set("enable") })
-    box:AddSlider("WatchdogLobby", { Text = "Lobby Stall (minutes)", Tooltip = "No Hunt started after this long: retry. After twice as long: rejoin.", Default = cfg.lobby_min, Min = 2, Max = 30, Rounding = 0, Callback = set("lobby_min") })
-    box:AddSlider("WatchdogMatch", { Text = "Match Stall (minutes)", Tooltip = "The wave (or end screen) has not changed this long: rejoin the lobby.", Default = cfg.match_min, Min = 2, Max = 30, Rounding = 0, Callback = set("match_min") })
+    local box = Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy") -- the box src/match.lua made (Auto Rejoin and Loading Failsafe are in it)
+    box:AddToggle("WatchdogEnable", { Text = "Stall Watchdog", Tooltip = "While Auto Summer Hunt runs: retries a lobby that never starts a Hunt, rejoins a match whose wave stopped, and reports both to the webhook (Webhook tab). Reports 'recovered' after the rejoin. Any match that sits on the end screen for 3 minutes (a dungeon: 10) goes back to the lobby.", Default = cfg.enable, Callback = set("enable") })
+    box:AddSlider("WatchdogLobby", { Text = "Lobby Stall", Tooltip = "No Hunt started after this long: retry. After twice as long: rejoin.", Default = cfg.lobby_min, Min = 2, Max = 30, Rounding = 0, Suffix = " min", Callback = set("lobby_min") })
+    box:AddSlider("WatchdogMatch", { Text = "Match Stall", Tooltip = "The wave (or end screen) has not changed this long: rejoin the lobby.", Default = cfg.match_min, Min = 2, Max = 30, Rounding = 0, Suffix = " min", Callback = set("match_min") })
     box:AddToggle("WatchdogSummary", { Text = "Hunt Summary Webhook", Tooltip = "Sends the rounds, wins and Summer Pearls of the last interval to the webhook.", Default = cfg.summary, Callback = set("summary") })
-    box:AddSlider("WatchdogHours", { Text = "Summary Every (hours)", Default = cfg.summary_hours, Min = 1, Max = 48, Rounding = 0, Callback = set("summary_hours") })
+    box:AddSlider("WatchdogHours", { Text = "Summary Every", Default = cfg.summary_hours, Min = 1, Max = 48, Rounding = 0, Suffix = " h", Callback = set("summary_hours") })
     box:AddButton("Send Summary Now", function()
         local text = sendSummary()
         pcall(Hub.UI.Library.Notify, Hub.UI.Library, { Title = "Zeno Hub", Description = text or "No Hunt rounds logged in that time.", Time = 6 })

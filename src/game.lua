@@ -70,8 +70,8 @@ end
 
 -- Stage type (Nousigi's list) and map display name of a match's LevelData.
 -- Verified: Story, Legend, Raid, Challenge, Daily Challenge, Infinity Mansion. From flags only (UNVERIFIED):
--- Infinite (id suffix), Portal, Assassin Contract, Dungeon Run.
-Game.STAGE_TYPES = { "Story", "Infinite", "Legend", "Raid", "Artifact", "Infinity Mansion", "Challenge", "Daily Challenge", "Portal", "Assassin Contract", "Dungeon Run", "Event" }
+-- Infinite (id suffix), Portal, Dungeon Run.
+Game.STAGE_TYPES = { "Story", "Infinite", "Legend", "Raid", "Artifact", "Infinity Mansion", "Challenge", "Daily Challenge", "Portal", "Dungeon Run", "Event" }
 function Game.stage(ld)
     if not ld then return end
     local Worlds, Maps = Game.data("Worlds"), Game.data("Maps")
@@ -81,7 +81,6 @@ function Game.stage(ld)
     if id == "__DAILY_CHALLENGE" then return "Daily Challenge", mapName end
     if ld._gamemode == "infinite_tower" then return "Infinity Mansion", mapName end
     if ld._gamemode == "challenge" then return "Challenge", w and w.name or mapName end
-    if ld._event_contract then return "Assassin Contract", mapName end
     if ld._dungeon then return "Dungeon Run", mapName end
     if ld._is_map_or_portal_level then return "Portal", mapName end
     if w and w.legend_stage then return "Legend", w.name end

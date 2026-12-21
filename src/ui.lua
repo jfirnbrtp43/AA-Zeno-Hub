@@ -6,7 +6,7 @@ local Core = Hub.Core
 Core.config.ui = Core.config.ui or {}
 
 local TAB_LIST = {
-    { "Lobby", "house" }, { "Joiner", "door-open" }, { "Macro", "play" }, { "Webhook", "webhook" },
+    { "Plan", "list-checks" }, { "Lobby", "house" }, { "Joiner", "door-open" }, { "Macro", "play" }, { "Webhook", "webhook" },
     { "Summer", "sun" }, { "Misty", "moon" }, { "Stadium", "castle" }, { "Halloween", "ghost" }, { "Dungeon", "skull" },
     { "Game", "swords" }, { "Units", "sparkles" }, { "Auto Play", "bot", "AutoPlay" },
     { "Misc", "ellipsis" }, { "Info", "info" }, { "Settings", "settings" },

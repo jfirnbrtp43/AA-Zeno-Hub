@@ -11,22 +11,24 @@ local cfg = Core.config.party or {}
 Core.config.party = cfg
 local defaults = { follow = false, host = false, names = "", wait = 45, accept = false, server_id = "", server_join = false, server_make = false }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
+-- The names are a list now (cfg.list); the comma string cfg.names is kept in step with it because src/misc.lua still reads it. The old string migrates once.
+if type(cfg.list) ~= "table" then
+    cfg.list = {}
+    for token in tostring(cfg.names):gmatch("[^,;%s]+") do table.insert(cfg.list, token) end
+end
+local function syncNames() cfg.names = table.concat(cfg.list, ",") end
+syncNames()
 
 local Party = {}
 local function alive() return env.ZenoHub == Hub end
 
--- Listed names -> players in this server now (exact name or display name first, then a prefix; any case).
+-- Listed names -> players in this server now (exact user name or display name; any case).
 local function listed()
     local out, seen = {}, {}
-    for token in cfg.names:gmatch("[^,;%s]+") do
+    for _, token in cfg.list do
         local t, hit = token:lower(), nil
         for _, p in Players:GetPlayers() do
             if p ~= LP and (p.Name:lower() == t or p.DisplayName:lower() == t) then hit = p break end
-        end
-        if not hit then
-            for _, p in Players:GetPlayers() do
-                if p ~= LP and (p.Name:lower():find(t, 1, true) == 1 or p.DisplayName:lower():find(t, 1, true) == 1) then hit = p break end
-            end
         end
         if hit and not seen[hit] then seen[hit] = true table.insert(out, hit) end
     end
@@ -58,6 +60,7 @@ local function flag(pad, name) local v = pad:FindFirstChild(name) return v and v
 local retryAt = 0
 local function follow()
     if os.clock() < retryAt then return end
+    if Hub.Joiner and Hub.Joiner.paused and Hub.Joiner.paused() then return end -- Pause Joiners: no new pad join
     local all = pads()
     for _, pad in all do if members(pad)[LP] then return end end -- already on a pad
     for _, host in listed() do
@@ -104,9 +107,7 @@ end
 
 -- How many listed names are not in this server yet (the other account is still loading into the lobby).
 function Party.absent()
-    local n = 0
-    for _ in cfg.names:gmatch("[^,;%s]+") do n += 1 end
-    return math.max(0, n - #listed())
+    return math.max(0, #cfg.list - #listed())
 end
 
 -- Host side: invite the listed players and wait until every one of them in the server is in the party (or the time runs out).
@@ -234,7 +235,7 @@ if Hub.mode == "lobby" then
         task.wait(5)
         while alive() do
             -- Host Mode keeps the party formed in the lobby by itself (user, 2026-11-20: the invite was only sent while a joiner or the Hunt was opening a pad).
-            if cfg.host and cfg.names ~= "" and #missing() > 0 then invite() end
+            if cfg.host and #cfg.list > 0 and #missing() > 0 then invite() end
             if cfg.follow then
                 local ok, err = xpcall(follow, debug.traceback)
                 if not ok then Core.log("ERROR party", err) end
@@ -252,14 +253,56 @@ local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
     local function set(key) return function(v) cfg[key] = v Core.save_config() end end
     local box = Tabs.Joiner:AddRightGroupbox("Party Farming", "users")
-    box:AddInput("PartyNames", { Text = "Party Player", Tooltip = "Username (or display name) of who to follow, or who the host waits for. Several: separate with commas.", Default = cfg.names, Placeholder = "username, then Enter", Finished = true, Callback = function(v)
-        cfg.names = (v or ""):match("^%s*(.-)%s*$")
+    -- Name list: type a name + Enter to add it; click a row to remove it. The mark is checked against Roblox (the name exists), never blocking the UI.
+    local MAX_ROWS, status, rows = 10, {}, {}
+    local function check(name)
+        local key = name:lower()
+        if status[key] ~= nil then return end
+        status[key] = "?"
+        task.spawn(function()
+            local ok, id = pcall(Players.GetUserIdFromNameAsync, Players, name)
+            status[key] = ok and id ~= nil
+            if rows.refresh then rows.refresh() end
+        end)
+    end
+    function rows.refresh()
+        for i, r in rows do
+            if type(i) == "number" then
+                local name = cfg.list[i]
+                r:SetVisible(name ~= nil)
+                if name then
+                    local st = status[name:lower()]
+                    r:SetText((st == true and "✓ " or st == false and "✗ " or "… ") .. name .. "   (click to remove)")
+                end
+            end
+        end
+    end
+    local input
+    input = box:AddInput("PartyNames", { Text = "Add Party Player", Tooltip = "Username to follow, or for the host to wait for. Type it and press Enter.", Default = "", Placeholder = "username, then Enter", Finished = true, Callback = function(v)
+        local name = (v or ""):match("^%s*(.-)%s*$")
+        if name == "" or #cfg.list >= MAX_ROWS then return end
+        for _, n in cfg.list do if n:lower() == name:lower() then return end end
+        table.insert(cfg.list, name)
+        syncNames()
         Core.save_config()
+        check(name)
+        rows.refresh()
+        if input then input:SetValue("", true) end
     end })
+    for i = 1, MAX_ROWS do
+        rows[i] = box:AddButton({ Text = "-", Tooltip = "Removes this name.", Func = function()
+            table.remove(cfg.list, i)
+            syncNames()
+            Core.save_config()
+            rows.refresh()
+        end })
+    end
+    for _, n in cfg.list do check(n) end
+    rows.refresh()
     box:AddToggle("PartyFollow", { Text = "Follow Host", Tooltip = "Joins the pad of a listed player as soon as they have picked a level. Turn the joiners off on this account.", Default = cfg.follow, Callback = set("follow") })
     box:AddToggle("PartyAccept", { Text = "Auto Accept Party Invite", Tooltip = "Accepts a game party invite from a listed player (lobby). The host account invites with Summer > Multi Farm Role = Host.", Default = cfg.accept, Callback = set("accept") })
     box:AddToggle("PartyHost", { Text = "Host Mode", Tooltip = "The joiners wait for the listed players to be on the pad before starting the teleport.", Default = cfg.host, Callback = set("host") })
-    box:AddSlider("PartyWait", { Text = "Host Wait (second)", Tooltip = "Longest the host waits for the party; it starts without them after that.", Default = cfg.wait, Min = 5, Max = 65, Rounding = 0, Callback = set("wait") })
+    box:AddSlider("PartyWait", { Text = "Host Wait", Suffix = " s", Tooltip = "Longest the host waits for the party; it starts without them after that.", Default = cfg.wait, Min = 5, Max = 65, Rounding = 0, Callback = set("wait") })
 
     local srv = Tabs.Joiner:AddRightGroupbox("Server", "server")
     srv:AddInput("ServerId", { Text = "Server ID", Tooltip = "The ID of a player server (like XXXX-XXXX, from the game's Servers menu or the host's Copy My Server ID button).", Default = cfg.server_id, Placeholder = "XXXX-XXXX", Finished = true, Callback = function(v)

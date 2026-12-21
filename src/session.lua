@@ -146,7 +146,7 @@ if UI and UI.Tabs.Info then
             if UI.Library then UI.Library:Notify(ok and "session report sent" or ("report failed: " .. tostring(code)), 4) end
         end)
     end)
-    box:AddSlider("SessionReportMin", { Text = "Report Every (min)", Tooltip = "Posts the session report to the webhook on this schedule. 0 = off.", Default = cfg.report_min, Min = 0, Max = 240, Rounding = 0,
+    box:AddSlider("SessionReportMin", { Text = "Report Every", Tooltip = "Posts the session report to the webhook on this schedule. 0 = off.", Default = cfg.report_min, Min = 0, Max = 240, Rounding = 0, Suffix = "min",
         Callback = function(v) cfg.report_min = v Core.save_config() end })
     task.spawn(function()
         while env.ZenoHub == Hub do

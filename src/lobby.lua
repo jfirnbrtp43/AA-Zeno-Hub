@@ -130,7 +130,7 @@ end
 -- Claimers ------------------------------------------------------------------------------------------------
 local npcWait = {} -- event NPC quest id -> os.clock() before which it is not tried again
 local function claim()
-    local c = cfg.claim
+    local c = { quest = true, mission = true, level = true, battlepass = true, npc = true } -- always on (Settings > Advanced > claimers)
     local session = svc().session
     local pd = session.profile_data
     local complete = {} -- quest info id -> done, from the game's own check
@@ -217,20 +217,34 @@ local shopFail = {} -- id -> { gold, bought }: skipped until restock or gold inc
 local function shop()
     local G = Game.loader().load_client_service(script, "GoldShopServiceClient")
     local stock = G.shop_items_for_sale
-    if not stock then return end
+    if not stock then return Core.log("lobby shop: no shop_items_for_sale yet") end
     local bought = svc().session.profile_data.gold_shop_data.bought_items or {}
     local gold = stats.gold_amount.Value
-    for id in stock do cfg.shop.known[id] = true end
+    for id, it in stock do cfg.shop.known[id] = type(it) == "table" and it.id or id end
     for id, on in cfg.shop.items do
         local it = stock[id]
+        if on and not it then
+            if not shopFail[id] then Core.log("lobby shop:", id, "is not in the current rotation") end
+            shopFail[id] = shopFail[id] or { gold = math.huge, bought = -1 }
+            continue
+        end
+        if not (on and it) then continue end
         local b = bought[id] or 0
         local f = shopFail[id]
         if f and f.bought == b and gold <= f.gold then continue end
-        local n = on and it and math.min(it.stock - b, math.floor(gold / it.gold_cost)) or 0
+        -- Items sold for gems (gem_cost only) are never bought here. stock can be the string "inf" (the game's UI checks it the same way).
+        if type(it.gold_cost) ~= "number" or it.gold_cost <= 0 then
+            if not shopFail[id] then Core.log("lobby shop:", id, "has no gold_cost (gem item?), skipped") end
+            shopFail[id] = { gold = math.huge, bought = b }
+            continue
+        end
+        local left = it.stock == "inf" and math.huge or (tonumber(it.stock) or 0) - b
+        local n = math.min(left, math.floor(gold / it.gold_cost))
         if n > 0 then
             local beforeG, beforeB = stats.gold_amount.Value, b
             Core.log("lobby shop", id, n)
-            call("buy_gold_shop_item", id, tostring(n))
+            local ok, err = pcall(call, "buy_gold_shop_item", id, tostring(n))
+            if not ok then Core.log("lobby shop: buy_gold_shop_item errored:", tostring(err)) end
             task.wait(2)
             local afterG = stats.gold_amount.Value
             local afterB = (svc().session.profile_data.gold_shop_data.bought_items or {})[id] or 0
@@ -270,7 +284,8 @@ local function gambler()
             have[cost.item_id] = have[cost.item_id] or count(cost.item_id)
             local f = gamblerFail[key]
             if f and f.bought == b and have[cost.item_id] <= f.have then continue end
-            local n = math.min(it.stock - b, math.floor(have[cost.item_id] / cost.amount))
+            local left = it.stock == "inf" and math.huge or (tonumber(it.stock) or 0) - b -- stock can be the string "inf"
+            local n = math.min(left, math.floor(have[cost.item_id] / cost.amount))
             if n > 0 then
                 local beforeH, beforeB = count(cost.item_id), b
                 Core.log("lobby gambler", key, n)
@@ -521,7 +536,8 @@ end
 
 -- Codes ---------------------------------------------------------------------------------------------------
 -- Same source as Nousigi; only strong-tagged uppercase words of 5+ characters are tried, each once.
-local CODES_URL = "https://videogameschronicle.com/guide/anime-adventures-codes-roblox"
+local function advanced(key) local a = Core.config.advanced return not (a and a[key] == false) end
+local CODES_URL ="https://videogameschronicle.com/guide/anime-adventures-codes-roblox"
 local function redeemCodes()
     local ok, html = pcall(game.HttpGet, game, CODES_URL)
     if not ok then return Core.log("lobby codes: fetch failed") end
@@ -590,13 +606,13 @@ local function every(name, sec, enabled, fn, noProfile)
     end)
 end
 if LOBBY then
-    every("claim", 60, function() local c = cfg.claim return c.quest or c.mission or c.level or c.battlepass or c.npc end, claim)
+    every("claim", 60, function() return advanced("claimers") end, claim)
     every("shop", 30, function() return cfg.shop.enable end, function() shop() Core.save_config() end)
     every("gambler", 30, function() return cfg.gambler.enable end, function() gambler() Core.save_config() end)
     every("stars", 15, function() return cfg.stars.enable end, stars)
     every("summon", 5, function() return cfg.special.enable or cfg.legacy.enable or cfg.event.enable end, summon) -- 5 s between passes (was 20): a newly featured target is summoned within seconds
-    every("zoom", 5, function() return cfg.zoom end, function() LP.CameraMaxZoomDistance = cfg.zoom end, true)
-    if cfg.codes.enable then task.spawn(function() task.wait(8) pcall(redeemCodes) end) end
+    cfg.zoom = nil -- Max Camera Zoom was removed
+    if advanced("codes") then task.spawn(function() task.wait(8) pcall(redeemCodes) end) end
 end
 
 -- UI ------------------------------------------------------------------------------------------------------
@@ -637,37 +653,21 @@ local function buildUI()
     local unitName = function(id) return Units[id] and Units[id].name end
     local itemName = function(id) return Items[id] and Items[id].name end
 
-    -- Misc
-    local misc = T:AddLeftGroupbox("Misc", "settings-2")
-    if not LOBBY then misc:AddLabel("In a match these options are only saved; the jobs run when you are in the lobby.", true) end
-    misc:AddToggle("LobbyCodes", { Text = "Redeem all Codes", Tooltip = "Reads codes from videogameschronicle.com and redeems the ones not tried yet.", Default = cfg.codes.enable, Callback = function(v)
-        cfg.codes.enable = v
-        Core.save_config()
-        if v and LOBBY then task.spawn(function() pcall(redeemCodes) end) end
-    end })
-    misc:AddSlider("LobbyZoom", { Text = "Max Camera Zoom Distance", Default = math.clamp(math.floor(cfg.zoom or LP.CameraMaxZoomDistance), 10, 1000), Min = 10, Max = 1000, Rounding = 0, Callback = function(v)
-        cfg.zoom = v
-        LP.CameraMaxZoomDistance = v
-        Core.save_config()
-    end })
+    -- Claimers and codes have no toggles: they always run in the lobby (kill switches: Settings > Advanced).
 
-    -- Claimer
-    local cl = T:AddLeftGroupbox("Claimer", "gift")
-    cl:AddToggle("LobbyClaimQuest", { Text = "Auto Claim Quest", Default = cfg.claim.quest, Callback = set(cfg.claim, "quest") })
-    cl:AddToggle("LobbyClaimMission", { Text = "Auto Accept Daily Mission", Default = cfg.claim.mission, Callback = set(cfg.claim, "mission") })
-    cl:AddToggle("LobbyClaimLevel", { Text = "Auto Claim Level Milestone", Default = cfg.claim.level, Callback = set(cfg.claim, "level") })
-    cl:AddToggle("LobbyClaimBattlepass", { Text = "Auto Claim Battlepass", Default = cfg.claim.battlepass, Callback = set(cfg.claim, "battlepass") })
-    cl:AddToggle("LobbyClaimNpc", { Text = "Auto Accept All Quests", Tooltip = "Accepts every quest the game offers (event NPC quests such as Lovey and Misty, and any other requestable quest) and claims them when done.", Default = cfg.claim.npc, Callback = set(cfg.claim, "npc") })
-
-    -- Shop
+    -- Shop (cfg.shop.known: shop key -> item id; the key is what buy_gold_shop_item takes, the item id gives the name)
     local pool = {}
     for id in cfg.shop.known do table.insert(pool, id) end
     local ok, G = pcall(function() return Game.loader().load_client_service(script, "GoldShopServiceClient") end)
-    for id in (ok and G.shop_items_for_sale) or {} do if not cfg.shop.known[id] then table.insert(pool, id) end end
+    for id, it in (ok and G.shop_items_for_sale) or {} do
+        if not cfg.shop.known[id] then table.insert(pool, id) end
+        if type(it) == "table" then cfg.shop.known[id] = it.id or id end
+    end
     table.sort(pool)
     local sh = T:AddLeftGroupbox("Shop", "shopping-cart")
+    if not LOBBY then sh:AddLabel("In a match these options are only saved; the jobs run when you are in the lobby.", true) end
     sh:AddToggle("LobbyShop", { Text = "Auto Gold Shop", Tooltip = "Buys only the checked items, once per shop rotation, as many as the stock and your gold allow.", Default = cfg.shop.enable, Callback = set(cfg.shop, "enable") })
-    local shopValues, shopMap = labels(pool, itemName)
+    local shopValues, shopMap = labels(pool, function(key) local v = cfg.shop.known[key] return itemName(type(v) == "string" and v or key) end)
     sh:AddDropdown("LobbyShopItems", { Text = "Select Buy Item", Values = shopValues, Multi = true, Default = selected(cfg.shop.items), Callback = picker(cfg.shop, "items", shopMap) })
 
     -- Gambler's Shop: list = the current rotation plus every key seen before, shown by item name.
@@ -690,7 +690,7 @@ local function buildUI()
     local inv = T:AddRightGroupbox("Inventory", "package")
     inv:AddToggle("LobbyStars", { Text = "Auto Open Star (Capsule)", Tooltip = "Opens every owned star of the selected types.", Default = cfg.stars.enable, Callback = set(cfg.stars, "enable") })
     local starValues, starMap = labels(starIds, itemName)
-    inv:AddSlider("LobbyStarKeep", { Text = "Keep Stars (each type)", Tooltip = "Never opens the last N stars of a type (for example Sunny Stars saved for a banner day). 0 = open all.", Default = cfg.stars.keep or 0, Min = 0, Max = 500, Rounding = 0, Callback = set(cfg.stars, "keep") })
+    inv:AddSlider("LobbyStarKeep", { Text = "Keep Stars (each type)", Suffix = " stars", Tooltip = "Never opens the last N stars of a type (for example Sunny Stars saved for a banner day). 0 = open all.", Default = cfg.stars.keep or 0, Min = 0, Max = 500, Rounding = 0, Callback = set(cfg.stars, "keep") })
     inv:AddDropdown("LobbyStarItems", { Text = "Select Star", Values = starValues, Multi = true, Default = selected(cfg.stars.items), Callback = picker(cfg.stars, "items", starMap) })
     inv:AddButton({ Text = "Select All Stars", Tooltip = "Ticks every star type in the list above.", Func = function()
         local all = {}
@@ -715,18 +715,18 @@ local function buildUI()
     sb:AddDropdown("LobbySellRarity", { Text = "Select Auto Sell Rarity (Summon)", Tooltip = "Sells summoned units of these rarities. Never sells targets or locked units. Mythic and Secret are never sold.", Values = { "Rare", "Epic", "Legendary" }, Multi = true, Default = Core.keys(cfg.summon.sell), Callback = set(cfg.summon, "sell") })
     sb:AddToggle("LobbySellTraits", { Text = "Sell Units With Traits", Tooltip = "Also sells units that have a trait.", Default = cfg.summon.sellTraits == true, Callback = set(cfg.summon, "sellTraits") })
     sb:AddToggle("LobbySellShiny", { Text = "Sell Shiny Rare and Epic", Tooltip = "Also sells shiny Rare and Epic units.", Default = cfg.summon.sellShiny == true, Callback = set(cfg.summon, "sellShiny") })
-    sb:AddSlider("LobbyGemReserve", { Text = "Keep Gems", Tooltip = "Auto summon never spends below this many gems.", Default = cfg.summon.reserve, Min = 0, Max = 100000, Rounding = 0, Callback = set(cfg.summon, "reserve") })
+    sb:AddSlider("LobbyGemReserve", { Text = "Keep Gems", Suffix = " gems", Tooltip = "Auto summon never spends below this many gems.", Default = cfg.summon.reserve, Min = 0, Max = 100000, Rounding = 0, Callback = set(cfg.summon, "reserve") })
 
     local sp = T:AddRightGroupbox("Auto Summoner - Special", "star")
-    sp:AddToggle("LobbySpecial", { Text = "Auto Summon (Special)", Tooltip = "Summons only while one of your selected Mythic units is featured in the Special banner.", Default = cfg.special.enable, Callback = set(cfg.special, "enable") })
+    sp:AddToggle("LobbySpecial", { Text = "Auto Summon (Special)", Tooltip = "Special banner, paid with gems: summons only while one of your selected Mythic units is featured.", Default = cfg.special.enable, Callback = set(cfg.special, "enable") })
     unitOpt.special = "LobbySpecialUnits"
     sp:AddDropdown("LobbySpecialUnits", { Text = "Select Summon Unit", Values = {}, Multi = true, Default = {}, Callback = picker(cfg.special, "units") })
 
     local lg = T:AddRightGroupbox("Auto Summoner - Legacy", "history")
-    lg:AddToggle("LobbyLegacy", { Text = "Auto Summon (Legacy)", Tooltip = "Summons only while one of your selected Legacy targets is featured.", Default = cfg.legacy.enable, Callback = set(cfg.legacy, "enable") })
+    lg:AddToggle("LobbyLegacy", { Text = "Auto Summon (Legacy)", Tooltip = "Legacy banner, paid with Legacy Gems: summons only while one of your selected units is featured.", Default = cfg.legacy.enable, Callback = set(cfg.legacy, "enable") })
     unitOpt.legacy = "LobbyLegacyUnits"
     lg:AddDropdown("LobbyLegacyUnits", { Text = "Select Summon Unit", Values = {}, Multi = true, Default = {}, Callback = picker(cfg.legacy, "units") })
-    lg:AddSlider("LobbyLegacyExchange", { Text = "Auto Exchange Legacy Gem Amount", Tooltip = "Gems exchanged 1:1 into Legacy Gems when they run low. 0 = never.", Default = cfg.legacy.exchange, Min = 0, Max = 5000, Rounding = 0, Callback = set(cfg.legacy, "exchange") })
+    lg:AddSlider("LobbyLegacyExchange", { Text = "Auto Exchange Legacy Gems", Suffix = " gems", Tooltip = "Turns this many gems into Legacy Gems when they run low. 0 = off.", Default = cfg.legacy.exchange, Min = 0, Max = 5000, Rounding = 0, Callback = set(cfg.legacy, "exchange") })
 
     local ev = T:AddRightGroupbox("Auto Summoner - Event", "calendar")
     local banners = {}

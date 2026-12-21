@@ -10,10 +10,27 @@ if not UI then return {} end
 
 -- left / right = box titles, top first. height = max height in px. collapsed = start closed.
 local SPEC = {
+    Plan = { left = { "Plan" }, right = { "Modes" } },
+    ["AutoPlay"] = { left = { "Auto Play", "Team", "Unit Limits", "Map Picker" } },
+    Units = { left = { "Units" } },
     Game = {
-        left = { "Gameplay", "Auto Skip Wave", "Abilities", "Auto Sell", "Auto Leave", "Placement (match only)" },
+        left = { "Gameplay", "Auto Skip Wave", "Abilities", "Auto Sell", "Auto Leave" },
         right = { "Game Finished", "Performance", "Auto Modifier", "Modifier Priority" },
         height = { ["Modifier Priority"] = 300 },
+    },
+    Lobby = {
+        left = { "Shop", "Gambler's Shop", "Inventory" },
+        right = { "Auto Summon Banner", "Auto Summoner - Special", "Auto Summoner - Legacy", "Auto Summoner - Event" },
+    },
+    Joiner = {
+        left = { "Auto Join Setting", "World Joiner", "Legend Joiner", "Raid Joiner", "Challenge Joiner", "Daily Challenge Joiner", "Team Loadout" },
+        right = { "Cycle Farmer", "Infinity Mansion Joiner", "Portal Joiner", "Artifact Joiner", "Party Farming", "Server", "Relic Farm", "Takedown Farm" },
+        height = { ["Auto Join Setting"] = 300 },
+        collapsed = { ["Team Loadout"] = true },
+    },
+    Dungeon = {
+        left = { "Dungeon Run", "Shrine", "Shop" },
+        right = { "Room Priority" },
     },
     Summer = {
         left = { "Summer Hunt", "Weather Teams" },
@@ -22,39 +39,48 @@ local SPEC = {
     },
     Misty = {
         left = { "Village Forge", "Evolve Materials" },
-        right = { "Defenses" },
+        right = { "Misty Village Joiner", "Defenses" },
     },
-    Joiner = {
-        left = { "Auto Join Setting", "World Joiner", "Legend Joiner", "Raid Joiner", "Challenge Joiner", "Daily Challenge Joiner", "Team Equipper" },
-        right = { "Cycle Farmer", "Misty Village Joiner", "Infinity Mansion Joiner", "Portal Joiner", "Artifact Joiner", "Party Farming", "Server", "Relic Farm" },
-        height = { ["Auto Join Setting"] = 300 },
-        collapsed = { ["Team Equipper"] = true },
+    Halloween = {
+        left = { "Halloween Banner" },
+        right = { "Halloween Candy Shop", "Halloween Skins" },
     },
-    Dungeon = {
-        left = { "Dungeon Run", "Shrine", "Shop" },
-        right = { "Room Priority" },
+    Stadium = {
+        left = { "Stadium Auto Play", "In the Match", "Survival Walls", "NPC Challenges" },
+        right = { "Auto Play Settings", "Team", "Stadium Shop", "Place Order", "Upgrade Order", "Stadium Shop Buy Order" },
+        height = { ["Place Order"] = 260, ["Upgrade Order"] = 260, ["Stadium Shop Buy Order"] = 260 },
     },
     Macro = {
-        left = { "Studio", "Manage", "Macro", "Information" },
-        right = { "Play Macro Config", "Stage Macros" },
+        left = { "Studio", "Manage", "Macro" },
+        right = { "Play Macro Config", "Information", "Stage Macros" },
     },
+    Webhook = { left = { "Setting" }, right = { "Notification" } },
     Misc = {
-        left = { "Secure" },
-        right = { "Players", "Stall Watchdog" },
+        left = { "Secure", "Anonymous Mode" },
+        right = { "Players" },
+    },
+    Info = {
+        left = { "Account & Currencies", "Heaven's Stadium" },
+        right = { "Equipped Units", "Session", "Lifetime", "Unit Badges" },
     },
     Settings = {
-        left = { "Information", "UI Control", "Failsafe" },
-        right = { "Script Config", "Themes" },
-        height = { Themes = 380 },
+        left = { "About", "UI Control", "Failsafe" },
+        right = { "Script Config", "Advanced" },
     },
 }
+
+-- a named groupbox, or a tabbox that has a Name (set by its module)
+local function find(tab, n)
+    if tab.Groupboxes[n] then return tab.Groupboxes[n] end
+    for _, tb in tab.Tabboxes or {} do if tb.Name == n then return tb end end
+end
 
 local function arrange(tab, spec)
     local sides = tab.Sides
     local named = {}
     for _, list in { spec.left or {}, spec.right or {} } do
         for _, n in list do
-            local gb = tab.Groupboxes[n]
+            local gb = find(tab, n)
             if gb then named[gb.BoxHolder] = true end
         end
     end
@@ -68,7 +94,7 @@ local function arrange(tab, spec)
     for i, list in { spec.left or {}, spec.right or {} } do
         local order = {}
         for _, n in list do
-            local gb = tab.Groupboxes[n]
+            local gb = find(tab, n)
             if gb then table.insert(order, gb.BoxHolder) end
         end
         for _, c in rest[i] do table.insert(order, c) end

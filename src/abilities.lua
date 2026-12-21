@@ -9,7 +9,9 @@ local env = getgenv()
 
 local cfg = Core.config.ability or {}
 Core.config.ability = cfg
-for k, v in { normal = false, gap = 12 } do if cfg[k] == nil then cfg[k] = v end end -- no default for smart: nil = a new install (see smart_v2 below)
+cfg.normal = nil -- always on now (kill switch: Core.config.advanced.autoability)
+local function normalOn() return (Core.config.advanced or {}).autoability ~= false end
+for k, v in { gap = 12 } do if cfg[k] == nil then cfg[k] = v end end -- no default for smart: nil = a new install (see smart_v2 below)
 cfg.rules = nil -- the per-unit rule dropdowns are gone: a selected unit uses the rule built for it
 
 local Abilities = {}
@@ -100,7 +102,6 @@ end
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
     local box = Tabs.Game:AddLeftGroupbox("Abilities", "zap")
-    box:AddToggle("AbilityNormal", { Text = "Normal Auto Ability", Tooltip = "Casts ready abilities of the hotbar units Smart Auto Ability (Units tab) does not handle.", Default = cfg.normal, Callback = function(v) cfg.normal = v Core.save_config() end })
     -- Smart is one toggle per unit, on the unit's page in the Units tab (without the tab they stay here, so no option is lost).
     local tip = "Casts this unit by the rule built for it (see the text above)."
     for _, id in SMART_ORDER do
@@ -115,9 +116,9 @@ if Tabs then
     local boom = Hub.Units and Hub.Units.box("megumin_evolved")
     ;(boom or box):AddToggle("AbilityNukeAim", { Text = "Explosion Aim", Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.", Default = cfg.nuke_aim ~= false, Callback = function(v) cfg.nuke_aim = v Core.save_config() end })
     local bud = Hub.Units and Hub.Units.box("buddha_evolved")
-    ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits 50% harder and reaches 50% further but attacks half as often. Works from upgrade 3.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) cfg.buddha_form = v Core.save_config() end })
+    ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) cfg.buddha_form = v Core.save_config() end })
     local shadow = Hub.Units and Hub.Units.box("homura_evolved")
-    ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap (s)", Tooltip = "The shortest wait between two of her time stops, so the next one does not land on enemies that cannot be stopped again yet. 12 = her 4 s stop + 8 s immunity. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) cfg.gap = v Core.save_config() end })
+    ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap", Suffix = " s", Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) cfg.gap = v Core.save_config() end })
 end
 
 if Hub.mode ~= "match" then return Abilities end
@@ -726,7 +727,7 @@ local function pass()
             end
             if id == "enel_ship" then return end
             if id == "enel_evolved" then -- Normal Auto Ability would burn the cooldown on casts that spawn nothing: both modes use the ship rule
-                if smartOn(id) or cfg.normal then runArk(units) end
+                if smartOn(id) or normalOn() then runArk(units) end
                 return
             end
             if smartOn(id) then
@@ -735,7 +736,7 @@ local function pass()
                 elseif rule == "Buff cover" then runCover(id, units)
                 elseif rule == "Rotation (spaced)" then runRotation(id, units)
                 else runMeter(units) end
-            elseif cfg.normal then
+            elseif normalOn() then
                 for _, u in units do if ready(u) then cast(u, "normal") end end
             end
         end)
@@ -745,7 +746,7 @@ end
 local lastErr
 task.spawn(function()
     while alive() do
-        if cfg.smart or cfg.normal then
+        if cfg.smart or normalOn() then
             local ok, err = pcall(pass)
             if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("ERROR ability loop", lastErr) end
         end
