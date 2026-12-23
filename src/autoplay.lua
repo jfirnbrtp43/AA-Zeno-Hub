@@ -196,7 +196,7 @@ if Tabs then
     if jp then
         main:AddToggle("AP_Lanes", { Text = "Place Where Lanes Meet", Tooltip = "On a map with more than one enemy lane (Sky Island, Shibuya, Assassin Park) the units stand where the lanes come together, instead of at Distance. Maps with one lane are not changed.", Default = jp.lanes ~= false, Callback = function(v) jp.lanes = v Core.save_config() end })
     end
-    main:AddToggle("AP_Pack", { Text = "Pack Units Tight", Tooltip = "Units stand close together and may stand on the road. Needs Place Anywhere on (Game tab).", Default = cfg.pack, Callback = set("pack") })
+    main:AddToggle("AP_Pack", { Text = "Pack Units Tight", Tooltip = "Units stand close together and may stand on the road. Needs Place Anywhere on (Settings > Advanced).", Default = cfg.pack, Callback = set("pack") })
     -- The Map Picker's spots (Map Picker box, saved per map); the key AutoPlayUseLearned is the old name, kept so saved configs still match.
     main:AddToggle("AutoPlayUseLearned", { Text = "Use Map Picker Spots", Tooltip = "Each unit is placed at the spot you picked for it in the Map Picker.", Default = cfg.use_learned, Callback = set("use_learned") })
     ui.status = main:AddLabel("Status: -", true)
@@ -582,13 +582,33 @@ local function roleOf(def)
 end
 local function hitR(def) return def.override_hitbox_radius or 1.87 end
 
--- Range a unit will have once upgraded as far as Auto Upgrade takes it (placement is permanent).
-local function plannedRange(slot, h)
-    local lvl = 0
-    local lim = cfg.ulimit[slot] or 0
-    if upOn() and lim ~= -2 and h.def.upgrade then
-        lvl = lim > 0 and math.min(lim, #h.def.upgrade) or #h.def.upgrade
+-- Whose damage a buff unit raises. Commander / Windsong: the game's attack data (damage_buff__physical / __magic); Elfy: docs/game-rules.md. Idol is global
+-- (no reach to care about). Buff units not listed count for every damage type.
+local BUFFS = { erwin = "physical", wendy = "magic", leafa = "magic", leafa_evolved = "magic", hoshino = "none", hoshino_evolved = "none", hoshino_2 = "none", hoshino_2_evolved = "none" }
+local function buffKind(h) return roleOf(h.def) == "buffer" and (BUFFS[h.id] or "any") or nil end
+local function covers(buffs, kind) return buffs == "any" or (buffs ~= nil and buffs == kind) end
+
+local function dpsAt(def, level)
+    local dmg, cd = def.damage or 0, def.attack_cooldown or 1
+    for l = level, 1, -1 do
+        local u = def.upgrade and def.upgrade[l]
+        if u and u.damage then dmg = u.damage cd = u.attack_cooldown or cd break end
     end
+    return dmg / math.max(cd, 0.1)
+end
+
+-- Level a unit reaches as far as Auto Upgrade takes it, and its range / damage per second there (placement is permanent).
+local function plannedLevel(slot, h)
+    local lim = cfg.ulimit[slot] or 0
+    if not upOn() or lim == -2 or not h.def.upgrade then return 0 end
+    return lim > 0 and math.min(lim, #h.def.upgrade) or #h.def.upgrade
+end
+local function plannedPower(slot, h)
+    if isFarm(h.def) or buffKind(h) == "none" then return 0 end
+    return dpsAt(h.def, plannedLevel(slot, h)) * (h.owned and h.owned.trait_stats and h.owned.trait_stats.potency_stat or 1)
+end
+local function plannedRange(slot, h)
+    local lvl = plannedLevel(slot, h)
     local range = h.def.range or 10
     for l = lvl, 1, -1 do
         local up = h.def.upgrade[l]
@@ -753,7 +773,7 @@ local ghost, ovp, ovpB
 -- within 2.0 and accepted 2.18: larger hitboxes need ~0.75 x radius (shortcut: fits two data points; Bulma, radius 5, is a guess).
 local PACK = 1.0
 local function gapFor(a, b) local R = math.max(a, b) return R > 2 and 0.75 * R + 0.05 or PACK end
-local function packed() return cfg.pack and (Core.config.game or {}).place_anywhere end
+local function packed() return cfg.pack and (Core.config.advanced or {}).placeanywhere ~= false end -- same switch as src/gameplay.lua
 local function setupGhost()
     local folder = Instance.new("Folder")
     folder.Name = "ZenoGhost"
@@ -943,7 +963,11 @@ local function tryFuse(units)
     end
 end
 
--- Everything standing (or planned): { pos, r, range, attacks }
+-- What rank() needs to know about a unit standing or planned.
+local function entry(slot, h, pos, r, hill)
+    return { pos = pos, r = r, range = plannedRange(slot, h), attacks = not isFarm(h.def), buffer = roleOf(h.def) == "buffer", id = h.id,
+        buffs = buffKind(h), kind = h.def._base_damage_type or "physical", power = plannedPower(slot, h), hybrid = h.def.hybrid_placement, hill = hill }
+end
 local function placedList(units, virtual)
     local out = {}
     for _, u in units do
@@ -951,8 +975,7 @@ local function placedList(units, virtual)
         local h = slot and hb[slot]
         if h then
             local hbx = u:FindFirstChild("_hitbox")
-            table.insert(out, { pos = u:GetPivot().Position, r = hbx and hbx.Size.Y / 2 or hitR(h.def), range = plannedRange(slot, h), attacks = not isFarm(h.def), buffer = roleOf(h.def) == "buffer", id = h.id,
-                hybrid = h.def.hybrid_placement, hill = u:GetAttribute("_ap_hill") })
+            table.insert(out, entry(slot, h, u:GetPivot().Position, hbx and hbx.Size.Y / 2 or hitR(h.def), u:GetAttribute("_ap_hill")))
         end
     end
     for _, v in virtual or {} do table.insert(out, v) end
@@ -981,6 +1004,8 @@ StadiumPlay.bind({
     defs = defs,
     stad = stad,
     getHotbar = function() return hb end,
+    buffKind = buffKind,
+    covers = covers,
     myUnits = myUnits,
     slotOf = slotOf,
     isFarm = isFarm,
@@ -1001,6 +1026,34 @@ AutoPlay.entryPaths = StadiumPlay.entryPaths
 AutoPlay.entryAnchors = StadiumPlay.entryAnchors
 AutoPlay.arenaMove = StadiumPlay.arenaMove
 
+-- Reach between units (user, 2026-12-23), added on top of the "nearest to the origin" scores (at most about 1e5):
+-- Carrot and Vego inside each other's range (1e9); a buffer inside the range of the buffers of its own damage type (1e9, the chain needs it), then
+-- the most damage it buffs (1e8 x share of the damage per second, so the stronger unit wins when not all fit); a damage unit inside the range of
+-- the buffers for its damage type (1e6: below the hill bonus). A score, not a filter: when the best spot is refused the next best is tried.
+-- Tested by tools/autoplay-sim/reach_test.luau.
+local MATE = { goku_ssj3_evolved = "vegeta_majin_evolved", vegeta_majin_evolved = "goku_ssj3_evolved" }
+local function scoreReach(out, me, placed)
+    local mate, chain, targets, buffers, total = nil, {}, {}, {}, 0
+    for _, pl in placed do
+        if pl.id == MATE[me.id] then mate = pl end
+        if me.buffs and me.buffs ~= "any" and me.buffs ~= "none" and pl.buffs == me.buffs then table.insert(chain, pl)
+        elseif covers(me.buffs, pl.kind) and pl.power > 0 then table.insert(targets, pl) total += pl.power
+        elseif not me.buffs and covers(pl.buffs, me.kind) then table.insert(buffers, pl) end
+    end
+    local function flatDist(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2) end
+    for _, c in out do
+        if mate then -- 3D: Carrot stands on a hill, and height may count
+            local d = math.sqrt(flatDist(c.pos, mate.pos) ^ 2 + (c.pos.Y - mate.pos.Y) ^ 2)
+            c.score += d <= math.min(me.range, mate.range) * 0.95 and 1e9 or -d * 1e6
+        end
+        local n, power, near = 0, 0, 0
+        for _, b in chain do if flatDist(c.pos, b.pos) <= math.min(me.range, b.range) * 0.95 then n += 1 end end
+        for _, t in targets do if flatDist(c.pos, t.pos) <= me.range * 0.95 then power += t.power end end
+        for _, b in buffers do if flatDist(c.pos, b.pos) <= b.range * 0.95 then near += 1 end end
+        c.score += (#chain > 0 and 1e9 * n / #chain or 0) + (total > 0 and 1e8 * power / total or 0) + (#buffers > 0 and 1e6 * near / #buffers or 0)
+    end
+end
+
 -- Candidate spots for a slot, nearest first. `center` is the origin: the path point at Distance.
 -- Ground units may stand on ground within Ground Percentage of their range from it, hill units (and units that use either) on
 -- hills within Hill Percentage; `boost` widens both radii when nothing in the pass before passed the hitbox check. Candidates are
@@ -1014,7 +1067,9 @@ local function rank(slot, h, placed, center, around, boost, picked)
         local hills = StadiumPlay.rankHills(h, R0, placed)
         if hills then return hills end
     end
-    if roleOf(def) == "farm" then -- money units do not attack: use the longest range in the lineup so they stand with the others
+    local buffs = buffKind(h)
+    local support = roleOf(def) == "farm" or buffs == "none"
+    if support then -- money units and Idol do not attack: use the longest range in the lineup so they stand with the others
         R0 = 0
         for sl, hh in hb do if not isFarm(hh.def) then R0 = math.max(R0, plannedRange(sl, hh)) end end
         if R0 == 0 then R0 = 20 end
@@ -1022,6 +1077,8 @@ local function rank(slot, h, placed, center, around, boost, picked)
     local cap = R0 * 1.5 + 10
     local function radius(pct) return math.min(math.max(pct / 100 * R0, 8) * (boost or 1), cap) end
     local gR, hR = radius(cfg.ground), radius(cfg.hill)
+    -- A buffer, Carrot and Vego look further out: their spot depends on where the others stand, not only on the origin.
+    if not stad() and not picked and not support and (BUFFS[h.id] or MATE[h.id]) then gR, hR = cap, cap end
     local cx, cz = math.floor(center.X / STEP + 0.5), math.floor(center.Z / STEP + 0.5)
     local n = math.ceil(math.max(gR, hR) / STEP)
     local out = {}
@@ -1043,7 +1100,7 @@ local function rank(slot, h, placed, center, around, boost, picked)
     -- Touching spots come first: the origin itself, then the four sides (and corners, a little later) of every unit standing,
     -- at exactly hitbox + hitbox + gap, the ones closest to the origin (square distance) first. The grid cells above are the fallback.
     local r0, seen = hitR(def), {}
-    local isBuf0 = roleOf(def) == "buffer"
+    local isBuf = roleOf(def) == "buffer"
     local function touching(x, z, bonus, lift)
         local ex, ez = x - center.X, z - center.Z
         local d = math.sqrt(ex * ex + ez * ez)
@@ -1058,10 +1115,8 @@ local function rank(slot, h, placed, center, around, boost, picked)
     end
     touching(center.X, center.Z, 0)
     local DIRS = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0.7071, 0.7071, 4 }, { -0.7071, 0.7071, 4 }, { 0.7071, -0.7071, 4 }, { -0.7071, -0.7071, 4 } }
-    local hasCopy = false
-    for _, pl in placed do if pl.id == h.id then hasCopy = true end end
     -- Copies of the same unit stand against each other first (all Leafas together, all Erwins together), then a buffer against buffers.
-    local function rankOf(pl) return pl.id == h.id and 1 or ((isBuf0 and pl.buffer) and 2 or 3) end
+    local function rankOf(pl) return pl.id == h.id and 1 or ((isBuf and pl.buffer) and 2 or 3) end
     for pass = 1, 3 do
         for _, pl in placed do
             if rankOf(pl) == pass then
@@ -1071,38 +1126,20 @@ local function rank(slot, h, placed, center, around, boost, picked)
             end
         end
     end
-    -- Buffs only reach units inside the buffer's range (Erwin 15, Leafa 25): a buffer takes the spots that reach the most units standing
-    -- (two buffers: within the shorter range), and an attacker takes the spots inside a standing buffer's range. Nothing fits = no filter (the unit is still placed).
-    local isBuf = roleOf(def) == "buffer"
-    local anchors = {}
-    for _, pl in placed do
-        if pl.attacks and roleOf(def) ~= "farm" then
-            if isBuf and pl.buffer then table.insert(anchors, { pos = pl.pos, reach = math.min(R0, pl.range) * 0.95 }) -- two buffers: the shorter range decides
-            elseif isBuf then table.insert(anchors, { pos = pl.pos, reach = R0 * 0.95 })
-            elseif pl.buffer then table.insert(anchors, { pos = pl.pos, reach = pl.range * 0.95 }) end
-        end
-    end
     -- Soaring enemies only take damage from units standing on a hill (game text, and `_on_hill` in its targeting code): a hybrid unit that attacks takes a hill
-    -- spot whenever one is a candidate (ground spots stay as the fallback, and the buffer reach filter below does not drop hill spots).
+    -- spot whenever one is a candidate (ground spots stay as the fallback, and a hill outranks standing in a buffer's range).
     local hillFirst = not picked and cfg.hybrid_hill and def.hybrid_placement and not def.hill_unit and roleOf(def) ~= "buffer" and roleOf(def) ~= "farm"
-    local fuseVego = stad() and StadiumPlay.isFuseVego(h)
-    if stad() and isBuf and #out > 0 and not picked then
-        StadiumPlay.scoreBuffers(out, R0, placed)
-    elseif #anchors > 0 and #out > 0 and not hasCopy and not picked and not fuseVego then -- a picked spot is the user's choice, not filtered -- later copies follow their first copy (it was placed inside the reach)
-        local best = 0
-        for _, c in out do
-            local n = 0
-            for _, a in anchors do
-                if (Vector3.new(c.pos.X - a.pos.X, 0, c.pos.Z - a.pos.Z)).Magnitude <= a.reach then n += 1 end
-            end
-            c.reach = n
-            best = math.max(best, n)
-        end
-        if best > 0 then
-            local kept = {}
-            for _, c in out do if c.reach == best or (hillFirst and c.cls == "H") then table.insert(kept, c) end end
-            out = kept
-        end
+    local hasCopy = false
+    for _, pl in placed do if pl.id == h.id then hasCopy = true end end
+    if picked or support then -- a picked spot is the user's choice; money units and Idol have no reach to care about
+    elseif stad() and isBuf then StadiumPlay.scoreBuffers(out, R0, placed, buffs)
+    elseif not (stad() and (hasCopy or StadiumPlay.isFuseVego(h))) then -- Stadium copies are spread over the entries, its Vego has his own rule
+        scoreReach(out, { id = h.id, buffs = buffs, kind = def._base_damage_type or "physical", range = R0 }, placed)
+    end
+    -- Money units and Idol do not need the path: they leave the middle to the units that attack (Bulma alone blocks 3.8 studs around her).
+    if packed() and not stad() and not picked and support then
+        local keep = gapFor(r0, 1.87) + 5
+        for _, c in out do if (Vector3.new(c.pos.X - center.X, 0, c.pos.Z - center.Z)).Magnitude < keep then c.score -= 1e6 end end
     end
     if hillFirst then for _, c in out do if c.cls == "H" then c.score += 1e7 end end end
     if stad() then StadiumPlay.scorePlacement(out, h, center) end
@@ -1397,14 +1434,6 @@ local function choose(list, money, rate)
     return nil, ("slot %d %s: money %.0f / %.0f"):format(first.slot, first.h.def.name or first.h.id, money, first.cost)
 end
 
-local function dpsAt(def, level)
-    local dmg, cd = def.damage or 0, def.attack_cooldown or 1
-    for l = level, 1, -1 do
-        local u = def.upgrade and def.upgrade[l]
-        if u and u.damage then dmg = u.damage cd = u.attack_cooldown or cd break end
-    end
-    return dmg / math.max(cd, 0.1)
-end
 local function farmAt(def, level)
     if level <= 0 then return def.farm_amount or 0 end
     local u = def.upgrade and def.upgrade[level]
@@ -1641,7 +1670,7 @@ local function planSpots(units)
             end
             if not found then break end
             local hbx = hitR(e.h.def)
-            table.insert(virtual, { pos = found.pos, r = hbx, range = plannedRange(e.slot, e.h), attacks = not e.farm, buffer = roleOf(e.h.def) == "buffer", id = e.h.id, hybrid = e.h.def.hybrid_placement, hill = found.cls == "H" })
+            table.insert(virtual, entry(e.slot, e.h, found.pos, hbx, found.cls == "H"))
             table.insert(spots, { slot = e.slot, pos = found.pos, r = hbx, cls = found.cls })
         end
     end

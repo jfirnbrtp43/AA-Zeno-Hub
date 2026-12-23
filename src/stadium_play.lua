@@ -217,12 +217,12 @@ function StadiumPlay.isFuseVego(h)
 end
 
 -- Stadium buffers (user, 2026-12-13): a spot in range of every buffer standing (each other's range: the shorter one decides) first, then the
--- most damage units in range, even if some are left out. Copies too.
-function StadiumPlay.scoreBuffers(out, R0, placed)
-    local bufs, atk = {}, {}
+-- most damage it buffs in range (its damage type only, stronger units count more), even if some are left out. Copies too.
+function StadiumPlay.scoreBuffers(out, R0, placed, buffs)
+    local bufs, atk, total = {}, {}, 0
     for _, pl in placed do
-        if pl.buffer then table.insert(bufs, { pos = pl.pos, reach = math.min(R0, pl.range) * 0.95 })
-        elseif pl.attacks then table.insert(atk, pl.pos) end
+        if pl.buffer and pl.buffs == buffs then table.insert(bufs, { pos = pl.pos, reach = math.min(R0, pl.range) * 0.95 })
+        elseif ctx.covers(buffs, pl.kind) and pl.power > 0 then table.insert(atk, pl) total += pl.power end
     end
     if #bufs + #atk > 0 then
         local function d(c, p) return (Vector3.new(c.pos.X - p.X, 0, c.pos.Z - p.Z)).Magnitude end
@@ -231,8 +231,8 @@ function StadiumPlay.scoreBuffers(out, R0, placed)
             local all = true
             for _, b in bufs do if d(c, b.pos) > b.reach then all = false break end end
             local n = 0
-            for _, p in atk do if d(c, p) <= R0 * 0.95 then n += 1 end end
-            c.score += (all and 1e9 or 0) + n * 1e7
+            for _, p in atk do if d(c, p.pos) <= R0 * 0.95 then n += p.power end end
+            c.score += (all and 1e9 or 0) + (total > 0 and n / total * 1e8 or 0)
         end
     end
 end
@@ -522,11 +522,12 @@ function StadiumPlay.arenaCenter(slot, h, placed, copyNo)
     if ctx.roleOf(h.def) == "buffer" and placed then
         local R = ctx.plannedRange(slot, h) * 0.95
         local best, bestN
-        for _, pl in placed do if pl.buffer then return pl.pos end end
+        local buffs = ctx.buffKind(h)
+        for _, pl in placed do if pl.buffs == buffs then return pl.pos end end
         for _, pl in placed do
-            if pl.attacks then
+            if ctx.covers(buffs, pl.kind) and pl.power > 0 then
                 local n = 0
-                for _, q in placed do if q.attacks and not q.buffer and (flat(q.pos) - flat(pl.pos)).Magnitude <= R then n += 1 end end
+                for _, q in placed do if ctx.covers(buffs, q.kind) and (flat(q.pos) - flat(pl.pos)).Magnitude <= R then n += q.power end end
                 if not bestN or n > bestN then best, bestN = pl.pos, n end
             end
         end
