@@ -598,18 +598,6 @@ local function allMine()
     end
     return out
 end
-local function upgradeFactor(units) -- Idol's discount at her current level (her aura's upgrade_cost_buff), 1 without her
-    local f = 1
-    for _, m in units do
-        local id = m._stats.id.Value
-        if tostring(id):find("^hoshino") and defs[id] then
-            local l = m._stats.upgrade.Value
-            local aura = l > 0 and defs[id].upgrade[l].aura_buff or defs[id].aura_buff
-            for _, b in aura and aura.buffs or {} do if b.name == "upgrade_cost_buff" then f = 1 + (b.params.cost_add or 0) end end
-        end
-    end
-    return f
-end
 local sacPlan, sacAt, sacHeld = nil, 0, false
 -- a seamless replay starts a new round in the same match: Griffin is placed and sacrificed again
 task.spawn(function()
@@ -647,10 +635,9 @@ local function runSacrifice()
     end
     if #near == 0 then return end
     if not sacPlan then
-        local scale = 1
-        pcall(function() scale = workspace._DATA.LevelModifiers.player_cost_scale.Value end)
+        local scale = Game.spawnScale()
         local total
-        sacPlan, total = Abilities.spread(defs[near[1]._stats.id.Value], scale, 6, upgradeFactor(units))
+        sacPlan, total = Abilities.spread(defs[near[1]._stats.id.Value], scale, 6, Game.upgradeScale(near[1]) / math.max(scale, 0.01))
         if sacPlan then Core.log("ability griffin: buffer levels", table.concat(sacPlan, " "), "=", math.floor(total), "yen") end
     end
     -- the copies already highest get the highest planned levels; past the plan (prices off) the lowest copy goes up one

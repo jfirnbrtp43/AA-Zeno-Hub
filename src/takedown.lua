@@ -181,9 +181,7 @@ local function maxRange(u)
     local d = Units[u.unit_id]
     local r = d.range or 10
     for i = #(d.upgrade or {}), 1, -1 do if d.upgrade[i].range then r = d.upgrade[i].range break end end
-    local scale = 1
-    pcall(function() scale = workspace._DATA.LevelModifiers.player_range_scale.Value end)
-    return r * (u.trait_stats and u.trait_stats.range_stat or 1) * scale
+    return r * (u.trait_stats and u.trait_stats.range_stat or 1) * Game.modifier("player_range_scale")
 end
 local function slotId(slot)
     local col = collection()

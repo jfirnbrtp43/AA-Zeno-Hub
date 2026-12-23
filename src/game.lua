@@ -141,4 +141,20 @@ function Game.state()
     }
 end
 
+-- Prices and ranges, the game's own formulas (UnitServiceCore.calculate_spawn_cost_multiplier / calculate_upgrade_cost_multiplier). The scales are in
+-- _DATA.GameModifiers; _DATA.LevelModifiers has the same names but stayed 1 while the real cost scale was 0.7 (read live 2026-12-23).
+function Game.modifier(name)
+    local d = workspace:FindFirstChild("_DATA")
+    return value(d and d:FindFirstChild("GameModifiers"), name) or 1
+end
+-- Idol standing: the game sets this on the player and no cost scale goes above 1 (High Cost negated).
+local function negated() return (LP:GetAttribute("_negate_high_cost") or 0) > 0 end
+local function costScale(mul)
+    local v = Game.modifier("player_cost_scale") * mul
+    return math.max(0, negated() and math.min(v, 1) or v)
+end
+function Game.spawnScale() return costScale(1) end
+function Game.upgradeScale(u) return costScale(value(u:FindFirstChild("_stats"), "upgrade_cost_multiplier") or 1) end -- per unit: Idol's upgrade discount is in it
+function Game.highCost() return Game.spawnScale() > 1 end -- costs are raised right now (false once Idol stands)
+
 return Game

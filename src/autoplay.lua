@@ -533,6 +533,7 @@ local StadiumPlay = Hub.require("stadium_play")
 local defs = Game.data("Units")
 local Traits = Game.data("Traits")
 local STEP = 2 -- studs between sampled path points and between candidate cells
+local upBlock = setmetatable({}, { __mode = "k" }) -- unit -> os.clock() until which its upgrade is not tried again (it was just refused)
 local counts = { placed = 0, refused_pos = 0, refused_silent = 0, upgrades = 0, learned_cap = 0 }
 local t0 = os.clock()
 
@@ -551,27 +552,6 @@ local function hotbar()
     for slot, h in out do ids[slot] = h.id end
     setTeam(ids)
     return out
-end
-
-local function modifier(name)
-    local m = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("LevelModifiers")
-    local v = m and m:FindFirstChild(name)
-    return v and v.Value or 1
-end
--- Real prices can be above the data: portals have modifiers, one doubles every cost unless Idol (Star) is on the team (user, 2026-11-09), and it is
--- not in _DATA.LevelModifiers (3 days of logs: 2,472 upgrades refused in portals at "cost scale 1.00"). So the scale is learned from what the server
--- takes for a purchase (rounded to 0.25: kill income lands in the same moment), and nudged up when an affordable upgrade is refused.
-local paidScale = 1
-local upBlock = setmetatable({}, { __mode = "k" }) -- unit -> os.clock() until which its upgrade is not tried again (it was just refused)
-local function costScale() return modifier("player_cost_scale") * paidScale end
-local function learnPaid(before, listed) -- money before the purchase, its price by the data (level modifier included)
-    local res = LP._stats.resource
-    for _ = 1, 10 do if res.Value < before then break end task.wait(0.05) end
-    local k = math.floor((before - res.Value) / math.max(listed, 1) * 4 + 0.5) / 4
-    if k >= 1 and k <= 3 and k ~= paidScale then
-        paidScale = k
-        Core.log(("autoplay prices: the server takes %.2f x the listed cost"):format(k))
-    end
 end
 
 local function isFarm(def) return (def.farm_amount or 0) > 0 end
@@ -615,7 +595,7 @@ local function plannedRange(slot, h)
         if up and up.range then range = up.range break end
     end
     local stat = h.owned and h.owned.trait_stats and h.owned.trait_stats.range_stat or 1
-    return range * stat * modifier("player_range_scale")
+    return range * stat * Game.modifier("player_range_scale")
 end
 
 -- spawn_cap (3 when the data has none: Dark Mage, user 2026-10-26; a wrong guess is corrected by the server's refusal, see learnedCap), or 1 for the "unique" trait
@@ -1252,7 +1232,6 @@ local function place(slot, h, units, live)
         local before = os.clock()
         -- A refusal with a message is final for this spot; a silent one is tried up to 3 times, then the next spot is used.
         local res
-        local moneyBefore = LP._stats.resource.Value
         for attempt = 1, 3 do
             before = os.clock()
             -- The server itself errors on the first placement of every multi-lane match ("attempt to index nil with 'spawn'", 65 of 65 on Shibuya,
@@ -1264,7 +1243,6 @@ local function place(slot, h, units, live)
         end
         if res == true then
             counts.placed += 1
-            task.spawn(learnPaid, moneyBefore, h.def.cost * modifier("player_cost_scale"))
             if Hub.Misc and Hub.Misc.walkTo then Hub.Misc.walkTo(c.pos) end -- Misc > Walk To Units
             table.insert(recent, { pos = c.pos, r = hitR(h.def), t = os.clock() })
             logLine(("place slot %d %s %s at (%.1f, %.1f) score %.0f try %d checked %d wave %s money %.0f%s%s"):format(slot, h.id, c.cls, c.pos.X, c.pos.Z, c.score, tries, checked, tostring(workspace._wave_num.Value), LP._stats.resource.Value, picked and " picked" or "", tag))
@@ -1387,6 +1365,25 @@ local function holds()
     if d and (d.sell or d.leave) then return "units sold or leaving (Game tab)" end    return nil
 end
 
+-- Place Order, with Idol moved (user, 2026-12-23). High Cost: she goes down before everything, all prices are normal once she stands. Otherwise she only
+-- makes upgrades cheaper, so the money units that can be placed now go before her. Tested by tools/autoplay-sim/cost_test.luau.
+local function isIdol(id) return tostring(id):find("^hoshino") ~= nil end
+local function sortPlace(list, idolFirst)
+    local farmOrd = -math.huge
+    for _, e in list do if e.farm and not cfg.focus_farm then farmOrd = math.max(farmOrd, placeOrd(e.slot)) end end
+    local function key(e)
+        if not isIdol(e.h.id) then return placeOrd(e.slot) end
+        return idolFirst and -math.huge or math.max(placeOrd(e.slot), farmOrd + 0.5)
+    end
+    table.sort(list, function(a, b)
+        local fa, fb = cfg.focus_farm and a.farm, cfg.focus_farm and b.farm
+        if fa ~= fb and not (idolFirst and (isIdol(a.h.id) or isIdol(b.h.id))) then return fa end
+        local ka, kb = key(a), key(b)
+        if ka ~= kb then return ka < kb end
+        return a.slot < b.slot
+    end)
+end
+
 -- Next slot to place: wave reached, below its limit and cap, not blocked.
 local function eligible(units)
     local count = {}
@@ -1399,35 +1396,32 @@ local function eligible(units)
     -- While our Fused Hero stands the server refuses Carrot and Vego ("Unique units may not be placed with others of its kind"): both slots are full.
     local fused = false
     for _, u in units do if u._stats.id.Value == "vegito" then fused = true end end
-    local list = {}
+    local list, highCost = {}, Game.highCost()
     for slot, h in hb do
         local lim = cfg.limit[slot]
         local cap = lim > 0 and math.min(lim, placementCap(h)) or placementCap(h)
         local farm = isFarm(h.def)
-        if lim ~= -1 and wave >= cfg.wave[slot] and (count[h.uuid] or 0) < cap and (slotBlock[slot] or 0) < os.clock() and not (farm and farmSold)
+        if lim ~= -1 and (wave >= cfg.wave[slot] or highCost and isIdol(h.id)) and (count[h.uuid] or 0) < cap and (slotBlock[slot] or 0) < os.clock() and not (farm and farmSold)
             and not (fused and (h.id == FUSE_CARROT or h.id == FUSE_VEGO)) then
-            table.insert(list, { slot = slot, h = h, farm = farm, cost = h.def.cost * costScale() })
+            table.insert(list, { slot = slot, h = h, farm = farm, cost = math.ceil(h.def.cost * Game.spawnScale()) })
         end
     end
-    table.sort(list, function(a, b)
-        local fa, fb = cfg.focus_farm and a.farm, cfg.focus_farm and b.farm
-        if fa ~= fb then return fa end
-        if placeOrd(a.slot) ~= placeOrd(b.slot) then return placeOrd(a.slot) < placeOrd(b.slot) end
-        return a.slot < b.slot
-    end)
+    sortPlace(list, highCost)
     return list, count
 end
 
 -- What to place now: the first wanted unit when affordable. Smart Opening: otherwise farms first, and any unit when the wait is long.
-local function choose(list, money, rate)
+local function choose(list, money, rate, bare) -- bare = no unit of ours stands
     local first = list[1]
     if not first then return nil end
     if money >= first.cost then return first end
-    if cfg.opening then
-        for _, e in list do if e.farm and money >= e.cost then return e, "farm first while saving" end end
+    -- High Cost and Idol still to come: save for her, buying at the raised price only delays her. An empty map still gets one other unit when she is far off.
+    local forIdol = isIdol(first.h.id) and Game.highCost()
+    if cfg.opening and (not forIdol or bare) then
+        if not forIdol then for _, e in list do if e.farm and money >= e.cost then return e, "farm first while saving" end end end
         if (first.cost - money) / rate > 25 then
             local best
-            for _, e in list do if money >= e.cost and (not best or e.cost > best.cost) then best = e end end
+            for _, e in list do if money >= e.cost and not (forIdol and e.farm) and (not best or e.cost > best.cost) then best = e end end
             if best then return best, "long wait" end
         end
     end
@@ -1462,7 +1456,7 @@ local function upgradeList(units)
             if lvl < goal then
                 local def = extra or hb[slot].def
                 local step = def.upgrade and def.upgrade[lvl + 1]
-                local cost = step and step.cost and step.cost * costScale() or 0
+                local cost = step and step.cost and math.ceil(step.cost * Game.upgradeScale(u)) or 0
                 local farm = isFarm(def)
                 local value
                 if farm then
@@ -1636,12 +1630,7 @@ local function planSpots(units)
     for slot, h in hb do
         if cfg.limit[slot] ~= -1 then table.insert(list, { slot = slot, h = h, farm = isFarm(h.def) }) end
     end
-    table.sort(list, function(a, b)
-        local fa, fb = cfg.focus_farm and a.farm, cfg.focus_farm and b.farm
-        if fa ~= fb then return fa end
-        if placeOrd(a.slot) ~= placeOrd(b.slot) then return placeOrd(a.slot) < placeOrd(b.slot) end
-        return a.slot < b.slot
-    end)
+    sortPlace(list, Game.highCost())
     local virtual, spots = {}, {}
     planInfo = nil
     do
@@ -1810,17 +1799,9 @@ local function sampleEnemies()
 end
 
 local function doUpgrade(up)
-    local money = LP._stats.resource.Value
     local ok = Game.invoke("upgrade_unit_ingame", up.unit) == true
     counts.upgrades += ok and 1 or 0
-    if ok then
-        if up.cost > 0 then task.spawn(learnPaid, money, up.cost / paidScale) end
-    else
-        -- Refused: the next one in the order gets its turn for 2 s (a refused first upgrade used to hold every other one back, up to 347 calls in a row),
-        -- and with the money in hand the real price must be higher than we think.
-        upBlock[up.unit] = os.clock() + 2
-        if up.cost > 0 and money >= up.cost and paidScale < 3 then paidScale = math.min(3, paidScale * money / up.cost * 1.05) end
-    end
+    if not ok then upBlock[up.unit] = os.clock() + 2 end -- refused: the next one in the order gets its turn for 2 s (347 refused calls in a row before)
     if ok and Hub.Misc and Hub.Misc.walkTo then pcall(function() Hub.Misc.walkTo(up.unit:GetPivot().Position) end) end -- Misc > Walk To Units
     logLine(("upgrade slot %d %s %d -> %d cost %.0f value %.4f %s"):format(up.slot, up.id, up.lvl, up.lvl + 1, up.cost, up.value or 0, ok and "ok" or "refused"))
     return ok
@@ -1849,7 +1830,7 @@ function AutoPlay.start()
         ensureReady()
         pcall(snapshot)
         soarSeen = false
-        logLine(("start %s | %d lanes | cost scale %.2f"):format(stageKey(), #lanes, costScale()))
+        logLine(("start %s | %d lanes | cost scale %.2f"):format(stageKey(), #lanes, Game.spawnScale()))
         local owed = false -- Upgrade and Place: one upgrade is due after a placement
         local lastProgress, lastTrail, lastExplain, lastPrio = os.clock(), 0, 0, 0
         local fullAt = nil
@@ -1893,7 +1874,7 @@ function AutoPlay.start()
                 if os.clock() - lastPrio > 2 then lastPrio = os.clock() pcall(applyPriorities, units) end
                 local hold = holds()
                 if hold then status(hold) lastProgress = os.clock() task.wait(1) return end
-                local want, why = choose(list, money, rate)
+                local want, why = choose(list, money, rate, #units == 0)
                 local up = upOn() and pickUpgrade(upgradeList(units), money, rate)
                 if owed then
                     owed = false

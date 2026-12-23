@@ -396,12 +396,6 @@ local function hotbar()
     return byName
 end
 
-local function costScale()
-    local m = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("LevelModifiers")
-    local v = m and m:FindFirstChild("player_cost_scale")
-    return v and v.Value or 1
-end
-
 local function unitAt(cf, tol, id)
     local best, bestD
     for _, u in workspace._UNITS:GetChildren() do
@@ -447,7 +441,7 @@ function actions.spawn_unit(s, run)
         if s.key then run.keys[s.key] = here end
         return "ok"
     end
-    if not waitMoney(h.def.cost * costScale(), run) then return "fail" end
+    if not waitMoney(h.def.cost * Game.spawnScale(), run) then return "fail" end
     if Game.invoke("spawn_unit", h.uuid, s.cf) ~= true then return "fail" end
     if s.key then
         for _ = 1, 10 do
@@ -466,7 +460,7 @@ function actions.upgrade_unit_ingame(s, run)
     if st.upgrade.Value >= st.max_upgrade.Value then return "skip", "already max" end
     local up = defs[st.id.Value] and defs[st.id.Value].upgrade
     local nextUp = up and up[st.upgrade.Value + 1]
-    if nextUp and not waitMoney(nextUp.cost * costScale(), run) then return "fail" end
+    if nextUp and not waitMoney(nextUp.cost * Game.upgradeScale(u), run) then return "fail" end
     return Game.invoke("upgrade_unit_ingame", u) == true and "ok" or "fail"
 end
 function actions.sell_unit(s, run)
