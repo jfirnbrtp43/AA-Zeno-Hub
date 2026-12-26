@@ -188,14 +188,6 @@ function Summer.plan(w, owned, party)
     local team, notes = { "", "", "", "", "", "" }, {}
     team[1] = take(cands[BULBY]) and BULBY or ""
 
-    -- Support slots (user, 2026-11-02: no C.E.O., money is not a problem): Rukia in slot 2 and a bleed unit in slot 3, every weather. Rukia is the
-    -- only slow unit; a missing one falls back to a damage dealer below.
-    for _, id in SLOW_FIRST do
-        if cands[id] and not used[id] and usable(cands[id]) then team[2] = take(cands[id]).id break end
-    end
-    local bleeder = take(best(function(c) return c.r.bleed and usable(c) end))
-    if bleeder then team[3] = bleeder.id end
-
     local d1, d2
     if party then
         -- Party team (user, from friends, 2026-11-03: "best team, +100% reward boost"): Bulby, Elyssia, Zombie (Giselle), Aqua, the best pearl-boost unit
@@ -937,7 +929,7 @@ if not LOBBY then
         local rewards = {}
         for k, v in result.resource_reward or {} do rewards[tostring(k)] = tonumber(v) or 0 end
         local rec = {
-            date = os.date("!%Y-%m-%dT%H:%M:%SZ"), weather = w, map = Game.loader().LevelData.map, victory = victory,
+            date = os.date("!%Y-%m-%dT%H:%M:%SZ"), user = game:GetService("Players").LocalPlayer.Name, weather = w, map = Game.loader().LevelData.map, victory = victory,
             waves = stats.waves_completed, time = stats.time_taken, kills = stats.kills, L = cfg.tune.L, debuffs = run.debuffs,
             cards = run.cards, team = hotbarRecord(), needVegito = cfg.needVegito[w] == true, rewards = rewards, gems = result.gem_reward,
         }

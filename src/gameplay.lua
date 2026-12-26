@@ -382,8 +382,12 @@ end
 
 local done = {}
 Gameplay.done = done -- read by Auto Play: nothing is placed or upgraded once its units were sold
+local seenWave, seenLast = 0, false
 local function check()
     if not alive() then return end
+    -- A seamless replay starts a new round with the hub still loaded: the wave (or the last-wave flag, whichever drops first) goes back.
+    if waveVal.Value < seenWave or (seenLast and not lastVal.Value) then table.clear(done) end
+    seenWave, seenLast = waveVal.Value, lastVal.Value
     if applies(cfg.sell_farm) and not done.farm and reached(cfg.sell_farm) then done.farm = true sellAll(true) end
     if applies(cfg.sell) and not done.sell and reached(cfg.sell) then done.sell = true sellAll(false) end
     if cfg.leave.enable and cfg.leave.wave > 0 and not done.leave and waveVal.Value >= cfg.leave.wave then

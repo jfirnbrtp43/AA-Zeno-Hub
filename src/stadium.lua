@@ -414,7 +414,7 @@ local function autoWalls()
         end)
         if not ok then log("ERROR funnel", err) end
         -- set also after an error, so a failing plan is not retried every 2 s; a refused wall = plan again with what is left (once per refusal)
-        funnelDoors = (refused and ok) and nil or doors
+        funnelDoors = not (refused and ok) and doors or nil
         refused = false
         funnelBusy = false
     end)

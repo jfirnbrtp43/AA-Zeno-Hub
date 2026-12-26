@@ -134,7 +134,8 @@ local function matchTakedowns(id)
         for _, m in folder and folder:GetChildren() or {} do
             local st = m:FindFirstChild("_stats")
             local uid, td = st and st:FindFirstChild("id"), st and st:FindFirstChild("takedown_count")
-            if uid and td and uid.Value == id then n += (tonumber(td.Value) or 0) end
+            local owner = st and st:FindFirstChild("player")
+            if uid and td and uid.Value == id and owner and owner.Value == LP then n += (tonumber(td.Value) or 0) end
         end
     end)
     return n

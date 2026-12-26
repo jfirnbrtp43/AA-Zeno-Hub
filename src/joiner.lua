@@ -622,13 +622,18 @@ end
 local function try(mode)
     if cfg.paused then return false, "paused" end
     -- Summer Hunt joins itself (team for the weather, matchmaking or pad): src/summer.lua. false = nothing to join now (toggle off, waiting for Starfall), so the next mode runs.
-    if mode == "summer" then return Hub.Summer ~= nil and Hub.Summer.join() end
+    if mode == "summer" then
+        if not (Hub.Summer and Core.config.summer and Core.config.summer.enable) then return false end
+        if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end
+        return Hub.Summer.join()
+    end
     -- Heaven's Stadium enters itself too (src/stadium.lua: Fight / Climb / Survival, main lobby -> Stadium lobby); its team loads first.
     if mode == "stadium" then
         if not (Hub.Stadium and Hub.Stadium.join and Core.config.stadium and Core.config.stadium.on) then return false end
         -- Two slots (user, 2026-12-14): Survival (Host / Join) has its own team, Fight and Climb share the other.
         local surv = tostring(Core.config.stadium.mode):find("Survival") ~= nil
         equipTeam("stadium", surv and cfg.team.stadium_survival or nil)
+        if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end
         return Hub.Stadium.join()
     end
     local ok, plan, why = pcall(modes[mode])

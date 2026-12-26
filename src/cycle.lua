@@ -64,7 +64,7 @@ end
 
 -- Joiner, right before it joins: this match belongs to the cycle.
 function Cycle.mark(mode)
-    if Cycle.active() == mode then cfg.joined = true Core.save_config() end
+    if Cycle.active() == mode and not cfg.joined then cfg.joined = true Core.save_config() end
 end
 
 local stalledSince, lastWhy
@@ -134,7 +134,7 @@ if Tabs and J and J.mode_names then
     modeDD = box:AddDropdown("CycleMode", { Text = "Step Mode", Tooltip = "The joiner mode this step plays. Off leaves the step empty.", Values = values, Default = "Off", Callback = function(v)
         if loading then return end
         if v == "Off" or not keyOf(v) then cfg.steps[picked] = false
-        else cfg.steps[picked] = { mode = v, wins = type(cfg.steps[picked]) == "table" and cfg.steps[picked].wins or 5 } end
+        else cfg.steps[picked] = { mode = v, wins = winsSl.Value } end
         Core.save_config()
         refresh()
     end })
