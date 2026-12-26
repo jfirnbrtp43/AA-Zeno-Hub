@@ -686,10 +686,10 @@ function recorders.upgrade_unit_ingame(at, u)
     for _ = 1, 20 do
         task.wait(0.1)
         local lvl = u._stats.upgrade.Value
-        if lvl > before then
-            -- Spam clicks: pending handlers share level changes; one step per level gained, each level once.
-            local from = math.max(recording.levels[u] or before, before)
-            recording.levels[u] = math.max(lvl, recording.levels[u] or 0)
+        -- Spam clicks: pending handlers share level changes; one step per level gained, each level once. A handler whose level was already recorded waits for its own.
+        local from = math.max(recording.levels[u] or before, before)
+        if lvl > from then
+            recording.levels[u] = lvl
             for l = from + 1, lvl do addStep(unitStep(u, "upgrade_unit_ingame", { Upgrade = l }), at) end
             return
         end

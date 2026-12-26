@@ -42,7 +42,8 @@ local function add(id, n)
 end
 
 local unsub = Core.on("run_finished", function(rec)
-    if os.time() - (st.last or 0) > IDLE then st = fresh() end
+    local began = os.time() - (tonumber(rec.time) or 0) -- the gap is measured to the start of the match, not to its end
+    if began - (st.last or 0) > IDLE then st = fresh() st.start = began end
     st.last = os.time()
     st.matches += 1
     if rec.victory then st.wins += 1 end

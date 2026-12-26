@@ -1954,6 +1954,8 @@ table.insert(Hub.connections, game.ReplicatedStorage:WaitForChild("endpoints"):W
     }) .. "\n"
     local path = Core.paths.data .. "/autoplay_runs.log"
     pcall(function() if isfile(path) then appendfile(path, line) else writefile(path, line) end end)
+    for k in counts do counts[k] = 0 end -- a seamless replay keeps the hub loaded: the next line starts from zero
+    t0, trailSeen, trailOff = os.clock(), 0, 0
 end))
 
 if cfg.enable then AutoPlay.start() end

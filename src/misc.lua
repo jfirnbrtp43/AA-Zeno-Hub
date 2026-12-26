@@ -77,7 +77,8 @@ function Misc.missing_players()
     for token in (cfg.wait_names or ""):gmatch("[^,;%s]+") do
         local here = false
         for _, p in Players:GetPlayers() do
-            if p ~= LP and matches(p, token) then here = true break end
+            local t = token:lower() -- the start of a name is enough here (matches() is exact: it decides who is exempt)
+            if p ~= LP and (p.Name:lower():sub(1, #t) == t or p.DisplayName:lower():sub(1, #t) == t) then here = true break end
         end
         if not here then return token end
     end

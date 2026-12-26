@@ -39,7 +39,7 @@ function Watchdog.summary(hours)
     local rounds, wins, pearls, secs = 0, 0, 0, 0
     for line in readfile(path):gmatch("[^\n]+") do
         local ok, r = pcall(HttpService.JSONDecode, HttpService, line)
-        if ok and type(r) == "table" and type(r.date) == "string" and r.date >= since then
+        if ok and type(r) == "table" and type(r.date) == "string" and r.date >= since and (r.user == nil or r.user == LP.Name) then -- one file for every account; rounds logged before 2026-12-26 have no user
             rounds += 1
             if r.victory then wins += 1 end
             pearls += tonumber(r.rewards and r.rewards.SummerPearls) or 0

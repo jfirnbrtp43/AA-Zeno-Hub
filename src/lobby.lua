@@ -492,6 +492,7 @@ local function targetLoop(key, hit, fkey)
             end
         end
     end
+    if next(hit) and not (alive() and cfg[key].enable) then return end -- switched off or reloaded half way: not handled
     -- Handled either way (done or gave up), so a match is not sent back for the same rotation again.
     cfg.summon.done[banner] = fkey
     Core.save_config()
