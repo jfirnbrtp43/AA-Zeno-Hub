@@ -318,7 +318,10 @@ local function rewardText(items, uuids)
 end
 
 -- Opens every owned copy of one star; the popup lists what the star gave (show_unit_and_item_rewards payload).
+local opening, pulling = false, false -- units from a star must not land in a summon's list: Auto Sell sells from it
 local function openStar(id)
+    while pulling do task.wait(0.2) end
+    opening = true
     local last
     local c = s2c.show_unit_and_item_rewards.OnClientEvent:Connect(function(items, uuids) last = { items, uuids } end)
     while alive() and cfg.stars.enable and count(id) > (cfg.stars.keep or 0) do
@@ -334,6 +337,7 @@ local function openStar(id)
         notify((Items[id] and Items[id].name) or id, last and rewardText(last[1], last[2]) or "opened")
     end
     c:Disconnect()
+    opening = false
 end
 local function stars()
     for id, on in cfg.stars.items do
@@ -351,7 +355,7 @@ if LOBBY then table.insert(Hub.connections, s2c:WaitForChild("unit_added").OnCli
 -- out the cooldown, then retry a refused call every 0.4 s until units arrive.
 local COOLDOWN = 3.35
 local lastPull = 0
-local function pull(banner, opt)
+local function pull0(banner, opt)
     local want = opt:find("10") and 10 or 1
     local gap = COOLDOWN - (os.clock() - lastPull)
     if gap > 0 then task.wait(gap) end
@@ -369,6 +373,16 @@ local function pull(banner, opt)
         while #got < want and os.clock() - w < 3 do task.wait(0.05) end
     end
     return got
+end
+
+local function pull(banner, opt)
+    local t = os.clock()
+    while opening and os.clock() - t < 60 do task.wait(0.2) end
+    pulling = true
+    local ok, res = pcall(pull0, banner, opt)
+    pulling = false
+    if not ok then error(res, 0) end
+    return res
 end
 
 -- "Rare 6, Epic 2, Mythic 1" plus the names of everything above Epic.
@@ -492,6 +506,7 @@ local function targetLoop(key, hit, fkey)
             end
         end
     end
+    if next(hit) and not (alive() and cfg[key].enable) then return end -- switched off or reloaded half way: not handled
     -- Handled either way (done or gave up), so a match is not sent back for the same rotation again.
     cfg.summon.done[banner] = fkey
     Core.save_config()
@@ -542,10 +557,13 @@ local function redeemCodes()
     local ok, html = pcall(game.HttpGet, game, CODES_URL)
     if not ok then return Core.log("lobby codes: fetch failed") end
     for code in html:gmatch("<strong>%s*([A-Z0-9_]+)%s*</strong>") do
-        if #code >= 5 and not cfg.codes.tried[code] then
-            cfg.codes.tried[code] = true
+        local t = cfg.codes.tried[code] -- true = answered; a time = the call failed or the code needs the game's group, tried again after a day
+        if #code >= 5 and t ~= true and not (type(t) == "number" and os.time() - t < 86400) then
+            local ok, res = pcall(Game.invoke, "redeem_code", code)
+            cfg.codes.tried[code] = ok and res ~= "needs_social" or os.time()
             Core.save_config()
-            Core.log("lobby code", code, tostring(call("redeem_code", code)))
+            Core.log("lobby code", code, ok and "" or "ERROR", tostring(res))
+            if res == "needs_social" and Hub.UI then Hub.UI.Library:Notify("Code " .. code .. " needs you to join the game's group and favorite the game", 8) end
             task.wait(2)
         end
     end
@@ -571,13 +589,16 @@ function Lobby.hold()
     local miss = Hub.Misc and Hub.Misc.missing_players and Hub.Misc.missing_players()
     if not miss and Hub.Party and Hub.Party.server_pending then miss = Hub.Party.server_pending() end
     if miss ~= waitingFor then waitingFor = miss if miss then Core.log("lobby: joins wait for", miss) end end
+    Lobby.waitsFor = miss -- the Plan tab shows it
     if miss then return true end
     local why = busy()
     if not why and Hub.Summer and Hub.Summer.busy then why = Hub.Summer.busy() end
     if not why and Hub.Halloween and Hub.Halloween.busy then why = Hub.Halloween.busy() end
     if not why then waitSince = nil return false end
     if not waitSince then waitSince = os.clock() Core.log("lobby: joins wait for", why) end
-    return os.clock() - waitSince < WAIT_CAP
+    local waiting = os.clock() - waitSince < WAIT_CAP
+    Lobby.waitsFor = waiting and why or nil
+    return waiting
 end
 local function every(name, sec, enabled, fn, noProfile)
     local j = { enabled = enabled }

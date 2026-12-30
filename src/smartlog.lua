@@ -8,11 +8,11 @@ local CS = game:GetService("CollectionService")
 local LP = game:GetService("Players").LocalPlayer
 
 local SmartLog = {}
-if Hub.mode ~= "match" then return SmartLog end
+if Hub.mode ~= "match" or not Hub.dev then return SmartLog end -- research data for this machine only, 62 MB in five weeks
 
 local dir = Core.paths.data .. "/smartlog"
 if not isfolder(dir) then makefolder(dir) end
-SmartLog.file = ("%s/%s.jsonl"):format(dir, LP.Name)
+SmartLog.file = ("%s/%s_%s.jsonl"):format(dir, LP.Name, os.date("%Y-%m")) -- one file a month; the old single files stay readable
 local function write(rec)
     rec.user, rec.at = LP.Name, os.time()
     local ok, line = pcall(HttpService.JSONEncode, HttpService, rec)

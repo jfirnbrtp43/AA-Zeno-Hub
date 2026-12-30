@@ -23,15 +23,26 @@ local function valid(url) return type(url) == "string" and url:match("^https://[
 function Webhook.send(payload)
     if not request then return false, "no request function" end
     if not valid(cfg.url) then return false, "no valid webhook URL" end
-    local ok, res = pcall(request, {
-        Url = cfg.url,
-        Method = "POST",
-        Headers = { ["Content-Type"] = "application/json" },
-        Body = HttpService:JSONEncode(payload),
-    })
-    if not ok then return false, tostring(res) end
-    local code = res and res.StatusCode
-    return code == 200 or code == 204, code
+    -- a text cut to length can end inside an accented letter, which JSONEncode refuses
+    local function whole(v)
+        if type(v) == "string" then while #v > 0 and not utf8.len(v) do v = v:sub(1, (select(2, utf8.len(v)) or 1) - 1) end return v end
+        if type(v) ~= "table" then return v end
+        local out = {}
+        for k, x in v do out[k] = whole(x) end
+        return out
+    end
+    local okj, body = pcall(function() return HttpService:JSONEncode(whole(payload)) end)
+    if not okj then return false, "payload: " .. tostring(body) end
+    local why
+    for try = 1, 3 do
+        local ok, res = pcall(request, { Url = cfg.url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+        local code = ok and res and res.StatusCode
+        if code == 200 or code == 204 then return true, code end
+        why = ok and code or "request failed"
+        if ok and code and code ~= 429 and code < 500 then break end -- a wrong URL or payload will not get better
+        if try < 3 then task.wait(try * 5) end
+    end
+    return false, why
 end
 
 -- Ping the configured Discord id once per unit (uuid) when its takedowns reach the evolve requirement.
@@ -104,8 +115,8 @@ local STAGE = { story = "Story", raid = "Raid", challenge = "Challenge", infinit
 local TRACK = { star_remnant = true, star_remnant_limited = true, SummerPearls = true, HalloweenCandies = true, gems = true, gold = true, xp = true, trait = true, swordsmith_dawn_coin = true, swordsmith_scarlet_ore = true }
 -- Misty Village currencies (update 21.5): listed under Rewards with the amount of the whole match (game_finished.item_reward, read live 2026-11-22: a Day win gave
 -- item_reward = { dawn coin 56, scarlet ore 66 } while new_items only held the 20-coin win bonus), so they are left out of the Drops list and counted from item_reward.
-local GAINED = { "swordsmith_scarlet_ore", "swordsmith_dawn_coin" }
-local IS_GAINED = { swordsmith_scarlet_ore = true, swordsmith_dawn_coin = true }
+local GAINED = { "swordsmith_scarlet_ore", "swordsmith_dawn_coin", "arena_ticket" }
+local IS_GAINED = { swordsmith_scarlet_ore = true, swordsmith_dawn_coin = true, arena_ticket = true }
 local RESOURCE = { SummerPearls = true, HalloweenCandies = true } -- kept in profile_data.resources (user, 2026-11-02), not inventory.normal_items
 local TOP = { gems = "gem_amount", gold = "gold_amount", xp = "player_xp", trait = "trait_reroll_tokens" } -- profile_data top-level fields (seen live 2026-11-10)
 local totalsFile = Core.paths.data .. "/totals_" .. game:GetService("Players").LocalPlayer.Name .. ".json"
@@ -246,9 +257,9 @@ end
 
 -- Every switch that is on, for the result embed (CartiHub's "Match Results shows every switch"). { config table, key, label }; a missing table is skipped.
 local SWITCHES = {
-    { "auto", "vote_start", "Vote Start" }, { "auto", "wave_skip", "Skip Wave" }, { "auto", "next", "Next" }, { "auto", "replay", "Replay" }, { "auto", "lobby", "Return Lobby" },
+    { "auto", "wave_skip", "Skip Wave" }, { "auto", "next", "Next" }, { "auto", "replay", "Replay" }, { "auto", "lobby", "Return Lobby" },
     { "autoplay", "enable", "Auto Play" }, { "autoplay", "upgrade", "Auto Upgrade" }, { "macro", "play", "Play Macro" },
-    { "game", "performance_mode", "Performance Mode" }, { "ability", "normal", "Normal Ability" },
+    { "game", "performance_mode", "Performance Mode" },
 }
 local function switchesOn()
     local out = {}

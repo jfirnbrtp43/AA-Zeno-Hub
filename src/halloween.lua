@@ -49,7 +49,9 @@ function Halloween.equipPlan() return Hub.Skins.plan(isHalloween, keepWorn) end
 function Halloween.equipSkins() Hub.Skins.run(isHalloween, keepWorn, "Halloween") end
 -- Banner: the pull loop is the Summer one (src/summer.lua): buy_from_banner(banner, "gems" | "gems10"), success = the currency dropping, 3.4 s between pulls.
 local BANNER, PULL = "Halloween2026", 100
+local refusedAt = -math.huge
 local function summonBanner()
+    if os.clock() - refusedAt < 60 then return end
     for _, n in { 10, 1 } do
         while alive() and cfg.banner.enable and candies() - cfg.banner.keep >= PULL * n do
             local before = candies()
@@ -60,7 +62,7 @@ local function summonBanner()
                 taken = wait(function() return candies() < before end, 0.7)
                 if taken then break end
             end
-            if not taken then log("ERROR banner: a pull of", n, "was not taken") return end
+            if not taken then refusedAt = os.clock() log("ERROR banner: a pull of", n, "was not taken") return end
             log("banner: summoned", n, "candies left", candies())
             task.wait(1.5)
             if cfg.sellSkins.enable then pcall(Halloween.sellSkins) end -- after each pull: a full inventory refuses new items
@@ -155,11 +157,17 @@ local function questDone(q)
     local qh = Game.profile().quest_handler
     return qh and qh.unique_quests_completed and qh.unique_quests_completed[q] == true
 end
-local tries, lastTry = {}, {}
+-- Tries per challenge today; saved, because every try teleports and reloads the hub.
+local lastTry = {}
+local function tries()
+    local t, day = cfg.challenge.tries, os.date("!%Y%m%d")
+    if type(t) ~= "table" or t.day ~= day then t = { day = day } cfg.challenge.tries = t end
+    return t
+end
 local function nextChallenge()
     local best = bestCleared()
     for _, c in CHALLENGES do
-        if cfg.challenge.ids[c.level] and best >= c.gate and not questDone(c.quest) and (tries[c.level] or 0) < 5 then return c end
+        if cfg.challenge.ids[c.level] and best >= c.gate and not questDone(c.quest) and (tries()[c.level] or 0) < 5 then return c end
     end
 end
 function Halloween.wantsChallenge() return LOBBY and cfg.challenge.enable and ready() and nextChallenge() ~= nil end
@@ -180,12 +188,15 @@ local function runChallenge()
     end
     if os.clock() - (lastTry[c.level] or -1e9) < 90 then return end
     lastTry[c.level] = os.clock()
-    tries[c.level] = (tries[c.level] or 0) + 1
-    log("challenge:", c.npc, "enter, try", tries[c.level])
+    local t = tries()
+    t[c.level] = (t[c.level] or 0) + 1
+    Core.save_config()
+    log("challenge:", c.npc, "enter, try", t[c.level])
     call("open_magician_rematch", c.level)
 end
 
 -- Lobby jobs: busy while one runs and until it has made one pass this visit (Lobby.hold calls Halloween.busy).
+local equipping = false
 local jobs = {
     candy = { enabled = function() return cfg.candy.enable end, fn = buyCandyItems },
     banner = { enabled = function() return cfg.banner.enable end, fn = summonBanner },
@@ -193,6 +204,7 @@ local jobs = {
     challenge = { enabled = function() return cfg.challenge.enable end, fn = runChallenge },
 }
 function Halloween.busy()
+    if equipping then return "halloween skins" end -- a unit may be off the hotbar
     for n, j in jobs do
         if j.enabled() and (j.running or not j.passed) then return "halloween " .. n end
     end
@@ -201,7 +213,7 @@ if LOBBY then
     task.spawn(function()
         while alive() do
             if ready() then
-                if cfg.equip.enable then local ok, err = pcall(Halloween.equipSkins) if not ok then log("ERROR equip skins", err) end end
+                if cfg.equip.enable then equipping = true local ok, err = pcall(Halloween.equipSkins) equipping = false if not ok then log("ERROR equip skins", err) end end
                 if cfg.sellSkins.enable then local ok, err = pcall(Halloween.sellSkins) if not ok then log("ERROR sell skins", err) end end
                 for _, n in { "candy", "banner", "shop", "challenge" } do
                     local j = jobs[n]

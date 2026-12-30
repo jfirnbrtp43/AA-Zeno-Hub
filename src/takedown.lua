@@ -13,9 +13,9 @@ local jcfg = Core.config.joiner or {}
 Core.config.joiner = jcfg
 local cfg = jcfg.takedown or {}
 jcfg.takedown = cfg
--- Fixed map, no dropdown (user): Ruined City (mha) was the fastest by far in the per-map timing (2026-11-30: 7,500 takedowns in 27.8 min, the next
--- best 34.2; Walled City 44.2). Only the timing test (test_maps) moves it.
-local BEST_WORLD = "mha"
+-- Fixed map, no dropdown (user 2026-12-25): Walled City (aot). Ruined City (mha) was faster with 3x Enel (Evolved), but a single Unique
+-- unit held at upgrade 0 while farms + Griffin finish leaks early waves on mha. Only the timing test (test_maps) moves it.
+local BEST_WORLD = "aot"
 local defaults = { enable = false, goal = "Takedowns", units = {}, world = BEST_WORLD }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 if not cfg.test_maps then cfg.world = BEST_WORLD end
@@ -78,7 +78,7 @@ local function nextTarget(owned)
             local pick, finished = nil, false
             for uuid, u in owned do
                 if u.unit_id == id then
-                    if done(u) and not (cfg.target and cfg.target.uuid == uuid) then finished = true
+                    if done(u) and not (cfg.gain and cfg.target and cfg.target.uuid == uuid) then finished = true
                     elseif not done(u) and (not pick or value(u) > value(owned[pick])) then pick = uuid end
                 end
             end
@@ -110,11 +110,11 @@ function TD.plan()
     team.clear = true -- a unit we do not own leaves its slot empty (user)
     if not (Hub.Summer and Hub.Summer.apply(team, "takedown farm")) then return nil, "team not equipped" end
     return {
-        folder = workspace._LOBBIES.Story, level = lv, diff = "Hard",
+        folder = Hub.Joiner.folder("_LOBBIES", "Story"), level = lv, diff = "Hard",
         on_join = function()
             local v, goal = value(u)
             -- startedAt / start: for the log line when the goal is met (time and amount farmed for this unit on this map)
-            if not (cfg.target and cfg.target.uuid == uuid) then cfg.target = { uuid = uuid, id = u.unit_id, startedAt = os.time(), start = v } end
+            if not (cfg.target and cfg.target.uuid == uuid and (cfg.target.kind or cfg.goal) == cfg.goal) then cfg.target = { uuid = uuid, kind = cfg.goal, id = u.unit_id, startedAt = os.time(), start = v } end
             cfg.target.goal = cfg.target.goal or goal
             -- base = the lobby profile now (only the lobby copy is fresh); banked = takedowns of rounds finished since (see progress)
             cfg.target.base, cfg.target.banked = v, 0
@@ -166,8 +166,9 @@ local roundBanked = false -- this round is in `banked` already (its units still 
 local function progress()
     local t = cfg.target
     local n = (t.banked or 0) + (roundBanked and 0 or roundTakedowns())
-    local v = (t.base or t.start or 0) + (cfg.goal == "Worthiness" and n / 100 or n)
-    if cfg.goal == "Worthiness" then v = math.min(WORTH_CAP, v) end
+    local kind = t.kind or cfg.goal -- Farm changed during the match: this run keeps the goal it was started with
+    local v = (t.base or t.start or 0) + (kind == "Worthiness" and n / 100 or n)
+    if kind == "Worthiness" then v = math.min(WORTH_CAP, v) end
     return v, t.goal
 end
 function TD.goalMet()
@@ -253,7 +254,23 @@ local function mine(id)
     return out
 end
 local function isFarm(id) local d = id and Units[id] return d and (d.farm_amount or 0) > 0 end
-local function cap(id) return id == GRIFFIN and 1 or Units[id].spawn_cap or 3 end -- Auto Play's own default is 3; Griffin has none in data (live: three went down)
+local function cap(id)
+    if id == GRIFFIN then return 1 end
+    local col = collection()
+    if col then
+        for slot = 1, 6 do
+            local uuid = col.equipped_units[tostring(slot)] or col.equipped_units[slot]
+            local u = uuid and col.owned_units[uuid]
+            if u and u.unit_id == id then
+                for _, t in u.traits or {} do
+                    if t.trait == "unique" then return 1 end
+                end
+                break
+            end
+        end
+    end
+    return Units[id].spawn_cap or 3
+end -- Auto Play's own default is 3; Griffin has none in data (live: three went down)
 local function placedAll(id) return #mine(id) >= cap(id) end
 -- Order (user, 2026-11-29): Bulby, every copy of the unit, the other farms, all farms upgraded to max, then Griffin alone with the Erwins he
 -- sacrifices, then the unit is upgraded and the buffers (and Idol) go down beside it. Each step waits for the one before (Auto Play: wave = hold).
@@ -306,9 +323,10 @@ function TD.pilot(defaults_, methods)
     o.place_custom = true
     -- order[slot] = its turn: Bulby (2), the unit (1), C.E.O. (5), Griffin (3), the buffer (6), Idol (4); rule() holds each until its step
     o.order = { 2, 1, 4, 6, 3, 5 }
-    o.kind, o.mid, o.mode_preset, o.learned, o.use_learned = {}, {}, {}, {}, false
+    o.kind, o.mid, o.mode_preset, o.slotpos, o.use_learned = {}, {}, {}, {}, true
     o.follow = { enable = false, units = 0, wave = 0 }
-    o.slotpos = setmetatable({}, { __index = function()
+    -- Auto Play reads custom spots via cfg.use_learned + cfg.learned[mapKey()][unitId][1] (slotpos was removed from autoplay.lua).
+    o.learned = setmetatable({}, { __index = function()
         local s = spots()
         if not s then return nil end
         local t = {}
@@ -317,8 +335,9 @@ function TD.pilot(defaults_, methods)
             local id = slotId(slot)
             -- Idol: her aura is global (_global) and she never attacks, so she gets no spot and Auto Play puts her on its own path point; next to the
             -- packed groups her 5-stud hitbox found no room at all (live, Walled City: 60 of 60 cells refused at both spots)
-            if not isIdol(id) then
-                t[tostring(slot)] = slot == 1 and s.front or (id == GRIFFIN or pending and isBuffer(id)) and s.griffin or s.back
+            if id and not isIdol(id) then
+                local pos = slot == 1 and s.front or (id == GRIFFIN or pending and isBuffer(id)) and s.griffin or s.back
+                t[tostring(id)] = { pos }
             end
         end
         return t
@@ -402,7 +421,11 @@ if Tabs then -- lobby and match: the farm runs across both
         if not v then cfg.target, cfg.running = nil, nil end
         Core.save_config()
     end })
-    box:AddDropdown("TDGoal", { Text = "Farm", Values = GOALS, Default = cfg.goal, Callback = function(v) cfg.goal = v cfg.target = nil Core.save_config() end })
+    box:AddDropdown("TDGoal", { Text = "Farm", Values = GOALS, Default = cfg.goal, Callback = function(v)
+        if Hub.mode == "lobby" then cfg.target = nil elseif cfg.target then cfg.target.kind = cfg.target.kind or cfg.goal end
+        cfg.goal = v
+        Core.save_config()
+    end })
     for _, id in TD.list() do
         local n = Units[id].name
         if byName[n] then n = n .. " (" .. id .. ")" end

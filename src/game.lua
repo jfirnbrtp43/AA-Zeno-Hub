@@ -110,6 +110,43 @@ function Game.unit_id(uuid)
     return type(u) == "table" and u.unit_id or nil
 end
 
+-- Modes that only end when the base falls: the game reports every run as a loss. r = a run log record.
+function Game.endless(r)
+    return r.stage == "Infinite" or r.mode == "infinite" or type(r.arena) == "table" and r.arena.mode == "survival"
+end
+
+-- Takedowns made in this match server, per unit uuid: every finished round plus the running one. The profile copy in a match never moves, not even over
+-- seamless replays (live 2026-11-29). A finished round's units stand until the next one starts, so they are banked once.
+local banked, isBanked, live, liveAt = {}, false, {}, -1
+local function roundTakedowns()
+    if os.clock() - liveAt < 0.9 then return live end
+    live, liveAt = {}, os.clock()
+    local folder = workspace:FindFirstChild("_UNITS")
+    for _, m in folder and folder:GetChildren() or {} do
+        local st = m:FindFirstChild("_stats")
+        local id, td = st and st:FindFirstChild("uuid"), st and st:FindFirstChild("takedown_count")
+        if id and td then live[id.Value] = (live[id.Value] or 0) + (tonumber(td.Value) or 0) end
+    end
+    return live
+end
+function Game.takedowns(uuid)
+    if Hub.mode ~= "match" or not uuid then return 0 end
+    return (banked[uuid] or 0) + (isBanked and 0 or roundTakedowns()[uuid] or 0)
+end
+if Hub.mode == "match" then
+    table.insert(Hub.connections, { Disconnect = Hub.Core.on("game_finished", function()
+        if isBanked then return end
+        liveAt = -1
+        for id, n in roundTakedowns() do banked[id] = (banked[id] or 0) + n end
+        isBanked = true
+    end) })
+    task.spawn(function()
+        local d = workspace:WaitForChild("_DATA", 60)
+        local fin = d and d:WaitForChild("GameFinished", 60)
+        if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then isBanked = false end end)) end
+    end)
+end
+
 function Game.remote(name)
     -- Endpoints replicate a moment after the match place loads.
     return RS:WaitForChild("endpoints"):WaitForChild("client_to_server"):WaitForChild(name, 30)

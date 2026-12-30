@@ -9,7 +9,7 @@ local env = getgenv()
 
 local cfg = Core.config.macro or {}
 Core.config.macro = cfg
-local defaults = { play = false, retries = 10, overlay = true, maps = {}, ignore_timing = false, sell_timing = true, vote_start = false, first_delay = 0, after_losses = 0, streak = {} }
+local defaults = { play = false, retries = 10, overlay = true, maps = {}, ignore_timing = false, sell_timing = true, first_delay = 0, after_losses = 0, streak = {} }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 
 local Macro = {}
@@ -244,7 +244,7 @@ if Tabs then
     local main = Tabs.Macro:AddLeftGroupbox("Macro", "play")
     main:AddToggle("MacroPlay", { Text = "Play Macro", Default = cfg.play, Callback = function(v)
         set("play")(v)
-        if v and Macro.start then Macro.start() end
+        if v and Macro.start then Macro.start() elseif not v and Macro.stop then Macro.stop() end
     end })
     options.record = main:AddToggle("MacroRecord", { Text = "Record Macro", Default = false, Callback = function(v)
         if Macro.record then Macro.record(v) elseif v then lib:Notify("Record inside a match") end
@@ -254,7 +254,6 @@ if Tabs then
     local conf = Tabs.Macro:AddRightGroupbox("Play Macro Config", "sliders-horizontal")
     conf:AddToggle("MacroIgnoreTiming", { Text = "Ignore Macro Timing", Tooltip = "Run each step as soon as its wave is reached and it is affordable; recorded wave skips are not sent.", Default = cfg.ignore_timing, Callback = set("ignore_timing") })
     conf:AddToggle("MacroSellTiming", { Text = "No Ignore Sell Timing", Tooltip = "Keep the recorded seconds for sell steps even with Ignore Macro Timing on.", Default = cfg.sell_timing, Callback = set("sell_timing") })
-    conf:AddToggle("MacroVoteStart", { Text = "Macro Votes Start", Tooltip = "While a macro plays, the macro votes the match start itself (modes that wait for a vote), so Auto Vote Start in the Game tab is not needed.", Default = cfg.vote_start, Callback = set("vote_start") })
     conf:AddSlider("MacroFirstDelay", { Text = "First Placement Delay", Tooltip = "How long to wait after the match starts before the first step. 0 = off.", Default = cfg.first_delay, Min = 0, Max = 30, Rounding = 1, Suffix = "s", Callback = set("first_delay") })
     conf:AddSlider("MacroAfterLosses", { Text = "Auto Play After Losses", Suffix = " losses", Tooltip = "After this many lost matches in a row with a stage's macro, Auto Play takes over that stage (Enable Auto Play must be on). 0 = off.", Default = cfg.after_losses, Min = 0, Max = 10, Rounding = 0, Callback = set("after_losses") })
     conf:AddButton({ Text = "Reset Loss Streaks", Tooltip = "Gives every stage its macro back.", Func = function() cfg.streak = {} Core.save_config() lib:Notify("Loss streaks reset") end })
@@ -520,14 +519,25 @@ table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function(re
     if not macroRan then return end
     macroRan = false
     local k = streakKey()
+    if Game.endless(rec) then return end -- Infinite always ends as a loss and shares the Story macro
     cfg.streak[k] = rec.victory and 0 or (cfg.streak[k] or 0) + 1
     Core.save_config()
     Core.log("macro streak", k, cfg.streak[k], "losses in a row")
 end) })
 
+local function exists(name) return name and isfile(("%s/%s.json"):format(Core.paths.macro, name)) and name or nil end
+-- The macro for a stage: its own, else Select Macro; nil when the file is gone. The hub's own farms (Hunt, Stadium, Takedown) only take one assigned to them.
+function Macro.resolve(ld)
+    local mode, map = stageOf(ld)
+    local own = exists(mode and cfg.stage[mode] and cfg.stage[mode][map])
+    if own then return own end
+    for _, m in { "Summer", "Stadium", "Takedown" } do if Hub[m] and Hub[m].piloting and Hub[m].piloting() then return nil end end
+    return exists(cfg.file)
+end
 function Macro.start()
+    level = Game.loader().LevelData or level -- Next Story and tower floors restart in place with another level
     local mode, map = stageOf(level)
-    local name = mode and cfg.stage[mode] and cfg.stage[mode][map] or cfg.file
+    local name = Macro.resolve(level)
     if not name then status("wait", ("no macro for %s, %s"):format(tostring(mode), tostring(map))) return end
     if Macro.held() then
         status("wait", ("%d losses in a row: Auto Play"):format(cfg.streak[streakKey()]))
@@ -563,14 +573,6 @@ function Macro.start()
                 task.wait(0.5)
             end
         end)
-        -- Macro Vote Start (CartiHub parity, 2026-11-17): the macro votes the start itself, so Game > Auto Vote Start is not needed for macro runs.
-        if cfg.vote_start then
-            task.spawn(function()
-                local data = workspace:WaitForChild("_DATA", 30)
-                local vf = data and data:FindFirstChild("VoteStart") and data.VoteStart:WaitForChild("VotingFinished", 10)
-                while run.live() and vf and not vf.Value do pcall(Game.invoke, "vote_start") task.wait(2) end
-            end)
-        end
         -- First Placement Delay: seconds after the match has started before the first step runs (a hub slower than the others still places in time).
         if cfg.first_delay > 0 then
             local data = workspace:FindFirstChild("_DATA")
@@ -630,6 +632,7 @@ local function save()
     local out = {}
     for i, s in recording.steps do out[tostring(i)] = s end
     writefile(("%s/%s.json"):format(Core.paths.macro, recording.name), HttpService:JSONEncode(out))
+    if Macro.saved then Macro.saved(recording.name) end -- src/studio.lua: its step count is stale
 end
 -- `at` is the moment of the click (taken before the handler waits for confirmation).
 local function now()
@@ -675,7 +678,8 @@ function recorders.spawn_unit(at, uuid, cf)
     for _ = 1, 20 do
         task.wait(0.1)
         local u = unitAt(cf, 0.5)
-        if u and u._stats.upgrade.Value == 0 and not recording.keys[u] then
+        local up = u and u._stats:FindFirstChild("upgrade") -- replicates a moment after the unit
+        if up and up.Value == 0 and not recording.keys[u] then
             return addStep(unitStep(u, "spawn_unit", { Pos = tostring(cf) }), at)
         end
     end
@@ -686,10 +690,10 @@ function recorders.upgrade_unit_ingame(at, u)
     for _ = 1, 20 do
         task.wait(0.1)
         local lvl = u._stats.upgrade.Value
-        if lvl > before then
-            -- Spam clicks: pending handlers share level changes; one step per level gained, each level once.
-            local from = math.max(recording.levels[u] or before, before)
-            recording.levels[u] = math.max(lvl, recording.levels[u] or 0)
+        -- Spam clicks: pending handlers share level changes; one step per level gained, each level once. A handler whose level was already recorded waits for its own.
+        local from = math.max(recording.levels[u] or before, before)
+        if lvl > from then
+            recording.levels[u] = lvl
             for l = from + 1, lvl do addStep(unitStep(u, "upgrade_unit_ingame", { Upgrade = l }), at) end
             return
         end

@@ -10,7 +10,7 @@ local cfg = Core.config.auto or {}
 Core.config.auto = cfg
 cfg.finish = nil -- replaced by the next/replay/lobby toggles
 cfg.vote_start = nil -- no toggle any more: always on (Core.config.advanced.votestart = false is the kill switch)
-local defaults = { wave_skip = false, skip_stop = 0, skip_types = {}, next = false, replay = false, lobby = false, finish_delay = 3, anti_afk = true, load_failsafe = true, load_timeout = 60, vote_lose = false, lose_hp = 30, lose_wave = 1 }
+local defaults = { wave_skip = false, skip_stop = 0, skip_types = {}, next = false, replay = false, lobby = false, finish_delay = 3, anti_afk = true, load_failsafe = true, load_timeout = 60, vote_lose = false, lose_hp = 30, lose_wave = 1, lose_at = false, lose_at_wave = 40 }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 
 local function alive() return env.ZenoHub == Hub end
@@ -33,8 +33,15 @@ if Tabs then
     loseHp = play:AddSlider("LoseHp", { Text = "Vote when Base HP under", Default = cfg.lose_hp, Min = 5, Max = 80, Rounding = 0, Suffix = "%", Callback = set("lose_hp") })
     loseWave = play:AddSlider("LoseWave", { Text = "Not before Wave", Suffix = " wave", Default = cfg.lose_wave, Min = 1, Max = 100, Rounding = 0, Callback = set("lose_wave") })
     showLose(cfg.vote_lose)
+    local loseAt
+    play:AddToggle("LoseAt", { Text = "Lose at Wave", Tooltip = "Infinite only: votes to lose at the wave below.", Default = cfg.lose_at, Callback = function(v) cfg.lose_at = v Core.save_config() if loseAt then loseAt:SetVisible(v) end end })
+    loseAt = play:AddSlider("LoseAtWave", { Text = "Lose at", Suffix = " wave", Default = cfg.lose_at_wave, Min = 1, Max = 200, Rounding = 0, Callback = set("lose_at_wave") })
+    loseAt:SetVisible(cfg.lose_at)
     local skip = Tabs.Game:AddLeftGroupbox("Auto Skip Wave", "fast-forward")
-    skip:AddToggle("AutoWaveSkip", { Text = "Auto Skip Wave", Tooltip = "Turns on the game's own Auto Skip Wave setting and votes skip.", Default = cfg.wave_skip, Callback = set("wave_skip") })
+    skip:AddToggle("AutoWaveSkip", { Text = "Auto Skip Wave", Tooltip = "Turns on the game's own Auto Skip Wave setting and votes skip.", Default = cfg.wave_skip, Callback = function(v)
+        set("wave_skip")(v)
+        if Match.skipChanged then Match.skipChanged() end
+    end })
     skip:AddSlider("AutoSkipStop", { Text = "Stop Skip at Wave", Tooltip = "Turns Auto Skip off from this wave on. 0 = off.", Default = cfg.skip_stop, Min = 0, Max = 100, Rounding = 0, Callback = set("skip_stop") })
     skip:AddDropdown("AutoSkipTypes", { Text = "Select Stage Type", Tooltip = "Where Stop Skip at Wave applies. None selected = every stage.", Values = (function() local v = table.clone(Game.STAGE_TYPES) table.insert(v, "Tournament") return v end)(), Multi = true, Default = Core.keys(cfg.skip_types), Callback = set("skip_types") })
     local fin = Tabs.Game:AddRightGroupbox("Game Finished", "flag")
@@ -80,6 +87,7 @@ end)
 
 table.insert(Hub.connections, LP.Idled:Connect(function()
     if not cfg.anti_afk then return end
+    Match.afkClick = os.clock() -- Black Screen toggles on a right-click: not on this one
     VirtualUser:CaptureController()
     VirtualUser:ClickButton2(Vector2.new())
 end))
@@ -126,6 +134,8 @@ local function build_chain(victory)
     if Hub.Party and Hub.Party.following() then return {} end
     -- Relic Farm: a farm run ends in the lobby, where the inventory is read and the next stage chosen.
     if Hub.Relics and Hub.Relics.want_lobby() then return { { "teleport_back_to_lobby" } } end
+    -- A cleared Daily Challenge pays next to nothing again (31 replays in a week: 360 gems for 650 minutes); a lost one is replayed.
+    if victory and Game.loader().LevelData.id == "__DAILY_CHALLENGE" then return { { "teleport_back_to_lobby" } } end
     -- Takedown Farm: lobby once the unit is done (the next unit needs another team), else replay the infinite stage.
     if Hub.Takedown and Hub.Takedown.piloting() then
         if Hub.Takedown.goalMet() then return { { "teleport_back_to_lobby" } } end
@@ -155,7 +165,9 @@ local function build_chain(victory)
     -- Infinity Mansion: the end screen's "Next Room" button calls this with no arguments (spied live 2026-11-05).
     -- shortcut: on a loss the button is the retry ("NextRetry"); assumed to be the same call, UNVERIFIED (no loss tested).
     if Game.loader().LevelData._gamemode == "infinite_tower" and (victory and cfg.next or not victory and cfg.replay) then
-        table.insert(chain, { "request_start_infinite_tower_from_game" })
+        -- A group's room is replayed by vote, as the game's own button does.
+        local okg, room = pcall(function() return Game.loader().load_core_service(script, "InfiniteTowerServiceCore").get_group_replay_room(Game.loader().LevelData, victory) end)
+        table.insert(chain, okg and room and { "set_game_finished_vote", "replay" } or { "request_start_infinite_tower_from_game" })
     end
     -- Misty Tower: the end screen's "Next Floor" button is the replay vote (EventTowerServiceCore, read from the client code), so Auto Next sends it too
     -- while a next floor exists. Before this only Auto Replay moved up the floors (friends' report, 2026-12-06).
@@ -186,6 +198,11 @@ table.insert(Hub.connections, s2c:WaitForChild("game_finished").OnClientEvent:Co
     local chain = Match.finish_chain(victory)
     Core.log("game_finished victory:", victory, "chain:", #chain)
     if #chain == 0 then return end
+    -- Replay pressed by hand while the hub still waits: the new match must not be left. GameFinished can rise a moment after the event.
+    local gf = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameFinished")
+    local up = gf ~= nil and gf.Value
+    local upConn = gf and gf.Changed:Connect(function(v) up = up or v end)
+    local function restarted() return up and not gf.Value end
     task.delay(cfg.finish_delay, function()
         -- Misty Village Day win: the Village Shop is only open on this screen, so its purchases are made before anything replays or leaves (src/misty.lua).
         if Hub.Misty and Hub.Misty.hold then
@@ -198,12 +215,13 @@ table.insert(Hub.connections, s2c:WaitForChild("game_finished").OnClientEvent:Co
             if not ok then Core.log("ERROR stadium boosts", err) end
         end
         -- Teleports happen from here: persist state first (OnTeleport does not fire).
+        if upConn then upConn:Disconnect() end
+        if restarted() then return Core.log("finish: a new match is running already") end
         cfg.runs = (cfg.runs or 0) + 1
         Core.save_config()
         -- A call that does not teleport within 15 s falls through to the next one.
-        local gf = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameFinished")
         for _, a in chain do
-            if not alive() then return end
+            if not alive() or restarted() then return end
             Core.log("finish", a[1], a[2] or "", "run", cfg.runs)
             local was = gf and gf.Value
             call(table.unpack(a))
@@ -250,6 +268,7 @@ local function setGameSkip(on)
         if not alive() or sentSkip ~= on then return end
         if pcall(Game.invoke, "toggle_setting", "autoskip_waves", on) then
             Core.log("auto skip setting", on, "wave", workspace._wave_num.Value)
+            if cfg.skip_ours ~= (on or nil) then cfg.skip_ours = on or nil Core.save_config() end -- the hub switched the game's setting on: it owes switching it off
             if not on then task.delay(3, function()
                 -- the game votes by itself while LocalPlayer._settings.autoskip_waves is on (its start_vote_wave_skip handler); if the setting did not
                 -- turn off (user: in a tournament it kept skipping), mute that handler for the rest of the match
@@ -272,8 +291,14 @@ local function forced() return (Hub.Summer ~= nil and Hub.Summer.piloting()) or 
 local function skipOn() return cfg.wave_skip or forced() end
 if cfg.wave_skip and not skipStopped() then task.spawn(setGameSkip, true) end
 task.delay(3, function() -- Hub.Summer loads after this module
-    if alive() and skipOn() and not skipStopped() then setGameSkip(true) end
+    if not alive() then return end
+    if skipOn() then if not skipStopped() then setGameSkip(true) end
+    elseif cfg.skip_ours then setGameSkip(false) end -- left on by an earlier match (toggle off since, or a Hunt / Stadium run turned it on)
 end)
+function Match.skipChanged()
+    if skipOn() then if not skipStopped() then task.spawn(setGameSkip, true) end
+    elseif cfg.skip_ours then task.spawn(setGameSkip, false) end
+end
 table.insert(Hub.connections, workspace:WaitForChild("_wave_num").Changed:Connect(function()
     if skipOn() and skipStopped() then setGameSkip(false)
     -- Seamless replay restarts the wave counter in place; the stop wave turned the setting off, so turn it back on.
@@ -321,6 +346,8 @@ local function forfeits()
     local ld = Game.loader().LevelData
     return ld == nil or ld._dungeon ~= nil and ld._dungeon ~= false
 end
+-- Lose at Wave will end this match: from which wave (Auto Leave at that wave or later would leave before the loss counts).
+function Match.losesAt() return cfg.lose_at and stageNow() == "Infinite" and not forfeits() and cfg.lose_at_wave or nil end
 task.spawn(function()
     local data = workspace:WaitForChild("_DATA", 30)
     local started, finished = data and data:WaitForChild("GameStarted", 10), data and data:WaitForChild("GameFinished", 10)
@@ -328,9 +355,16 @@ task.spawn(function()
     while alive() and started and finished do
         task.wait(1)
         local ok, err = pcall(function()
+            local now, wave = os.clock(), workspace._wave_num.Value
+            if cfg.lose_at and wave >= cfg.lose_at_wave and started.Value and not finished.Value and now - lastVote > 30
+                and stageNow() == "Infinite" and not forfeits() then
+                lastVote = now
+                Core.log("vote to lose: Lose at Wave", cfg.lose_at_wave, "reached, wave", wave)
+                call("vote_lose_game", true)
+                return
+            end
             local hp = baseHp()
             if not hp then return end
-            local now = os.clock()
             table.insert(samples, { now, hp })
             while now - samples[1][1] > 10 do table.remove(samples, 1) end
             if cfg.vote_lose and started.Value and not finished.Value and not forfeits()

@@ -414,7 +414,7 @@ local function autoWalls()
         end)
         if not ok then log("ERROR funnel", err) end
         -- set also after an error, so a failing plan is not retried every 2 s; a refused wall = plan again with what is left (once per refusal)
-        funnelDoors = (refused and ok) and nil or doors
+        funnelDoors = not (refused and ok) and doors or nil
         refused = false
         funnelBusy = false
     end)
@@ -806,11 +806,25 @@ local function settleSavedBoosts()
 end
 Stadium.settleSavedBoosts = settleSavedBoosts
 
+-- Why the Stadium cannot be entered at all right now (nil = it can): the joiner then gives the lobby to the modes below it.
+function Stadium.blocked()
+    if Hub.Halloween and Hub.Halloween.wantsChallenge and Hub.Halloween.wantsChallenge() then return "Halloween challenge first" end
+    local why
+    if Stadium.group() then
+        local names = groupNames()
+        if #names < 2 then why = "type the group's names" elseif not table.find(names, LP.Name:lower()) then why = "your name is not in the group list" end
+    elseif cfg.mode == "Host Survival" and Game.profile() and hostKeys() <= 0 then
+        why = "no Host Keys left"
+    end
+    if why then say(why) end
+    return why
+end
+
 -- Entering is a mode of the Joiner tab (user, 2026-12-14): src/joiner.lua calls this in its priority order, after loading the Stadium team.
 -- true = the Stadium has the lobby (entering, or a join in flight), so the modes below it wait; false = off or the Halloween challenge goes first.
 function Stadium.join()
     if Hub.mode ~= "lobby" or not cfg.on then return false end
-    if Hub.Halloween and Hub.Halloween.wantsChallenge and Hub.Halloween.wantsChallenge() then return false end
+    if Stadium.blocked() then return false end
     if Game.loader().IsArenaLobby then
         local ok, err = pcall(settleSavedBoosts)
         if not ok then log("ERROR saved boosts", err) end
@@ -889,8 +903,8 @@ if T then
         Core.save_config()
     end })
     local function refresh() task.defer(function() if alive() then pcall(function() gd:SetValues(groupValues()) end) end end) end
-    Players.PlayerAdded:Connect(refresh)
-    Players.PlayerRemoving:Connect(refresh)
+    table.insert(Hub.connections, Players.PlayerAdded:Connect(refresh))
+    table.insert(Hub.connections, Players.PlayerRemoving:Connect(refresh))
     g:AddToggle("StadiumPlan", { Text = "Show Plan", Tooltip = "Draws where Auto Play would put your units around the enemy paths. Places nothing.", Default = false, Callback = function(v)
         planOn = v
         if Hub.AutoPlay and Hub.AutoPlay.showPlan then pcall(Hub.AutoPlay.showPlan, v) end

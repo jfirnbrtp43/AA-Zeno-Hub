@@ -12,5 +12,7 @@ if ($LASTEXITCODE -ne 0) { Write-Error "Compile check failed, nothing built."; e
 python tools/build_bundle.py --key-link $keyLink --boot $boot
 if ($LASTEXITCODE -ne 0) { Write-Error "Build failed."; exit 1 }
 $out = Join-Path $root "dist\ZenoHub.luarmor.lua"
+lune run tools/check dist/ZenoHub.luarmor.lua
+if ($LASTEXITCODE -ne 0) { Write-Error "The finished bundle does not compile, do not upload it."; exit 1 }
 explorer.exe /select,$out
 Write-Output "Done. Upload $out to the Luarmor script 'Anime Adventures' (Heartbeat on, the rest off)."

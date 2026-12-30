@@ -21,11 +21,12 @@ local ENTRIES = {
     { id = "kisuke_evolved", tag = "Team buff", text = "Buffs every unit for 30 s: +20% range, 10% faster attacks. Smart casts a copy as soon as the buff ends." },
     { id = "homura_evolved", tag = "Time stop", text = "Stops time. Smart takes turns between copies while enemies are in range." },
     { id = "rukia_bankai_evolved", tag = "Freeze meter", text = "Freezes enemies while on, until her meter runs out. Smart keeps one copy on at a time." },
-    { id = "femto_egg", tag = "Sacrifice", text = "Sacrifices every unit in his range and ascends once they cost 100k yen. Smart upgrades your buff unit's copies in his range to just over 100k, then casts. Keep other units out of his range." },
+    { id = "femto_egg", tag = "Sacrifice", text = "Sacrifices every unit in his range and ascends once they cost 100k yen. Smart feeds him the buff unit you have equipped, and Auto Play keeps everyone else out of his range." },
     { id = "megumin_evolved", tag = "Nuke", text = "Picks where she attacks. Smart sets it to her own spot as soon as she is placed, and again whenever it is off cooldown." },
     { id = "vegito", look = "goku_ssj3_evolved", title = "Vegito (Fusion)", tag = "Fusion", status = "Made in a match by fusing Carrot and Vego", text = "Fuses Carrot and Vego. Auto Fuse casts the fusion on the better one; Auto Upgrade does the upgrading." },
     { id = "buddha_evolved", tag = "Weapon forms", text = "From upgrade 3 his ability switches his weapon: Staff attacks every 3.4 s, Scythe is 1.5x slower, Sword hits 50% harder and reaches 50% further but is 2x slower. Smart keeps every copy in the weapon you pick." },
     { id = "enel_evolved", tag = "Storm Ark", text = "Calls the Storm Ark, a ship that fights beside him (one at a time, 60 s cooldown). Smart casts it as soon as he is placed and again whenever the ship is gone." },
+    { id = "megumi2_evolved", tag = "Ritual", text = "At upgrade 8 his ability sacrifices him and summons the Holy Warlord, one at a time. Smart casts it, picks the Warlord's mode and his adaptations." },
     { id = "marco_evolved", tag = "Reincarnation", text = "Sells units when one of them reaches max level." },
 }
 
@@ -251,7 +252,8 @@ Units.select(ENTRIES[1].id)
 task.spawn(function()
     local started = os.clock()
     while not lib.Unloaded do
-        task.wait(os.clock() - started < 60 and 3 or 10)
+        task.wait((os.clock() - started < 60 or not lib:IsShown()) and 3 or 10)
+        if not lib:IsShown() then continue end -- nobody sees the pictures
         pcall(refreshOwned)
         for i, e in ENTRIES do
             local ok, err = pcall(function()

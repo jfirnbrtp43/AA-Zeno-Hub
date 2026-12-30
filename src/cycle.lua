@@ -64,7 +64,7 @@ end
 
 -- Joiner, right before it joins: this match belongs to the cycle.
 function Cycle.mark(mode)
-    if Cycle.active() == mode then cfg.joined = true Core.save_config() end
+    if Cycle.active() == mode and not cfg.joined then cfg.joined = true Core.save_config() end
 end
 
 local stalledSince, lastWhy
@@ -84,7 +84,7 @@ end
 function Cycle.want_lobby() return cfg.leave == true end -- also after the last step turned the cycle off: that match still goes back to the lobby
 
 local unsub = Core.on("run_finished", function(rec)
-    if Hub.mode ~= "match" or not cfg.enable or not cfg.joined or not rec.victory then return end
+    if Hub.mode ~= "match" or not cfg.enable or not cfg.joined or cfg.leave or not (rec.victory or Hub.Game.endless(rec)) then return end -- leave: the step is done, only the way out is left
     local s = current()
     if not s then return end
     cfg.wins += 1
@@ -109,7 +109,7 @@ local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs and J and J.mode_names then
     local box = Tabs.Joiner:AddRightGroupbox("Cycle Farmer", "repeat")
     local function set(key) return function(v) cfg[key] = v Core.save_config() end end
-    box:AddToggle("CycleEnable", { Text = "Cycle Farmer", Tooltip = "Plays the steps below in order: each mode until it has its wins, then the next one. The joiner switches of the modes are ignored while this is on.", Default = cfg.enable, Callback = set("enable") })
+    box:AddToggle("CycleEnable", { Text = "Cycle Farmer", Tooltip = "Plays the steps below in order: each mode until it has its wins, then the next one. The joiner switches of the modes are ignored while this is on, except Auto Summer Hunt and Stadium Auto Play: those must be on for their steps.", Default = cfg.enable, Callback = set("enable") })
     box:AddToggle("CycleLoop", { Text = "Repeat Steps", Tooltip = "Starts again from step 1 after the last step. Off turns the cycle off when it is done.", Default = cfg.loop, Callback = set("loop") })
     local labels = {}
     for n = 1, MAX_STEPS do labels[n] = "Step " .. n end
@@ -134,7 +134,7 @@ if Tabs and J and J.mode_names then
     modeDD = box:AddDropdown("CycleMode", { Text = "Step Mode", Tooltip = "The joiner mode this step plays. Off leaves the step empty.", Values = values, Default = "Off", Callback = function(v)
         if loading then return end
         if v == "Off" or not keyOf(v) then cfg.steps[picked] = false
-        else cfg.steps[picked] = { mode = v, wins = type(cfg.steps[picked]) == "table" and cfg.steps[picked].wins or 5 } end
+        else cfg.steps[picked] = { mode = v, wins = winsSl.Value } end
         Core.save_config()
         refresh()
     end })

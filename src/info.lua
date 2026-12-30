@@ -126,20 +126,6 @@ local function itemVal(pd, id)
     return ok and v or 0
 end
 
--- Takedowns of this unit id in the current match (placed copies), on top of the profile total.
-local function matchTakedowns(id)
-    local n = 0
-    pcall(function()
-        local folder = workspace:FindFirstChild("_UNITS")
-        for _, m in folder and folder:GetChildren() or {} do
-            local st = m:FindFirstChild("_stats")
-            local uid, td = st and st:FindFirstChild("id"), st and st:FindFirstChild("takedown_count")
-            if uid and td and uid.Value == id then n += (tonumber(td.Value) or 0) end
-        end
-    end)
-    return n
-end
-
 -- ---- Stat tile builder (shared by Currencies & Stadium) ----------------------------------------------------------------------------------------
 local function makeTile(parent, order, title, accent, height)
     local card = new("Frame", {
@@ -269,9 +255,9 @@ local stadCharms = label(charmBar, {
 
 stadBox:AddUIPassthrough("InfoStadium", { Instance = stadRoot, Height = 128 })
 
-local function safeHAC(fn, ha)
+local function safeHAC(fn, ha, now)
     if type(fn) ~= "function" then return nil end
-    local ok, v = pcall(fn, ha)
+    local ok, v = pcall(fn, ha, now)
     return ok and v or nil
 end
 
@@ -289,7 +275,7 @@ local function refreshStadium()
     local maxHp = tonumber(safeHAC(hac.max_hp, ha))
     local savedHp = tonumber(ha.saved_hp ~= nil and ha.saved_hp or ha.hp)
     local keysMax = tonumber(safeHAC(hac.survival_keys_max, ha))
-    local keysUsed = tonumber(safeHAC(hac.survival_keys_used, ha))
+    local keysUsed = tonumber(safeHAC(hac.survival_keys_used, ha, workspace:GetServerTimeNow()))
     local eq = safeHAC(hac.equipped, ha)
 
     stadClimb.Text = climb and ("Floor " .. commas(climb)) or "-"
@@ -485,6 +471,25 @@ local function setRowPortrait(r, unitId)
     end
 end
 
+-- Takedowns of a unit with this match's, and how many its evolve needs (nil: none). Sends the evolve message.
+local function progress(u, uuid)
+    local d = defs[u.unit_id]
+    local live = Game.takedowns(u.uuid or uuid)
+    local total = (tonumber(u.total_takedowns) or 0) + live
+    local ev = d and d.evolve and (u.shiny and d.evolve.shiny or d.evolve.normal)
+    local need = ev and tonumber(ev._takedown_requirement)
+    if need and need > 0 and total >= need and Hub.Webhook then Hub.Webhook.evolveReady(u.uuid or uuid, d.name or u.unit_id, total, need) end
+    return total, need, live
+end
+
+local function checkEvolve() -- the only part of this tab that matters while the window is closed
+    local col = collection()
+    for _, uuid in col and type(col.equipped_units) == "table" and col.equipped_units or {} do
+        local u = type(col.owned_units) == "table" and col.owned_units[uuid]
+        if u then progress(u, uuid) end
+    end
+end
+
 local function refreshUnits()
     local col = collection()
     local owned = col and col.owned_units
@@ -498,9 +503,7 @@ local function refreshUnits()
             local name = (d and d.name) or tostring(u.unit_id or "?")
             setRowPortrait(r, u.unit_id)
 
-            local liveTd = Hub.mode == "match" and matchTakedowns(u.unit_id) or 0
-            -- Profile total only updates at match end, so live match takedowns are added into one number.
-            local total = (tonumber(u.total_takedowns) or 0) + liveTd
+            local total, need, liveTd = progress(u, uuid)
             local rawWorth = tonumber(u.worthiness) or tonumber(u.stat_luck) or 0
             local worth = math.min(400, rawWorth + (liveTd / 100))
 
@@ -509,10 +512,7 @@ local function refreshUnits()
             r.worthPill.Visible = true
             r.worth.Text = ("%.0f%%"):format(worth)
 
-            local ev = d and d.evolve and (u.shiny and d.evolve.shiny or d.evolve.normal)
-            local need = ev and tonumber(ev._takedown_requirement)
             if need and need > 0 then
-                if total >= need and Hub.Webhook then Hub.Webhook.evolveReady(u.uuid, name, total, need) end
                 local pct = math.clamp(total / need, 0, 1)
                 r.barBg.Visible = true
                 r.td.Visible = false
@@ -578,10 +578,14 @@ end
 -- ---- Refresh loop (every 3 s) ------------------------------------------------------------------------------------------------------------------
 task.spawn(function()
     while env.ZenoHub == Hub do
-        pcall(refreshCurrencies)
-        pcall(refreshStadium)
-        pcall(refreshUnits)
-        pcall(refreshLife)
+        if UI.Library:IsShown() then
+            pcall(refreshCurrencies)
+            pcall(refreshStadium)
+            pcall(refreshUnits)
+            pcall(refreshLife)
+        else
+            pcall(checkEvolve)
+        end
         task.wait(3)
     end
 end)

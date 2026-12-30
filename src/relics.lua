@@ -9,7 +9,7 @@ local LP = game:GetService("Players").LocalPlayer
 
 local cfg = Core.config.relics or {}
 Core.config.relics = cfg
-local defaults = { cap = 5, chains = false, want = {}, tries = {}, running = false }
+local defaults = { cap = 5, chains = false, want = {}, running = false }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 if Hub.mode == "lobby" then cfg.running = false end -- on_join sets it again when this load starts a farm run
 
@@ -130,11 +130,11 @@ local function yieldOf(s, id)
 end
 
 local blocked = {} -- stage id -> os.clock() until which the server refused it
-local function today() return os.date("!%Y%m%d") end
 local function triesLeft(s)
     if not s.limit then return math.huge end
-    local t = cfg.tries[s.id]
-    return (t and t.day == today()) and s.limit - t.n or s.limit
+    local pd = Game.profile() -- the game's own count, as in the Raid joiner: clears made by other modes or by hand are in it
+    local used = pd and pd.raid_tries and pd.raid_tries.levels and pd.raid_tries.levels[s.id] or 0
+    return s.limit - used
 end
 local function eligible()
     local out = {}
@@ -266,15 +266,10 @@ function Relics.plan()
             local w = Worlds[lv.world]
             setStatus(("%s: farming %s on %s %s (%.2f/run)"):format(c.name, name(item), w and w.name or "", lv.name or s.id, yieldOf(s, item)))
             return {
-                folder = s.kind == "raid" and workspace._RAID.Raid or workspace._LOBBIES.Story,
+                folder = s.kind == "raid" and Hub.Joiner.folder("_RAID", "Raid") or s.kind ~= "raid" and Hub.Joiner.folder("_LOBBIES", "Story") or nil,
                 level = s.id, diff = s.kind == "story" and "Normal" or "Hard",
                 on_join = function()
                     cfg.running = s.id
-                    if s.limit then
-                        local t = cfg.tries[s.id]
-                        if not t or t.day ~= today() then t = { day = today(), n = 0 } cfg.tries[s.id] = t end
-                        t.n += 1
-                    end
                 end,
                 on_fail = function() blocked[s.id] = os.clock() + 3600 end,
             }

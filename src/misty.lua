@@ -568,10 +568,13 @@ local function along(pts, frac) -- point and direction at a fraction of the poly
     return pts[#pts], Vector3.xAxis
 end
 local lanes = {}
-local root = workspace:FindFirstChild("_BASES") and workspace._BASES:FindFirstChild("pve") and workspace._BASES.pve:FindFirstChild("LANES")
-for _, l in root and root:GetChildren() or {} do
-    local pts = lane(l)
-    if #pts >= 2 then table.insert(lanes, pts) end
+local function readLanes() -- the map can still be loading when the hub starts: read again until they are there
+    local root = workspace:FindFirstChild("_BASES") and workspace._BASES:FindFirstChild("pve") and workspace._BASES.pve:FindFirstChild("LANES")
+    for _, l in root and root:GetChildren() or {} do
+        local pts = lane(l)
+        if #pts >= 2 then table.insert(lanes, pts) end
+    end
+    return #lanes > 0
 end
 
 local terrain = workspace:FindFirstChild("_terrain")
@@ -681,7 +684,7 @@ task.spawn(function()
         task.wait(2)
         local s = session()
         local started = workspace:FindFirstChild("_DATA") and workspace._DATA.GameStarted.Value
-        if cfg.place and (cfg.placeDay or LD.id ~= "swordsmith_day") and started and not workspace._DATA.GameFinished.Value and s and type(s.defense_units) == "table" and #lanes > 0 then
+        if cfg.place and (cfg.placeDay or LD.id ~= "swordsmith_day") and started and not workspace._DATA.GameFinished.Value and s and type(s.defense_units) == "table" and (#lanes > 0 or readLanes()) then
             local list = {}
             for _, d in s.defense_units do
                 local night = DEFENSES[d.item_id] and DEFENSES[d.item_id].night_only

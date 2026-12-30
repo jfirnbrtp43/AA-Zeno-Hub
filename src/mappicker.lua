@@ -117,7 +117,7 @@ local function paintStatus()
     elseif map.scan then
         text ..= (" | scan: %d placeable, %d under scenery, %d no ground"):format(map.scan.ground + map.scan.hill, map.scan.scenery, map.scan.none)
     end
-    if cfg.use_learned == false then text ..= " | Use Map Picker Spots is OFF (Advanced > Position)" end
+    if cfg.use_learned == false then text ..= " | Use Map Picker Spots is OFF (Auto Play box)" end
     ui.status:SetText(text)
 end
 
@@ -170,7 +170,6 @@ local function refresh()
     paintSlots()
     paintSpots()
     paintStatus()
-    if Hub.AutoPlay and Hub.AutoPlay.refreshLabels then pcall(Hub.AutoPlay.refreshLabels) end
 end
 
 -- Draws the map layers: valid cells (ground / hill), the enemy route with S (spawn) and B (base).
@@ -263,7 +262,7 @@ local function clickAt(x, z)
     end
     list[1] = { c[1], 0, c[2] }
     Core.save_config()
-    if cfg.use_learned == false then lib:Notify("Use Map Picker Spots is off: Auto Play ignores these spots until you turn it on (Advanced > Position).") end
+    if cfg.use_learned == false then lib:Notify("Use Map Picker Spots is off: Auto Play ignores these spots until you turn it on in the Auto Play box.") end
     refresh()
 end
 

@@ -76,7 +76,7 @@ local unsub = Core.on("game_finished", function(result)
     local rec = RunLog.record(result)
     local line = HttpService:JSONEncode(rec) .. "\n"
     if isfile(RunLog.file) then appendfile(RunLog.file, line) else writefile(RunLog.file, line) end
-    local what = rec.arena and ("heavens_arena %s floor %s"):format(tostring(rec.arena.mode), tostring(rec.arena.floor)) or rec.level
+    local what = rec.arena and ("heavens_arena %s floor %s"):format(tostring(rec.arena.mode), tostring(rec.arena.floor)) or rec.level or ("%s %s"):format(tostring(rec.stage), tostring(rec.map))
     Core.log("runlog:", what, rec.victory and "win" or "loss", "waves", rec.waves)
     Core.emit("run_finished", rec)
 end)

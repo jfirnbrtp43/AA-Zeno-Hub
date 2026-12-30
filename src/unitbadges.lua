@@ -74,20 +74,10 @@ local function makeRow(parent)
     holder.Parent = parent
     return holder
 end
--- In a match the profile only moves when a round ends, so this round's takedowns of the unit's placed copies are added (as the Info tab does).
-local function roundTakedowns(uuid)
-    local n, folder = 0, Hub.mode == "match" and workspace:FindFirstChild("_UNITS")
-    for _, m in folder and folder:GetChildren() or {} do
-        local st = m:FindFirstChild("_stats")
-        local id, td = st and st:FindFirstChild("uuid"), st and st:FindFirstChild("takedown_count")
-        if id and td and id.Value == uuid then n += td.Value end
-    end
-    return n
-end
 local function fill(holder, u)
     if not (holder and u) then return end
     local td, wl = holder:FindFirstChild("takedowns"), holder:FindFirstChild("worthiness")
-    local extra = u.uuid and roundTakedowns(u.uuid) or 0
+    local extra = Hub.Game.takedowns(u.uuid)
     local n, w = (u.total_takedowns or 0) + extra, ("%d%%"):format(math.floor(math.min(400, (u.stat_luck or 0) + extra / 100)))
     if td:IsA("TextLabel") then td.Text, wl.Text = count(n), w
     else td.text.Text, wl.text.Text = fmt and fmt(n) or tostring(n), w end

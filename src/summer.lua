@@ -13,8 +13,7 @@ if cfg.enable == nil then cfg.enable = false end
 if cfg.manual == nil then cfg.manual = false end -- true: use the saved teams instead of the planner
 cfg.bleed = nil -- the Bleed Instead of Slow toggle is gone (user): see Summer.avoidCard
 cfg.edit = cfg.edit or "default"
-cfg.needVegito = cfg.needVegito or {} -- weather -> true once it was lost twice in a row without the Vegito pair
-cfg.losses = cfg.losses or {} -- weather -> losses in a row
+cfg.needVegito, cfg.losses, cfg.wins = nil, nil, nil -- old counters nothing reads any more
 cfg.tune = cfg.tune or { L = 1 } -- card tuner: how many debuff cards a run takes (raised after a win, lowered after a loss)
 cfg.follow = cfg.follow or {}
 if cfg.follow.enable == nil then cfg.follow.enable = true end
@@ -187,14 +186,6 @@ function Summer.plan(w, owned, party)
 
     local team, notes = { "", "", "", "", "", "" }, {}
     team[1] = take(cands[BULBY]) and BULBY or ""
-
-    -- Support slots (user, 2026-11-02: no C.E.O., money is not a problem): Rukia in slot 2 and a bleed unit in slot 3, every weather. Rukia is the
-    -- only slow unit; a missing one falls back to a damage dealer below.
-    for _, id in SLOW_FIRST do
-        if cands[id] and not used[id] and usable(cands[id]) then team[2] = take(cands[id]).id break end
-    end
-    local bleeder = take(best(function(c) return c.r.bleed and usable(c) end))
-    if bleeder then team[3] = bleeder.id end
 
     local d1, d2
     if party then
@@ -385,13 +376,15 @@ local function hunt()
     -- Right after a teleport the game's lobby services are not built yet (2026-11-03: the first pass 2 s after load failed on profile_data and the popup UI
     -- and a 120 s wait was already set), so nothing starts until the profile is readable.
     -- A lobby that sits idle says why every 60 s (reported 2026-11-03: matchmaking left the match but never queued again, cause not visible in the log).
+    Summer.idleWhy = nil
     local function idle(why)
+        Summer.idleWhy = why -- the Plan tab shows it
         if os.clock() - (Summer.idleLogged or 0) > 60 then Summer.idleLogged = os.clock() Core.log("summer: not joining,", why) end
     end
     if not pcall(profile) then return idle("profile not readable yet") end
     if Hub.Lobby and Hub.Lobby.hold and Hub.Lobby.hold() then return idle("lobby jobs still running (summons, shops)") end
     if partyRole() ~= "Member" then -- portals first: the Hunt starts when the Portal joiner has nothing left to open
-        local portals = Hub.Joiner and Hub.Joiner.portal_left and Hub.Joiner.portal_left()
+        local portals = not (Hub.Cycle and Hub.Cycle.active()) and Hub.Joiner and Hub.Joiner.portal_left and Hub.Joiner.portal_left() -- a Cycle step plays only its own mode
         setPhase(portals and "portal" or "hunt")
         if portals then return idle("the Portal joiner still has portals") end
     end
@@ -503,7 +496,9 @@ local function pearls()
     local v = st and st:FindFirstChild("_resourceSummerPearls")
     return v and v.Value or 0
 end
+local refusedAt = -math.huge
 local function summonBanner()
+    if os.clock() - refusedAt < 60 then return end -- refused 8 times in a row (another banner's cooldown, a closed banner): not again at once
     for _, n in { 10, 1 } do
         while alive() and cfg.shop.enable and pearls() - cfg.shop.keep >= PULL * n do
             local before = pearls()
@@ -514,7 +509,7 @@ local function summonBanner()
                 taken = wait(function() return pearls() < before end, 0.7)
                 if taken then break end
             end
-            if not taken then Core.log("ERROR summer banner: a pull of", n, "was not taken") return end
+            if not taken then refusedAt = os.clock() Core.log("ERROR summer banner: a pull of", n, "was not taken") return end
             Core.log("summer banner: summoned", n, "pearls left", pearls())
             task.wait(1.5) -- the new items arrive a moment after the pearls drop
             if cfg.sellSkins.enable then pcall(Summer.sellSkins) end -- right after each pull, not on the loop's timer: a full inventory refuses new items
@@ -636,12 +631,11 @@ local function bingo()
 end
 if LOBBY then
     task.spawn(function()
-        task.wait(10)
         while alive() do
             for key, fn in { merchant = merchant, bingo = bingo } do
                 if cfg[key].enable and ready() then pass(key, fn) end
             end
-            task.wait(30)
+            task.wait(ready() and 30 or 1)
         end
     end)
 end
@@ -937,26 +931,16 @@ if not LOBBY then
         local rewards = {}
         for k, v in result.resource_reward or {} do rewards[tostring(k)] = tonumber(v) or 0 end
         local rec = {
-            date = os.date("!%Y-%m-%dT%H:%M:%SZ"), weather = w, map = Game.loader().LevelData.map, victory = victory,
+            date = os.date("!%Y-%m-%dT%H:%M:%SZ"), user = game:GetService("Players").LocalPlayer.Name, weather = w, map = Game.loader().LevelData.map, victory = victory,
             waves = stats.waves_completed, time = stats.time_taken, kills = stats.kills, L = cfg.tune.L, debuffs = run.debuffs,
-            cards = run.cards, team = hotbarRecord(), needVegito = cfg.needVegito[w] == true, rewards = rewards, gems = result.gem_reward,
+            cards = run.cards, team = hotbarRecord(), rewards = rewards, gems = result.gem_reward,
         }
         local path = Core.paths.data .. "/summer_runs.jsonl"
         local line = HttpService:JSONEncode(rec) .. "\n"
         pcall(function() if isfile(path) then appendfile(path, line) else writefile(path, line) end end)
-        -- Tuner: L follows the result; two losses in a row at a weather switch it to the Vegito pair, four wins in a row there try the boost team again.
+        -- Tuner: L follows the result.
         if cfg.cardMode == "Hard" then cfg.tune.L = victory and math.min(cfg.tune.L + 1, 8) or math.max(cfg.tune.L - 1, 0) end -- other presets are fixed
-        if victory then
-            cfg.losses[w] = 0
-            cfg.wins = cfg.wins or {}
-            cfg.wins[w] = (cfg.wins[w] or 0) + 1
-            if cfg.needVegito[w] and cfg.wins[w] >= 4 then cfg.needVegito[w] = nil cfg.wins[w] = 0 end
-        else
-            cfg.losses[w] = (cfg.losses[w] or 0) + 1
-            if cfg.wins then cfg.wins[w] = 0 end
-            if cfg.losses[w] >= 2 then cfg.needVegito[w] = true end
-        end
-        Core.log(("summer: run %s %s %s waves %s debuff cards %d -> tuner L %d%s"):format(tostring(w), rec.map, victory and "WIN" or "loss", tostring(rec.waves), run.debuffs, cfg.tune.L, cfg.needVegito[w] and " (Vegito pair needed)" or ""))
+        Core.log(("summer: run %s %s %s waves %s debuff cards %d -> tuner L %d"):format(tostring(w), rec.map, victory and "WIN" or "loss", tostring(rec.waves), run.debuffs, cfg.tune.L))
         run = { cards = {}, debuffs = 0, total = {}, picked = {} }
         Core.save_config()
     end) })
@@ -1010,6 +994,8 @@ function Summer.pilotAbility(smartOrder)
     if not pilotOn() then return nil end
     local o = { smart = true, normal = true, smart_units = {} }
     for _, id in smartOrder do o.smart_units[id] = true end
+    local saved = Core.config.ability and Core.config.ability.smart_units
+    o.smart_units.femto_egg = saved and saved.femto_egg or nil -- the sacrifice destroys units: only with his own switch on
     return o
 end
 

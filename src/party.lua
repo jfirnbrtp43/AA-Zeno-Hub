@@ -178,6 +178,7 @@ end
 -- shortcut: three tries (15 s apart) per ID, then the joiners go ahead; there is no way to look an ID up first.
 -- Pending from the start when a server option is on, so a joiner cannot slip in before the first check.
 local srvPending, srvTried, srvFails, srvLast = ((cfg.server_join and cfg.server_id ~= "") or cfg.server_make) and "server check" or nil, -99, 0, ""
+local srvOwn = 0
 local function hubState()
     local ok, res = pcall(Game.invoke, "hub_get_state")
     if ok and type(res) == "table" then return res end
@@ -203,14 +204,14 @@ local function serverStep()
         end
         return
     end
-    if cfg.server_make then
+    if cfg.server_make and srvOwn < 3 then -- three tries, then the joiners go ahead
         local mine = st.mine
         if not mine then
             srvPending = "own server"
-            if os.clock() - srvTried > 15 then srvCall("hub_create") end
+            if os.clock() - srvTried > 15 then srvOwn += 1 srvCall("hub_create") end
         elseif not mine.inside then
             srvPending = "own server"
-            if os.clock() - srvTried > 15 then srvCall("hub_my_server") end
+            if os.clock() - srvTried > 15 then srvOwn += 1 srvCall("hub_my_server") end
         elseif mine.locked and os.clock() - srvTried > 5 then
             srvCall("hub_set_locked", false)
         end
@@ -235,7 +236,10 @@ if Hub.mode == "lobby" then
         task.wait(5)
         while alive() do
             -- Host Mode keeps the party formed in the lobby by itself (user, 2026-11-20: the invite was only sent while a joiner or the Hunt was opening a pad).
-            if cfg.host and #cfg.list > 0 and #missing() > 0 then invite() end
+            if cfg.host and #cfg.list > 0 and #missing() > 0 then
+                local ok, err = pcall(invite)
+                if not ok then Core.log("ERROR party invite", err) end
+            end
             if cfg.follow then
                 local ok, err = xpcall(follow, debug.traceback)
                 if not ok then Core.log("ERROR party", err) end

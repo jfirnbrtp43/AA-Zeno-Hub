@@ -27,6 +27,9 @@ for f in sorted(os.listdir("src")):
         mods.append(f'["{f[:-4]}"] = function(...)\n{body}\nend')
 bundled = "{\n" + ",\n".join(mods) + "\n}"
 
+rev = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+assert loader.count('local version = ""') == 1, "loader.lua lost its version line"
+loader = loader.replace('local version = ""', f'local version = "{rev}"')
 out = loader.replace("local BUNDLED = nil", "local BUNDLED = " + bundled, 1)
 out = out.replace("local BOOT = nil", "local BOOT = " + (lua_str(args.boot) if args.boot else "\"\""), 1)
 
@@ -35,7 +38,6 @@ names = {f[:-4] for f in os.listdir("src") if f.endswith(".lua")}
 used = set(re.findall(r'Hub\.require\("([^"]+)"\)', loader + "".join(open(os.path.join("src", f), encoding="utf-8").read() for f in os.listdir("src") if f.endswith(".lua"))))
 assert used <= names, f"modules required but missing from src/: {used - names}"
 
-rev = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
 dirty = subprocess.check_output(["git", "status", "--porcelain", "loader.lua", "src"], text=True).strip()
 os.makedirs("dist", exist_ok=True)
 path = os.path.join("dist", "ZenoHub.luarmor.lua")

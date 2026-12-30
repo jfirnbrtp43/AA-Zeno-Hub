@@ -1,12 +1,13 @@
 -- Compile check for loader.lua and every src/*.lua (syntax only; nothing runs). From the repo root:
 --   lune run tools/check
+--   lune run tools/check <file> checks only that file (release.ps1: the finished bundle)
 -- lune is pinned in rokit.toml (already installed on this machine). Exit code 1 when a file does not compile.
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 
-local files = { "loader.lua" }
-for _, name in fs.readDir("src") do
+local files = #process.args > 0 and table.clone(process.args) or { "loader.lua" }
+for _, name in #process.args > 0 and {} or fs.readDir("src") do
 	if name:match("%.lua$") then table.insert(files, "src/" .. name) end
 end
 table.sort(files)

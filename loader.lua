@@ -14,6 +14,32 @@ pcall(function()
 end)
 if env.ZenoHubBoot and os.time() - env.ZenoHubBoot < 20 then return end
 env.ZenoHubBoot = os.time()
+local DEV_DIR = "Zeno Hub/Dev/"
+-- Hosted build for friends: the public repo's main branch, served raw. Machines with Dev files still prefer those.
+local BASE_URL = "https://raw.githubusercontent.com/jfirnbrtp43/AA-Zeno-Hub/main/"
+-- Luarmor build (tools/build_bundle.py): BUNDLED becomes the table of every module, BOOT the line that starts the protected loader
+-- again (reload and teleport). Both stay nil in the repo copy.
+local BUNDLED = nil
+local BOOT = nil
+
+-- getgenv().ZenoForceHosted = true before running makes a machine that has Dev files load the hosted build
+-- (how the friend's setup is tested without moving the Dev folder).
+local DEV = not BUNDLED and not env.ZenoForceHosted and isfile(DEV_DIR .. "loader.lua")
+assert(BUNDLED or DEV or BASE_URL, "Zeno Hub: no dev files and no BASE_URL")
+
+-- The line that runs the Luarmor loader again: the key has to be set first, the teleport and the reload start from a clean global.
+local function bundled_boot() return ("script_key=%q; %s"):format(tostring(env.script_key or script_key or ""), BOOT) end
+
+-- Queue first, before any wait: a teleport while Roblox or the modules still load (the 60 s failsafe too) re-injects. The executor keeps every queued
+-- string (one per reload), so the queued code boots only once per server.
+local qot = queue_on_teleport or (syn and syn.queue_on_teleport)
+if qot and not env.ZenoHubQueued then
+    env.ZenoHubQueued = true
+    local boot = BUNDLED and bundled_boot() or DEV and ('loadstring(readfile(%q))()'):format(DEV_DIR .. "loader.lua")
+        or ('for i = 1, 5 do local ok, s = pcall(game.HttpGet, game, %q) local f = ok and loadstring(s) if f then f() break end task.wait(i) end'):format(BASE_URL .. "loader.lua")
+    qot("if getgenv().ZenoHubBooted then return end getgenv().ZenoHubBooted = true " .. boot)
+end
+
 -- Failsafe for Roblox's own loading hanging: no module would ever run, so this one lives here (fixed 60 s,
 -- no config read yet). The in-game Loading screen has its own, configurable one in match.lua.
 task.spawn(function()
@@ -25,23 +51,7 @@ if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 while not Players.LocalPlayer do task.wait() end
 
-local DEV_DIR = "Zeno Hub/Dev/"
--- Hosted build for friends: the public repo's main branch, served raw. Machines with Dev files still prefer those.
-local BASE_URL = "https://raw.githubusercontent.com/jfirnbrtp43/AA-Zeno-Hub/main/"
--- Luarmor build (tools/build_bundle.py): BUNDLED becomes the table of every module, BOOT the line that starts the protected loader
--- again (reload and teleport). Both stay nil in the repo copy.
-local BUNDLED = nil
-local BOOT = nil
-
 if env.ZenoHub and env.ZenoHub.unload then pcall(env.ZenoHub.unload) end
-
--- getgenv().ZenoForceHosted = true before running makes a machine that has Dev files load the hosted build
--- (how the friend's setup is tested without moving the Dev folder).
-local DEV = not BUNDLED and not env.ZenoForceHosted and isfile(DEV_DIR .. "loader.lua")
-assert(BUNDLED or DEV or BASE_URL, "Zeno Hub: no dev files and no BASE_URL")
-
--- The line that runs the Luarmor loader again: the key has to be set first, the teleport and the reload start from a clean global.
-local function bundled_boot() return ("script_key=%q; %s"):format(tostring(env.script_key or script_key or ""), BOOT) end
 
 local Hub = {
     dev = DEV,
@@ -78,10 +88,22 @@ function Hub.activePilot()
     return nil
 end
 
+-- One network blip must not cost a module (or the whole hub) for the visit.
+local function fetch(path)
+    local err
+    for try = 1, 5 do
+        local ok, src = pcall(game.HttpGet, game, BASE_URL .. path)
+        if ok and loadstring(src) then return src end
+        err = ok and "not a script: " .. tostring(src):sub(1, 60) or src
+        task.wait(try)
+    end
+    error("Zeno Hub: could not download " .. path .. ": " .. tostring(err))
+end
+
 function Hub.require(name)
     if BUNDLED then return assert(BUNDLED[name], "Zeno Hub: no module " .. name)(Hub) end
     local path = "src/" .. name .. ".lua"
-    local src = DEV and readfile(DEV_DIR .. path) or game:HttpGet(BASE_URL .. path)
+    local src = DEV and readfile(DEV_DIR .. path) or fetch(path)
     local fn = assert(loadstring(src, "=Zeno/" .. path))
     return fn(Hub)
 end
@@ -93,19 +115,9 @@ function Hub.unload()
     if env.ZenoHub == Hub then env.ZenoHub = nil end
 end
 
--- Queue first so a teleport during module load still re-injects. The executor keeps every queued
--- string (one per reload), so the queued code boots only once per server.
-local qot = queue_on_teleport or (syn and syn.queue_on_teleport)
-if qot and not env.ZenoHubQueued then
-    env.ZenoHubQueued = true
-    local boot = BUNDLED and bundled_boot() or DEV and ('loadstring(readfile(%q))()'):format(DEV_DIR .. "loader.lua")
-        or ('loadstring(game:HttpGet(%q))()'):format(BASE_URL .. "loader.lua")
-    qot("if getgenv().ZenoHubBooted then return end getgenv().ZenoHubBooted = true " .. boot)
-end
-
 -- Re-run the loader (after a config reset) so every module reads the new hub.json.
 function Hub.reload()
-    local src = BUNDLED and bundled_boot() or DEV and readfile(DEV_DIR .. "loader.lua") or game:HttpGet(BASE_URL .. "loader.lua")
+    local src = BUNDLED and bundled_boot() or DEV and readfile(DEV_DIR .. "loader.lua") or fetch("loader.lua")
     Hub.unload()
     env.ZenoHubBoot = nil
     task.defer(function() loadstring(src)() end)
@@ -215,6 +227,9 @@ loadMod("Studio", "studio", function() return Hub.require("studio") end)
 
 -- After Joiner and every mode module it reads; at run time only (Hub.Joiner, Hub.Dungeon, ...).
 loadMod("Plan", "plan", function() return Hub.require("plan") end)
+
+-- After Plan (its reasons and box), Session (names and gains) and the UI: opens over the window when somebody comes back.
+loadMod("Report", "report", function() return Hub.require("report") end)
 
 -- Last: puts every module's boxes in their column and order (docs/features/ui-layout.md).
 loadMod("Layout", "layout", function() return Hub.require("layout") end)

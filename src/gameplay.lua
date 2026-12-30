@@ -212,6 +212,7 @@ if MATCH then
 end
 local function blackScreen(on) if MATCH or not on then setRendering(not on) end end
 table.insert(Hub.connections, UIS.InputBegan:Connect(function(input, processed)
+    if os.clock() - (Hub.Match and Hub.Match.afkClick or -9) < 1 then return end
     if MATCH and cfg.black_screen and not processed and input.UserInputType == Enum.UserInputType.MouseButton2 then
         setRendering(not rendering)
     end
@@ -366,31 +367,46 @@ end
 -- "Last wave" needs _is_last_wave (infinite stages never set it); wave 0 = off.
 local function reached(o) return (o.last and lastVal.Value) or (o.wave > 0 and waveVal.Value >= o.wave) end
 
-local function sellAll(farmOnly)
-    local n = 0
+local function sellAll(farmOnly, try)
+    local n, refused = 0, 0
     for _, u in workspace._UNITS:GetChildren() do
         local st = u:FindFirstChild("_stats")
         local d = st and st:FindFirstChild("id") and defs[st.id.Value]
         local owner = st and st:FindFirstChild("player")
         if d and owner and owner.Value == LP and not d.unsellable and (not farmOnly or (d.farm_amount or 0) > 0) then
             local ok, res = pcall(Game.invoke, "sell_unit_ingame", u)
-            if ok and res == true then n += 1 end
+            if ok and res == true then n += 1 else refused += 1 end
         end
     end
-    Core.log(farmOnly and "auto sell farm" or "auto sell", n, "units at wave", waveVal.Value)
+    Core.log(farmOnly and "auto sell farm" or "auto sell", n, "units at wave", waveVal.Value, refused > 0 and refused .. " refused" or "")
+    if refused > 0 and (try or 1) < 3 then
+        local round = Gameplay.done and Gameplay.done.round
+        task.delay(2, function() if alive() and Gameplay.done.round == round then sellAll(farmOnly, (try or 1) + 1) end end)
+    end
 end
 
 local done = {}
 Gameplay.done = done -- read by Auto Play: nothing is placed or upgraded once its units were sold
+local seenWave, seenLast = 0, false
 local function check()
     if not alive() then return end
+    -- A seamless replay starts a new round with the hub still loaded: the wave (or the last-wave flag, whichever drops first) goes back.
+    if waveVal.Value < seenWave or (seenLast and not lastVal.Value) then local r = (done.round or 0) + 1 table.clear(done) done.round = r end
+    seenWave, seenLast = waveVal.Value, lastVal.Value
     if applies(cfg.sell_farm) and not done.farm and reached(cfg.sell_farm) then done.farm = true sellAll(true) end
     if applies(cfg.sell) and not done.sell and reached(cfg.sell) then done.sell = true sellAll(false) end
-    if cfg.leave.enable and cfg.leave.wave > 0 and not done.leave and waveVal.Value >= cfg.leave.wave then
+    if cfg.leave.enable and cfg.leave.wave > 0 and not done.leave and waveVal.Value >= cfg.leave.wave
+        and not (Hub.Match and Hub.Match.losesAt and cfg.leave.wave >= (Hub.Match.losesAt() or math.huge)) then
         done.leave = true
         Core.log("auto leave at wave", waveVal.Value)
         Core.save_config() -- before the teleport (OnTeleport does not fire)
-        pcall(Game.invoke, "teleport_back_to_lobby")
+        task.spawn(function()
+            for _ = 1, 3 do
+                pcall(Game.invoke, "teleport_back_to_lobby")
+                task.wait(10)
+                if not alive() or not done.leave then return end
+            end
+        end)
     end
 end
 -- Auto Modifier: show_roguelike_options carries the options ({[slot] = {title, effects}}); the game's own

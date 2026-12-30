@@ -36,22 +36,13 @@ end
 local NAMED = { gems = "Gems", gold = "Gold", xp = "XP" }
 local function label(id) return NAMED[id] or itemName(id) end
 
-local function add(id, n)
-    n = tonumber(n)
-    if n and n > 0 then st.gains[id] = (st.gains[id] or 0) + n end
-end
-
-local unsub = Core.on("run_finished", function(rec)
-    if os.time() - (st.last or 0) > IDLE then st = fresh() end
-    st.last = os.time()
-    st.matches += 1
-    if rec.victory then st.wins += 1 end
-    st.secs += tonumber(rec.time) or 0
-    local key = tostring(rec.stage or rec.mode or "?")
-    local m = st.modes[key] or { n = 0, w = 0 }
-    m.n += 1
-    if rec.victory then m.w += 1 end
-    st.modes[key] = m
+-- What one run log record gave: { id = amount } (gems, gold, xp, currencies, items).
+local function gainsOf(rec)
+    local out = {}
+    local function add(id, n)
+        n = tonumber(n)
+        if n and n > 0 then out[id] = (out[id] or 0) + n end
+    end
     add("gems", rec.gems) add("gold", rec.gold) add("xp", rec.xp)
     for k, v in type(rec.resources) == "table" and rec.resources or {} do add(k, v) end
     -- item_reward holds the whole match's items; new_items is the fallback for what it does not list
@@ -61,11 +52,29 @@ local unsub = Core.on("run_finished", function(rec)
     end
     for k, v in type(rec.item_reward) == "table" and rec.item_reward or {} do items[k] = tonumber(v) or items[k] end
     for k, v in items do add(k, v) end
+    return out
+end
+local function unitName(id)
+    local ok, d = pcall(Game.data, "Units")
+    return ok and d[id] and d[id].name or readable(id)
+end
+Session.gainsOf, Session.label, Session.unitName = gainsOf, label, unitName
+
+local unsub = Core.on("run_finished", function(rec)
+    local began = os.time() - (tonumber(rec.time) or 0) -- the gap is measured to the start of the match, not to its end
+    if began - (st.last or 0) > IDLE then st = fresh() st.start = began end
+    st.last = os.time()
+    st.matches += 1
+    if rec.victory then st.wins += 1 elseif Game.endless(rec) then st.endless = (st.endless or 0) + 1 end -- neither won nor lost
+    st.secs += tonumber(rec.time) or 0
+    local key = tostring(rec.stage or rec.mode or "?")
+    local m = st.modes[key] or { n = 0, w = 0 }
+    m.n += 1
+    if rec.victory then m.w += 1 end
+    st.modes[key] = m
+    for k, v in gainsOf(rec) do st.gains[k] = (st.gains[k] or 0) + v end
     for i, id in type(rec.new_unit_ids) == "table" and rec.new_unit_ids or {} do
-        if id then
-            local ok, d = pcall(Game.data, "Units")
-            table.insert(st.units, ok and d[id] and d[id].name or readable(id))
-        end
+        if id then table.insert(st.units, unitName(id)) end
     end
     save()
 end)
@@ -79,6 +88,7 @@ local function short(n)
     if n >= 1e6 then return ("%.1fM"):format(n / 1e6) elseif n >= 1e4 then return ("%.1fK"):format(n / 1e3) end
     return tostring(math.floor(n + 0.5))
 end
+Session.short = short
 
 -- Gains sorted biggest first, as "Name total (per hour)".
 local function gainLines(limit)
@@ -99,9 +109,10 @@ local function gainLines(limit)
 end
 
 function Session.summary()
-    local lost = st.matches - st.wins
+    local counted = st.matches - (st.endless or 0)
+    local lost = counted - st.wins
     local out = { ("Running %s  |  %d matches (%d won, %d lost)"):format(clock(os.time() - st.start), st.matches, st.wins, lost) }
-    if st.matches > 0 then table.insert(out, ("Win rate %d%%  |  %s per match"):format(math.floor(st.wins / st.matches * 100 + 0.5), (clock(st.secs / st.matches):gsub("^0h ", "")))) end
+    if st.matches > 0 then table.insert(out, ("%s%s per match"):format(counted > 0 and ("Win rate %d%%  |  "):format(math.floor(st.wins / counted * 100 + 0.5)) or "", (clock(st.secs / st.matches):gsub("^0h ", "")))) end
     for _, l in gainLines(8) do table.insert(out, (l:gsub("%*%*", ""))) end
     return table.concat(out, "\n")
 end
@@ -117,11 +128,12 @@ function Session.embed()
     for i, e in modes do if i <= 8 then table.insert(lines, ("%s: %d (%d won)"):format(e[1], e[2].n, e[2].w)) end end
     if #lines > 0 then table.insert(fields, { name = "Modes", value = table.concat(lines, "\n"), inline = true } ) end
     if #st.units > 0 then table.insert(fields, { name = "New Units", value = table.concat(st.units, ", "):sub(1, 1000), inline = true }) end
+    local counted = st.matches - (st.endless or 0)
     local build = Hub.version and Hub.version ~= "" and ("  ·  build " .. Hub.version) or ""
     return { username = "Zeno Hub", embeds = { {
         title = "Session report",
         description = ("Running **%s**  ·  **%d** matches (**%d** won)%s"):format(clock(os.time() - st.start), st.matches, st.wins,
-            st.matches > 0 and ("  ·  win rate **%d%%**"):format(math.floor(st.wins / st.matches * 100 + 0.5)) or ""),
+            counted > 0 and ("  ·  win rate **%d%%**"):format(math.floor(st.wins / counted * 100 + 0.5)) or ""),
         color = 0x5865F2, fields = fields, footer = { text = user .. build }, timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     } } }
 end

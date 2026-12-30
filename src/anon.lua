@@ -13,6 +13,7 @@ local StarterGui = game:GetService("StarterGui")
 local env = getgenv()
 
 local cfg = Core.config.anon or {}
+Core.config.anon = cfg
 cfg.enable = false -- the mode starts off in every load (user: it is for recording): a hub reload while it was on made the new copy remember masked values as the originals
 if cfg.enable == nil then cfg.enable = false end
 cfg.name = (cfg.name and cfg.name ~= "") and cfg.name or "Zeno Hub"

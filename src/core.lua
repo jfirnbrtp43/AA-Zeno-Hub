@@ -48,6 +48,8 @@ if isfile(configFile) then
     end
 end
 function Core.save_config()
+    local live = getgenv().ZenoHub
+    if live and live ~= Hub then return end -- an unloaded hub's last loop must not write over the new one's file
     local ok, err = pcall(function() writefile(configFile, HttpService:JSONEncode(Core.config)) end)
     if not ok then Core.log("ERROR save_config:", err) end
 end

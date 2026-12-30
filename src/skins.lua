@@ -147,7 +147,7 @@ function Skins.sell(set, rarity, tag, keepOne)
             local before = have()
             Game.invoke("delete_unique_items", chunk)
             waitFor(function() return have() < before end, 4)
-            Core.log(tag .. ": sold skins", #chunk, "items left", have())
+            Core.log(tag .. ": sold skins", before - have(), "of", #chunk, "items left", have())
         end
         return #list
     end)

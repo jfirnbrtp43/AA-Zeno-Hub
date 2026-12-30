@@ -497,7 +497,8 @@ if isDungeon then
         local d0 = data()
         local lastRoom = (d0 and d0._finished == true) or depth() >= (core().NUM_ROOMS or 20)
         if lastRoom then Core.log("dungeon: last room finished, chests", chestsLeft(d0), "stored") end
-        for _ = 1, 3 do
+        local stepDone = not lastRoom and Hub.Cycle and Hub.Cycle.want_lobby() -- Cycle Farmer: this step has its wins, the run goes on in its next turn
+        for _ = 1, stepDone and 0 or 3 do
             if not alive() then return end
             local c, why = Dungeon.next_room(lastRoom)
             if not c then
@@ -668,13 +669,14 @@ if Tabs then
         -- Shop presets set only the shop's buy list and order (nothing else), in one click.
         local function noteOf(name) for _, x in PRESETS do if x.name == name then return x.note end end return "" end
         local note
+        local pick = cfg.preset -- only Apply changes cfg.preset: the shop rules read it
         shop:AddDropdown("DungeonPreset", { Text = "Shop Preset (then press Apply)", Values = PRESET_NAMES, Default = cfg.preset, Callback = function(v)
-            cfg.preset = v
+            pick = v
             if note then note:SetText(noteOf(v)) end
         end })
         note = shop:AddLabel(noteOf(cfg.preset), true)
         shop:AddButton("Apply Shop Preset", function()
-            local p = Dungeon.apply_preset(cfg.preset)
+            local p = Dungeon.apply_preset(pick)
             if not p then return end
             local sel = {}
             for id in cfg.buy do if items[id] then sel[items[id].name] = true end end

@@ -18,9 +18,9 @@ local Abilities = {}
 local function alive() return env.ZenoHub == Hub end
 
 -- The units a smart rule is built for, in dropdown order, and the rule each uses.
-local SMART_ORDER = { "erwin", "wendy", "leafa_evolved", "kisuke_evolved", "homura_evolved", "rukia_bankai_evolved", "megumin_evolved", "femto_egg", "buddha_evolved", "enel_evolved" }
+local SMART_ORDER = { "erwin", "wendy", "leafa_evolved", "kisuke_evolved", "homura_evolved", "rukia_bankai_evolved", "megumin_evolved", "femto_egg", "buddha_evolved", "enel_evolved", "megumi2_evolved" }
 local SMART = { erwin = "Buff chain", wendy = "Buff chain", leafa_evolved = "Buff chain", kisuke_evolved = "Buff cover", homura_evolved = "Rotation (spaced)",
-    rukia_bankai_evolved = "Meter rotation", megumin_evolved = "Nuke at spot", femto_egg = "Sacrifice", buddha_evolved = "Weapon form", enel_evolved = "Storm Ark" }
+    rukia_bankai_evolved = "Meter rotation", megumin_evolved = "Nuke at spot", femto_egg = "Sacrifice", buddha_evolved = "Weapon form", enel_evolved = "Storm Ark", megumi2_evolved = "Ritual" }
 -- Buddha (Enlightened (Nirvana)): from upgrade 3 his active switches his weapon, staff -> scythe -> sword -> staff (live 2026-12-03; stat `primary_attack`
 -- buddha:one / two / three). Staff: attack every 3.4 s; Scythe: x1.5 slower; Sword: +50% damage and range, x2 slower.
 local FORMS = { "Staff", "Scythe", "Sword" }
@@ -51,6 +51,13 @@ end
 -- Enel's Storm Ark is on from the start too (the toggle on his page turns it off); saved configs predate it.
 if not cfg.ark_v1 then
     cfg.smart_units.enel_evolved, cfg.ark_v1 = true, true
+    Core.save_config()
+end
+-- Megumi's Ritual is on from the start too (the toggle on his page turns it off); saved configs predate it.
+local WARLORD_MODES = { "Auto", "Boss", "Defend", "Attack" }
+if not table.find(WARLORD_MODES, cfg.warlord_mode) then cfg.warlord_mode = "Auto" end
+if not cfg.ritual_v1 then
+    cfg.smart_units.megumi2_evolved, cfg.ritual_v1 = true, true
     Core.save_config()
 end
 -- Summer Hunt started by Auto Summer Hunt: its own settings (src/summer.lua), the saved ones are not read or written.
@@ -117,6 +124,8 @@ if Tabs then
     ;(boom or box):AddToggle("AbilityNukeAim", { Text = "Explosion Aim", Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.", Default = cfg.nuke_aim ~= false, Callback = function(v) cfg.nuke_aim = v Core.save_config() end })
     local bud = Hub.Units and Hub.Units.box("buddha_evolved")
     ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) cfg.buddha_form = v Core.save_config() end })
+    local meg = Hub.Units and Hub.Units.box("megumi2_evolved")
+    ;(meg or box):AddDropdown("AbilityWarlordMode", { Text = "Holy Warlord Mode", Tooltip = "How the Holy Warlord fights. Auto switches between Boss and Attack.", Values = WARLORD_MODES, Default = cfg.warlord_mode, Callback = function(v) cfg.warlord_mode = v Core.save_config() end })
     local shadow = Hub.Units and Hub.Units.box("homura_evolved")
     ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap", Suffix = " s", Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) cfg.gap = v Core.save_config() end })
 end
@@ -143,7 +152,7 @@ local function mine()
         local st = u:FindFirstChild("_stats")
         local owner = st and st:FindFirstChild("player")
         local aa = st and st:FindFirstChild("active_attack")
-        if owner and owner.Value == LP and st:FindFirstChild("id") and hotbarIds[st.id.Value] and aa and aa.Value ~= "" and aa.Value ~= "nil" and not (Core.config.autoplay and Core.config.autoplay.fuse and tostring(aa.Value):find("fusion")) then -- no ability: the game stores the text "nil"; the fusion is Auto Play's (Auto Fuse picks the unit)
+        if owner and owner.Value == LP and st:FindFirstChild("id") and hotbarIds[st.id.Value] and aa and aa.Value ~= "" and aa.Value ~= "nil" and not (tostring(aa.Value):find("fusion") and Hub.AutoPlay and Hub.AutoPlay.fusing()) then -- no ability: the game stores the text "nil"; the fusion is Auto Play's (Auto Fuse picks the unit)
             table.insert(out, u)
         end
     end
@@ -158,9 +167,9 @@ local function ready(u)
     local last = u._stats:FindFirstChild("last_active_cast")
     return not last or tick() >= last.Value + cooldown(u)
 end
-local function enemyNear(u)
+local function enemyNear(u, reach)
     local st = u._stats
-    local r = (st:FindFirstChild("range") and st.range.Value or 20) + 2
+    local r = (reach or st:FindFirstChild("range") and st.range.Value or 20) + 2
     local p = u:GetPivot().Position
     for _, e in workspace._UNITS:GetChildren() do
         local es = e:FindFirstChild("_stats")
@@ -174,7 +183,7 @@ local function enemyNear(u)
 end
 
 local lastPress = {} -- model -> os.clock() of our last press (toggle abilities have a short press cooldown)
-local failedAt = {} -- model -> os.clock() of the last refused cast; such a unit waits 5 s
+local failedAt = setmetatable({}, { __mode = "k" }) -- model -> os.clock() of the last refused cast; such a unit waits 5 s
 local function cast(u, why)
     if os.clock() - (failedAt[u] or -99) < 5 then return false end
     lastPress[u] = os.clock()
@@ -467,7 +476,10 @@ local function barOf(u)
     return 100
 end
 local function isOn(u) return tostring(u._stats.active_attack.Value):sub(-4) == ":off" end
-local function canPress(u) return os.clock() - (lastPress[u] or -99) >= PRESS_CD end
+local function canPress(u) -- the live cooldown was 4.28 s: a press at 4.2 s was refused (243 times in ten days)
+    local cd = u._stats:FindFirstChild("active_attack_cooldown")
+    return os.clock() - (lastPress[u] or -99) >= math.max(PRESS_CD, cd and tonumber(cd.Value) and math.min(cd.Value, 10) + 0.3 or 0)
+end
 local function runMeter(units)
     local on, idle, wanted = {}, {}, false
     for _, u in units do
@@ -566,23 +578,28 @@ end
 -- (no argument assumed) and whether total_spent holds the discounted price.
 local GRIFFIN, SAC_YEN = "femto_egg", 100000
 local SAC_IDS = { erwin = true, wendy = true, leafa_evolved = true, leafa = true }
-local function spentAt(def, lvl, scale, upMul)
-    local c = 0
-    for i = 1, lvl do c += def.upgrade[i].cost end
-    return (def.cost + c * (upMul or 1)) * scale
-end
--- Levels per copy (highest first) with the smallest total >= 100k; nil when out of reach. upMul = upgrade price factor (Idol), placements are not discounted.
-function Abilities.spread(def, scale, maxCopies, upMul)
+-- Levels per copy (highest first) with the smallest total >= 100k; nil when out of reach. Prices are today's: scale = the match's price factor (High Cost, dungeon
+-- discounts), upMul = the unit's own upgrade factor on top (Idol). have = the copies that already stand ({ lvl, spent }, highest first): they count with the yen
+-- really spent on them, whatever the price was then, and none goes down.
+function Abilities.spread(def, scale, maxCopies, upMul, have)
+    have = have or {}
+    maxCopies = math.max(maxCopies, #have)
+    local place, step = math.ceil(def.cost * scale), {}
+    for i, up in def.upgrade do step[i] = math.ceil(up.cost * scale * (upMul or 1)) end -- rounded like the game's own price tag
     local best, bestSum
     local function walk(levels, from, sum)
-        if sum >= SAC_YEN then
+        if sum >= SAC_YEN and #levels >= #have then
             if not bestSum or sum < bestSum then best, bestSum = table.clone(levels), sum end
             return
         end
         if #levels == maxCopies then return end
-        for l = from, 0, -1 do
+        local own = have[#levels + 1]
+        local low = own and own.lvl or 0
+        for l = math.max(from, low), low, -1 do
+            local total = own and own.spent or place
+            for i = low + 1, l do total += step[i] end
             table.insert(levels, l)
-            walk(levels, l, sum + spentAt(def, l, scale, upMul))
+            walk(levels, l, sum + total)
             table.remove(levels)
         end
     end
@@ -598,60 +615,91 @@ local function allMine()
     end
     return out
 end
-local sacPlan, sacAt, sacHeld = nil, 0, false
+local sacPlan, sacAt, sacHeld, sacMax, sacCount, sacSince = nil, 0, nil, 6, 0, 0
+local function sacReset() Abilities.sacrificed, Abilities.sacReady, Abilities.sacNeed, sacPlan, sacHeld, sacMax, sacCount = nil, nil, nil, nil, nil, 6, 0 end
 -- a seamless replay starts a new round in the same match: Griffin is placed and sacrificed again
 task.spawn(function()
     local fin = workspace:WaitForChild("_DATA", 30)
     fin = fin and fin:WaitForChild("GameFinished", 10)
-    if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then Abilities.sacrificed, sacPlan, sacHeld = nil, nil, false end end)) end
+    if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then sacReset() end end)) end
 end)
+Abilities.SAC_IDS, Abilities.smart = SAC_IDS, smartOn
+-- He has his final form (buff or damage) this round: no second one is placed or fed.
+local function finalForm()
+    for _, m in allMine() do
+        local id = m._stats.id.Value
+        if id == "griffith_reincarnation" or id == "femto" then return true end
+    end
+    return false
+end
+function Abilities.ascended() return Abilities.sacrificed == true or finalForm() end
+local function sacNote(text) -- once per reason: log and tell the player
+    if sacHeld == text then return end
+    sacHeld = text
+    Core.log("ability griffin:", text)
+    if Hub.UI then Hub.UI.Library:Notify("Griffin: " .. text, 8) end
+end
 local function runSacrifice()
     if os.clock() - sacAt < 1 then return end
     sacAt = os.clock()
+    if Abilities.ascended() then Abilities.sacReady = false return end -- a second egg would eat the team's new buffers
+    Abilities.sacReady = false -- read by Auto Play: true = a buff unit stands in his range, nothing else does, and 100k yen can be reached
     local units = allMine()
     local g
     for _, m in units do if m._stats.id.Value == GRIFFIN then g = m break end end
     if not g then return end
     local range, gp = g._stats.range.Value, g:GetPivot().Position
-    local near, spent, foreign = {}, 0, false
+    local near, spent, foreign = {}, 0, nil
     for _, m in units do
         if m ~= g and (m:GetPivot().Position - gp).Magnitude <= range then
             local id = m._stats.id.Value
-            spent += m._stats.total_spent.Value
-            -- units the buffers summon (Erwin's aot_generic soldiers) are not on the hotbar and cost nothing: they do not hold the sacrifice
-            if SAC_IDS[id] and hotbarIds[id] then table.insert(near, m) elseif hotbarIds[id] then foreign = true end
+            -- summons (Erwin's aot_generic soldiers, the Holy Warlord) are not on the hotbar and cost nothing: they do not hold the sacrifice; Vegito does
+            if SAC_IDS[id] and hotbarIds[id] then
+                table.insert(near, m)
+                spent += m._stats.total_spent.Value
+            elseif hotbarIds[id] or m._stats.total_spent.Value > 0 then foreign = id end
         end
     end
     if spent >= SAC_YEN then
-        if foreign then
-            if not sacHeld then Core.log("ability griffin: a unit that is not the buffer is in his range, sacrifice held") sacHeld = true end
-            return
-        end
+        if foreign then sacNote(("waiting, %s is in his range"):format(defs[foreign] and defs[foreign].name or foreign)) return end
         Core.log(("ability griffin: sacrifice, %d yen in range (%d units)"):format(spent, #near))
-        pcall(Game.invoke, "use_active_attack", g)
-        Abilities.sacrificed = true -- read by Takedown Farm: the Erwins vanish a moment before his new model appears (one was re-placed at his spot, live)
+        Abilities.sacrificed = true -- read by Takedown Farm and Auto Play: the buffers vanish a moment before his new model appears (one was re-placed at his spot, live)
+        local ok, res = pcall(Game.invoke, "use_active_attack", g)
         sacAt = os.clock() + 2
+        task.delay(10, function() -- his new form takes 4.4 s to appear (live): none by now = the cast did not count, try again
+            if Abilities.sacrificed and not finalForm() and g.Parent then
+                Core.log("ability griffin: sacrifice refused", tostring(ok), tostring(res))
+                Abilities.sacrificed = nil
+            end
+        end)
         return
     end
     if #near == 0 then return end
-    if not sacPlan then
-        local scale = Game.spawnScale()
-        local total
-        sacPlan, total = Abilities.spread(defs[near[1]._stats.id.Value], scale, 6, Game.upgradeScale(near[1]) / math.max(scale, 0.01))
-        if sacPlan then Core.log("ability griffin: buffer levels", table.concat(sacPlan, " "), "=", math.floor(total), "yen") end
+    if #near ~= sacCount then sacCount, sacSince = #near, os.clock() end
+    -- Planned again every second: prices change in a match (Idol, High Cost, cards) and so do the levels. The highest copies get the highest planned levels.
+    table.sort(near, function(a, b)
+        local x, y = a._stats, b._stats
+        if x.upgrade.Value ~= y.upgrade.Value then return x.upgrade.Value > y.upgrade.Value end
+        return x.total_spent.Value > y.total_spent.Value
+    end)
+    sacMax = math.max(sacMax, #near)
+    local scale, have = Game.spawnScale(), {}
+    for i, m in near do have[i] = { lvl = m._stats.upgrade.Value, spent = m._stats.total_spent.Value } end
+    local plan, total = Abilities.spread(defs[near[1]._stats.id.Value], scale, sacMax, Game.upgradeScale(near[1]) / math.max(scale, 0.01), have)
+    Abilities.sacNeed = plan and #plan
+    Abilities.sacReady = plan ~= nil and not foreign
+    if Hub.AutoPlay and Hub.AutoPlay.sacWait and Hub.AutoPlay.sacWait() then sacSince = os.clock() return end -- Auto Play still needs the money for the team
+    if not plan then sacNote(("needs more buff units in his range, %d are not enough"):format(#near)) return end
+    local text = table.concat(plan, " ")
+    if text ~= sacPlan then
+        sacPlan = text
+        Core.log("ability griffin: buffer levels", text, "=", math.floor(total), "yen", ("price x%.2f, upgrades x%.2f"):format(scale, Game.upgradeScale(near[1])))
     end
-    -- the copies already highest get the highest planned levels; past the plan (prices off) the lowest copy goes up one
-    table.sort(near, function(a, b) return a._stats.upgrade.Value > b._stats.upgrade.Value end)
-    local pick
     for i, m in near do
-        if sacPlan and sacPlan[i] and m._stats.upgrade.Value < sacPlan[i] then pick = m break end
+        if m._stats.upgrade.Value < plan[i] then pcall(Game.invoke, "upgrade_unit_ingame", m) return end -- refused for money costs nothing: tried again next second
     end
-    if not pick and #near >= 6 then
-        for i = #near, 1, -1 do
-            if near[i]._stats.upgrade.Value < near[i]._stats.max_upgrade.Value then pick = near[i] break end
-        end
-    end
-    if pick then pcall(Game.invoke, "upgrade_unit_ingame", pick) end -- refused for money costs nothing: tried again next second
+    -- Every copy is at its planned level and no other came for 15 s (a player who places fewer): plan with the ones that stand.
+    if os.clock() - sacSince >= 15 then sacMax = #near end
 end
 
 -- Weapon form (Buddha): each cast moves to the next weapon, so the copies that are not in the chosen form get one cast per pass (1.5 s apart, his
@@ -687,6 +735,54 @@ local function runArk(units)
     end
 end
 
+-- Ritual (Shadow Sorcerer (Ritual), docs/features/auto-ritual.md, live 2026-12-26): from upgrade 8 his active sacrifices him, and 6 s later the Holy Warlord
+-- ("mahoraga", one per player) appears for the rest of the match. Auto Play puts a new Megumi in the free slot; he keeps his ability until no Warlord is out.
+local RITUAL, WARLORD = "megumi2_evolved", "mahoraga"
+local ritualAt = -99
+local function runRitual(units)
+    if os.clock() - ritualAt < 10 then return end
+    for _, m in allMine() do if m._stats.id.Value == WARLORD then return end end
+    for _, u in units do
+        if ready(u) and cast(u, "ritual") then
+            ritualAt = os.clock()
+            Core.log("ability", RITUAL, "ritual cast")
+            return
+        end
+    end
+end
+-- The Warlord's own active steps Defend (2) -> Boss (1) -> Attack (3) -> Defend, 1 s cooldown. Against Defend: Boss 2.5x damage, 2.7x faster, half the range;
+-- Attack 1.25x damage, 1.3x faster, 3x the range. Auto = Boss while an enemy is in Boss reach, Attack once none was for 3 s.
+local ADAPT = { "_mahoraga_adaptation_third", "_mahoraga_adaptation_flying", "_mahoraga_adaptation_knockback" } -- Adapted Slash, Divine Wings, Heavenly Force
+local closeAt, stepAt, adaptAt = {}, {}, {}
+local function runWarlord()
+    for _, u in allMine() do
+        if u._stats.id.Value == WARLORD then
+            local now = os.clock()
+            local want = ({ Boss = 1, Defend = 2, Attack = 3 })[cfg.warlord_mode]
+            if not want then
+                if enemyNear(u, (u:GetAttribute("_mahoraga_baserange") or 30) / 2) then closeAt[u] = now end
+                want = now - (closeAt[u] or -99) < 3 and 1 or 3
+            end
+            local mode = u:GetAttribute("_mahoragamode")
+            if mode and mode ~= want and now - (stepAt[u] or -99) >= 1.1 then
+                cast(u, "warlord mode")
+                stepAt[u] = os.clock() -- after the answer: counted from the send, a slow server refused the next press (and cast() then waits 5 s)
+            end
+            -- the game offers a choice at 50 takedowns until `_mahoraga_completed`
+            if (u:GetAttribute("_mahoraga_takedowns") or 0) >= 50 and not u:GetAttribute("_mahoraga_completed") and now - (adaptAt[u] or -99) >= 3 then
+                adaptAt[u] = now
+                for _, name in ADAPT do
+                    if not u:GetAttribute(name) then
+                        local ok, res = pcall(Game.invoke, "use_custom_unit_control", u, name)
+                        Core.log("ability", WARLORD, "adaptation", name, "->", tostring(res), ok and "" or "(error)")
+                        break
+                    end
+                end
+            end
+        end
+    end
+end
+
 -- One pass over our units. The whole pass is protected: an error outside the per-unit pcall used to end
 -- this loop for the rest of the match with nothing logged (Elfy never cast, 2026-10-25).
 local function pass()
@@ -697,6 +793,10 @@ local function pass()
     if smartOn(NUKE_ID) then -- own scan: mine() only lists units whose active_attack stat is set, which is unknown for her
         local ok, err = pcall(runNuke)
         if not ok then Core.log("ERROR ability nuke", err) end
+    end
+    if smartOn(RITUAL) then -- own scan: the Warlord is a summon, not a hotbar unit
+        local ok, err = pcall(runWarlord)
+        if not ok then Core.log("ERROR ability warlord", err) end
     end
     local byId = {}
     for _, u in mine() do
@@ -710,6 +810,10 @@ local function pass()
             if id == GRIFFIN then return end -- only the Sacrifice rule casts him: a cast throws away whatever stands in his range
             if id == "buddha_evolved" then -- every cast changes his weapon: only the form rule casts him
                 if smartOn(id) then runForm(units) end
+                return
+            end
+            if id == RITUAL then -- his cast sacrifices him: only the Ritual rule does it
+                if smartOn(id) then runRitual(units) end
                 return
             end
             if id == "enel_ship" then return end

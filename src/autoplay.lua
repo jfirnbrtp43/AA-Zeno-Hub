@@ -171,20 +171,13 @@ if Tabs then
     local V = {}
     for _, f in FIELDS do V[f] = view(f, function() return cfg.unit end) end
     local function set(key, after) return function(v) cfg[key] = v Core.save_config() if after then after(v) end end end
-    local function perSlot(box, field, title, min, max)
-        for i = 1, 6 do
-            box:AddSlider(("AP_%s%d"):format(field, i), { Text = ("%s %d"):format(title, i), Default = V[field][i], Min = min, Max = max, Rounding = 0,
-                Callback = function(v) V[field][i] = v Core.save_config() end })
-        end
-    end
-
     -- Main panel: what most people touch.
     local main = Tabs.AutoPlay:AddLeftGroupbox("Auto Play", "bot")
     main:AddToggle("AutoPlayEnable", { Text = "Enable Auto Play", Tooltip = "Places your six units by itself. A macro assigned to the stage runs instead when Play Macro is on.", Default = cfg.enable, Callback = function(v)
         set("enable")(v)
         if v and AutoPlay.start then AutoPlay.start() end
     end })
-    main:AddToggle("AutoPlayUpgrade", { Text = "Enable Auto Upgrade", Tooltip = "Upgrades the placed units, biggest gain per yen first.", Default = cfg.upgrade, Callback = set("upgrade") })
+    main:AddToggle("AutoPlayUpgrade", { Text = "Enable Auto Upgrade", Tooltip = "Upgrades the placed units, in the order of Upgrade Method.", Default = cfg.upgrade, Callback = set("upgrade") })
     main:AddToggle("AutoPlayShowPlan", { Text = "Show Plan", Tooltip = "Draws the spots the units still to place would take, with the path point and the ground and hill reach.", Default = false, Callback = function(v)
         if AutoPlay.showPlan then AutoPlay.showPlan(v) elseif v then lib:Notify("Show Plan works inside a match") end
     end })
@@ -943,6 +936,47 @@ local function tryFuse(units)
     end
 end
 
+-- Griffin (Ascension) with his Smart toggle on (docs/features/auto-griffin.md): his sacrifice takes everything in his range, so he gets a spot just past the
+-- team; the equipped buff unit goes inside his range on the team's side, everyone else stays out of it. The upgrades to 100k yen are the Sacrifice rule's
+-- (src/abilities.lua). Takedown Farm has its own rule and the Stadium its own arena: not used there.
+-- The buff chain needs 4 copies: those go down with the team, inside his range too, and the extra ones only when it is time to reach 100k (user, 2026-12-26).
+local Sac = { ID = "femto_egg", CHAIN = 4, IN = 2, OUT = 3, TEAM = 8 } -- studs: margin inside his range, outside it, and the room the team gets around the origin
+function Sac.on() -- his rule runs and this Auto Play places him
+    return not stad() and not (Hub.Takedown and Hub.Takedown.piloting and Hub.Takedown.piloting()) and Hub.Abilities ~= nil and Hub.Abilities.smart ~= nil and Hub.Abilities.smart(Sac.ID)
+end
+function Sac.plan(bar) -- { g, b, need } = his slot, the buff unit's slot, copies needed for 100k yen; nil = nothing to sacrifice (any more)
+    Sac.short = false
+    if not Sac.on() then return nil end
+    local g, b, idol
+    for slot = 1, 6 do
+        local h = bar[slot]
+        if h and cfg.limit[slot] ~= -1 then
+            if h.id == Sac.ID then g = slot
+            elseif not b and Hub.Abilities.SAC_IDS[h.id] then b = slot
+            elseif tostring(h.id):find("^hoshino") then idol = true end
+        end
+    end
+    if not (g and b) or Hub.Abilities.ascended() then return nil end
+    local cap = placementCap(bar[b])
+    local mul = idol and 0.8 or 1 -- Idol: upgrades 20% off count as less spent; a copy that stands knows the real factor
+    for _, u in myUnits() do
+        if u._stats.id.Value == bar[b].id then mul = Game.upgradeScale(u) / math.max(Game.spawnScale(), 0.01) break end
+    end
+    local levels = Hub.Abilities.spread(bar[b].def, Game.spawnScale(), cap, mul)
+    Sac.short = not levels -- prices so low that every copy maxed stays under 100k: he is not placed
+    if not levels then return nil end
+    return { g = g, b = b, need = Hub.Abilities.sacNeed or #levels }
+end
+local function slotCap(slot, h, plan, push) -- push = the extra copies are due
+    local lim, cap = cfg.limit[slot], placementCap(h)
+    if h.id == Sac.ID and Sac.on() then return (Hub.Abilities.ascended() or Sac.short) and 0 or 1 end -- one is enough: his buff does not stack
+    if Sac.on() and lim == 0 and Hub.Abilities.SAC_IDS[h.id] then
+        for _, o in hb do if o.id == Sac.ID then lim = Sac.CHAIN end end
+    end
+    if push and plan and slot == plan.b and lim > 0 then lim = math.max(lim, plan.need) end
+    return lim > 0 and math.min(lim, cap) or cap
+end
+
 -- What rank() needs to know about a unit standing or planned.
 local function entry(slot, h, pos, r, hill)
     return { pos = pos, r = r, range = plannedRange(slot, h), attacks = not isFarm(h.def), buffer = roleOf(h.def) == "buffer", id = h.id,
@@ -1122,6 +1156,15 @@ local function rank(slot, h, placed, center, around, boost, picked)
         for _, c in out do if (Vector3.new(c.pos.X - center.X, 0, c.pos.Z - center.Z)).Magnitude < keep then c.score -= 1e6 end end
     end
     if hillFirst then for _, c in out do if c.cls == "H" then c.score += 1e7 end end end
+    local zone = not picked and Sac.zone(placed)
+    if zone then
+        for _, c in out do
+            local d = (Vector3.new(c.pos.X, 0, c.pos.Z) - Vector3.new(zone.pos.X, 0, zone.pos.Z)).Magnitude
+            if h.id == Sac.ID then c.score = -d
+            elseif Hub.Abilities.SAC_IDS[h.id] then if (c.pos - zone.pos).Magnitude > zone.r - Sac.IN then c.score -= 1e12 end
+            elseif d < zone.r + Sac.OUT then c.score -= 1e12 end
+        end
+    end
     if stad() then StadiumPlay.scorePlacement(out, h, center) end
     table.sort(out, function(a, b) return a.score > b.score end)
     return out
@@ -1168,6 +1211,71 @@ local function pickedSpot(h)
     return g and Vector3.new(p[1], g.pos.Y, p[3]) or nil -- no ground there: the spot is skipped
 end
 
+-- His spot for this round: { pos, r }. Standing = where he is; before that the free cell next to the buff units that stand, else just past the team's room with
+-- ground for the buff units between him and the team; always away from every other unit.
+function Sac.zone(placed)
+    local plan = hb and Sac.plan(hb)
+    if not plan then return nil end
+    for _, u in myUnits() do
+        if u._stats.id.Value == Sac.ID then return { pos = u:GetPivot().Position, r = u._stats.range.Value } end
+    end
+    if Sac.spot then return Sac.spot end
+    local h = hb[plan.g]
+    local r = plannedRange(plan.g, h)
+    local own = pickedSpot(h)
+    if own then Sac.spot = { pos = own, r = r } return Sac.spot end
+    local o = auraPoint() or pathPoint(cfg.distance / 100)
+    if not o then return nil end
+    local others, bufs = {}, {}
+    for _, pl in placed do table.insert(Hub.Abilities.SAC_IDS[pl.id] and bufs or others, pl.pos) end
+    for slot, hh in hb do -- Map Picker spots are the player's choice: he keeps away from them
+        local p = slot ~= plan.g and not Hub.Abilities.SAC_IDS[hh.id] and cfg.limit[slot] ~= -1 and pickedSpot(hh)
+        if p then table.insert(others, p) end
+    end
+    local function flat(a, b) return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2) end
+    local list, want = {}, r + Sac.OUT + Sac.TEAM
+    -- Buff units already stand (his turn came later, or the player placed them): the cell that has the most of them in range and nobody else, 1 stud to spare.
+    if #bufs > 0 then
+        local m = Vector3.new(0, 0, 0)
+        for _, p in bufs do m += p / #bufs end
+        local k, bx, bz = math.ceil(r / STEP), math.floor(m.X / STEP + 0.5), math.floor(m.Z / STEP + 0.5)
+        for ix = bx - k, bx + k do
+            for iz = bz - k, bz + k do
+                local cl = cell(ix, iz, m.Y)
+                if cl and cl.cls ~= "H" then
+                    local inside, alone, gap = 0, true, math.huge
+                    for _, p in others do gap = math.min(gap, flat(p, cl.pos)) if gap < r + 1 then alone = false break end end
+                    if alone then for _, p in bufs do if (p - cl.pos).Magnitude <= r - 1 then inside += 1 end end end
+                    if inside > 0 then table.insert(list, { pos = cl.pos, cls = cl.cls, key = ix * 100003 + iz, score = inside * 100 - math.min(gap - r, 50) * 0.1 }) end
+                end
+            end
+        end
+    end
+    local n = #list > 0 and -1 or math.ceil((want + 10) / STEP)
+    local cx, cz = math.floor(o.X / STEP + 0.5), math.floor(o.Z / STEP + 0.5)
+    for ix = cx - n, cx + n do
+        for iz = cz - n, cz + n do
+            local d = flat({ X = ix * STEP, Z = iz * STEP }, o)
+            local cl = d >= want - 3 and d <= want + 10 and cell(ix, iz, o.Y)
+            if cl and cl.cls ~= "H" then
+                local k = (r - Sac.IN - 4) / d
+                local ok = cell(math.floor((cl.pos.X + (o.X - cl.pos.X) * k) / STEP + 0.5), math.floor((cl.pos.Z + (o.Z - cl.pos.Z) * k) / STEP + 0.5), o.Y)
+                for _, p in others do if flat(p, cl.pos) < r + Sac.OUT then ok = false break end end
+                if ok then
+                    table.insert(list, { pos = cl.pos, cls = cl.cls, key = ix * 100003 + iz, score = -math.abs(d - want) })
+                end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.score > b.score end)
+    for i = 1, math.min(#list, 300) do
+        if spotFree(list[i], h, placed) then Sac.spot = { pos = list[i].pos, r = r } break end
+    end
+    if Sac.spot then Core.log(("autoplay: griffin spot (%.1f, %.1f), range %.1f, %.0f from the team"):format(Sac.spot.pos.X, Sac.spot.pos.Z, r, flat(Sac.spot.pos, o)))
+    elseif not Sac.told then Sac.told = true Core.log("autoplay: no spot for griffin away from the team") end
+    return Sac.spot
+end
+
 local copyNo = 0 -- Stadium: copies of this unit already standing (set by place / planSpots before centerFor): copy k takes entry n + k, so copies spread over the entries
 -- Where a slot's units are centered: Stadium arenaCenter, else the unit's picked spot, else the path point.
 local function centerFor(slot, h, placed)
@@ -1177,6 +1285,8 @@ local function centerFor(slot, h, placed)
     end
     local picked = h and pickedSpot(h)
     if picked then return picked, true, true end
+    local zone = h and h.id == Sac.ID and Sac.zone(placed or {})
+    if zone then return zone.pos, false end
     local c = auraPoint() or pathPoint(cfg.distance / 100)
     if not c then
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
@@ -1271,6 +1381,7 @@ local function place(slot, h, units, live)
             if msgd:find("Global", 1, true) then
                 capMsg = 0
                 for _, u in units do if isCopy(u, h) then capMsg += 1 end end
+                task.delay(60, function() learnedCap[h.uuid] = nil end) -- a teammate may sell or leave: ask again
             end
             learnedCap[h.uuid] = capMsg
             counts.learned_cap += 1
@@ -1332,6 +1443,7 @@ end
 -- Target Priority: Boss Target Priority while LevelData.boss is alive, else Target Priority (Game default leaves units alone,
 -- but a unit switched for the boss goes back to "first").
 local bossMode = false
+local bossUnits = setmetatable({}, { __mode = "k" }) -- units switched for a boss: back to "first" until each one reads it
 local function bossAlive()
     local id = level and level.boss
     if not id then return false end
@@ -1345,16 +1457,18 @@ end
 local function applyPriorities(units)
     local boss = cfg.boss_priority ~= PRIOS[1] and bossAlive()
     local want = boss and cfg.boss_priority or cfg.priority
-    if want == PRIOS[1] then want = bossMode and "first" or nil end
+    if want == PRIOS[1] then want = nil end
     if boss ~= bossMode then bossMode = boss logLine(boss and ("boss alive: target " .. cfg.boss_priority) or "boss gone: target back") end
     local n = 0
     for _, u in units do
         local slot = slotOf(hb, u)
-        local w = slot and (unitPrio(hb[slot], u) or want)
+        local w = slot and (unitPrio(hb[slot], u) or want or bossUnits[u] and "first")
+        if not boss and bossUnits[u] and w == u._stats.priority.Value then bossUnits[u] = nil end
         -- re-applied when the game resets it; a value that did not stick is not tried again for 10 s
         if w and roleOf(hb[slot].def) ~= "farm" and u._stats.priority.Value ~= w and n < 6 and os.clock() - (prioTry[u] or 0) > 10 then
             n += 1
             prioTry[u] = os.clock()
+            if boss then bossUnits[u] = true end
             pcall(Game.invoke, "change_priority", u, w)
         end
     end
@@ -1396,10 +1510,11 @@ local function eligible(units)
     -- While our Fused Hero stands the server refuses Carrot and Vego ("Unique units may not be placed with others of its kind"): both slots are full.
     local fused = false
     for _, u in units do if u._stats.id.Value == "vegito" then fused = true end end
-    local list, highCost = {}, Game.highCost()
+    local list, highCost, plan = {}, Game.highCost(), Sac.plan(hb)
+    local push = plan and Sac.push(units)
     for slot, h in hb do
         local lim = cfg.limit[slot]
-        local cap = lim > 0 and math.min(lim, placementCap(h)) or placementCap(h)
+        local cap = slotCap(slot, h, plan, push)
         local farm = isFarm(h.def)
         if lim ~= -1 and (wave >= cfg.wave[slot] or highCost and isIdol(h.id)) and (count[h.uuid] or 0) < cap and (slotBlock[slot] or 0) < os.clock() and not (farm and farmSold)
             and not (fused and (h.id == FUSE_CARROT or h.id == FUSE_VEGO)) then
@@ -1433,15 +1548,63 @@ local function farmAt(def, level)
     local u = def.upgrade and def.upgrade[level]
     return u and u.farm_amount or def.farm_amount or 0
 end
-local totalWaves = nil
-do
-    local w = level and level.waves
-    if type(w) == "number" then totalWaves = w elseif type(w) == "table" then totalWaves = #w end
+-- LevelData.waves is a key of the game's Waves data. nil = no known end: `infinite` entries point at a template whose length is not theirs (Shibuya's portal
+-- ends at 15, its template has 20), Survival makes its waves up as it goes.
+local function wavesOf(ld)
+    local w = ld and ld.waves
+    if type(w) == "number" then return w elseif type(w) == "table" then return #w end
+    local all = Game.data("Waves")
+    local e = type(w) == "string" and all[w]
+    if not e or e.infinite or e.wave_generator then return nil end
+    local n = 0
+    for _ in (e.template and all[e.template] or e).waves or {} do n += 1 end
+    return n > 0 and n or nil
+end
+local totalWaves = level and wavesOf(level)
+-- Waves until a farm's next upgrade has paid for itself; the unit's own bonuses (trait, level) are in its live farm_amount.
+local function payback(u, def, lvl, cost)
+    local now, live = farmAt(def, lvl), u._stats:FindFirstChild("farm_amount")
+    local gain = (farmAt(def, lvl + 1) - now) * (live and live.Value > 0 and now > 0 and live.Value / now or 1)
+    return gain > 0 and cost / gain or math.huge
+end
+local function upCost(u, def, lvl)
+    local step = def.upgrade and def.upgrade[lvl + 1]
+    return step and step.cost and math.ceil(step.cost * Game.upgradeScale(u)) or 0
+end
+local function paysBack(u, def, lvl) return not totalWaves or totalWaves - workspace._wave_num.Value >= payback(u, def, lvl, upCost(u, def, lvl)) end
+
+-- Who gets the money: the team first. The buffers are pushed to 100k yen once the farms are maxed and the damage units are worth 100k themselves (from there
+-- his +100% is worth more than another upgrade) or maxed, and never while the base is below half health.
+function Sac.push(units)
+    if not (Hub.Abilities and Hub.Abilities.sacReady and Sac.plan(hb)) then return false end
+    local st = Game.state()
+    if st.hp and st.max_hp and st.hp < st.max_hp / 2 then return false end
+    local spent, open = 0, false
+    for _, u in units do
+        local slot = slotOf(hb, u)
+        local h = slot and hb[slot]
+        if h and h.id ~= Sac.ID and not Hub.Abilities.SAC_IDS[h.id] and cfg.ulimit[slot] ~= -2 then
+            local lim, max = cfg.ulimit[slot] or 0, u._stats.max_upgrade.Value
+            local more = u._stats.upgrade.Value < (lim > 0 and math.min(lim, max) or max)
+            if isFarm(h.def) then if more and paysBack(u, h.def, u._stats.upgrade.Value) then return false end
+            else spent += u._stats.total_spent.Value open = open or more end
+        end
+    end
+    return spent >= 100000 or not open
+end
+
+-- Before the sacrifice Auto Play never takes the buffers past 100k yen together: the last step to it is the Sacrifice rule's, which picks the closest total.
+function Sac.over(units, u, cost)
+    if not Hub.Abilities or not Hub.Abilities.SAC_IDS or not Hub.Abilities.SAC_IDS[u._stats.id.Value] or not Sac.plan(hb) then return false end
+    local sum = cost
+    for _, m in units do if Hub.Abilities.SAC_IDS[m._stats.id.Value] then sum += m._stats.total_spent.Value end end
+    return sum > 100000
 end
 
 -- Upgrade candidates by Upgrade Limit / Method, best first: { unit, slot, lvl, cost, value }.
 local function upgradeList(units)
     local list = {}
+    if upOn() and Sac.push(units) then return list end -- the Sacrifice rule spends now
     local wave = workspace._wave_num.Value
     for _, u in units do
         local slot = slotOf(hb, u)
@@ -1455,21 +1618,19 @@ local function upgradeList(units)
             local goal = lim > 0 and math.min(lim, max) or max
             if lvl < goal then
                 local def = extra or hb[slot].def
-                local step = def.upgrade and def.upgrade[lvl + 1]
-                local cost = step and step.cost and math.ceil(step.cost * Game.upgradeScale(u)) or 0
+                local cost = upCost(u, def, lvl)
                 local farm = isFarm(def)
                 local value
                 if farm then
                     local gain = farmAt(def, lvl + 1) - farmAt(def, lvl)
-                    local payback = gain > 0 and cost / gain or math.huge -- in waves, if farm_amount is per wave
                     value = gain > 0 and gain / math.max(cost, 1) * 50 or 0 -- weighted so early farm payback beats most damage gains
-                    if totalWaves and totalWaves - wave < payback then value = -1 end -- cannot pay back before the end
+                    if not paysBack(u, def, lvl) then value = -1 end -- cannot pay back before the end
                 else
                     value = (dpsAt(def, lvl + 1) - dpsAt(def, lvl)) / math.max(cost, 1)
                 end
                 -- only a farm upgrade that cannot pay back before the last wave is skipped; a level that slows a unit still counts (range, new attacks)
                 -- An unlisted unit (Vegito) needs a real upgrade price: Erwin's scouts (aot_generic) have levels but no cost data and every try is refused (2810 lines in one Hunt).
-                if (not extra or cost > 0) and not (farm and value < 0) then
+                if (not extra or cost > 0) and not (farm and value < 0) and not Sac.over(units, u, cost) then
                     -- user, 2026-12-07: Auto Fuse only casts the fusion; Carrot, Vego and Vegito are upgraded like any other unit, by these limits and this method.
                     table.insert(list, { unit = u, slot = slot, id = st.id.Value, lvl = lvl, cost = cost, late = lim == -1, farm = cfg.focus_farm and farm, isfarm = farm, value = value })
                 end
@@ -1523,14 +1684,15 @@ local function pickUpgrade(list, money, rate)
     return first
 end
 
--- A stage macro takes priority when Play Macro is on.
+local looping = false
+-- The macro that plays this stage (its own, or Select Macro) takes priority when Play Macro is on.
 local function macroOwns()
     local m = Core.config.macro
-    if not (m and m.play and level and Hub.Macro and Hub.Macro.stageOf) then return false end
-    local mode, map = Hub.Macro.stageOf(level)
+    if not (m and m.play and level and Hub.Macro and Hub.Macro.resolve) then return false end
     if Hub.Macro.held and Hub.Macro.held() then return false end -- Macro tab > Auto Play After Losses
-    return mode and m.stage and m.stage[mode] and m.stage[mode][map] ~= nil
+    return Hub.Macro.resolve(level) ~= nil
 end
+function AutoPlay.fusing() return looping and cfg.enable and cfg.fuse and not macroOwns() end -- src/abilities.lua: Auto Play casts the fusion itself
 function AutoPlay.macroOwns() return macroOwns() end -- read by Phoenix: it sells only when Auto Play will place him again
 
 ------------------------------------------------------------------ logging, snapshot, plan preview
@@ -1631,7 +1793,7 @@ local function planSpots(units)
         if cfg.limit[slot] ~= -1 then table.insert(list, { slot = slot, h = h, farm = isFarm(h.def) }) end
     end
     sortPlace(list, Game.highCost())
-    local virtual, spots = {}, {}
+    local virtual, spots, plan = {}, {}, Sac.plan(hb)
     planInfo = nil
     do
         local first = list[1]
@@ -1642,8 +1804,7 @@ local function planSpots(units)
         if origin then planInfo = { origin = origin, ground = math.max(cfg.ground / 100 * R0, 8), hill = math.max(cfg.hill / 100 * R0, 8) } end
     end
     for _, e in list do
-        local lim = cfg.limit[e.slot]
-        local cap = lim > 0 and math.min(lim, placementCap(e.h)) or placementCap(e.h)
+        local cap = slotCap(e.slot, e.h, plan)
         for k = (count[e.h.uuid] or 0) + 1, cap do
             copyNo = k - 1
             local pl = placedList(units, virtual)
@@ -1750,7 +1911,7 @@ local function explain(units, list, count)
         local h = hb[slot]
         if h then
             local lim = cfg.limit[slot]
-            local cap = lim > 0 and math.min(lim, placementCap(h)) or placementCap(h)
+            local cap = slotCap(slot, h, Sac.plan(hb))
             local n = count[h.uuid] or 0
             local why = ""
             if lim == -1 then why = "skipped"
@@ -1812,7 +1973,11 @@ function AutoPlay.stats() return counts, { seen = trailSeen, off = trailOff } en
 local notified = false
 local START_HOLD = 1.5 -- seconds after the match starts before Auto Play places anything (see the glitch note in start)
 local function on() return cfg.enable or (Hub.Stadium ~= nil and Hub.Stadium.piloting()) end -- the Stadium tab can run it with the main switch off
-local looping = false
+
+-- Asked by the Sacrifice rule before it buys an upgrade: true = Auto Play runs this match and the team still comes first.
+function AutoPlay.sacWait()
+    return looping and hb ~= nil and Sac.on() and upOn() and not macroOwns() and not Sac.push(myUnits())
+end
 function AutoPlay.start()
     runId += 1
     local myId = runId
@@ -1843,9 +2008,14 @@ function AutoPlay.start()
             if started and started.Value then
                 holdUntil = os.clock() + START_HOLD
                 if not wasStarted then
+                    for _, t in { learnedCap, slotBlock, noSpot, blacklist } do table.clear(t) end
+                    fullAt = nil
+                    level = Game.loader().LevelData or level -- Next Story and tower floors restart in place with another level
+                    totalWaves = wavesOf(level)
                     clearTerrainCache()
                     lastLayoutSeed = currentLayoutSeed()
                     soarSeen = false
+                    Sac.spot, Sac.told = nil, nil
                 end
                 wasStarted = true
             else
@@ -1858,6 +2028,7 @@ function AutoPlay.start()
             local ok, err = pcall(function()
                 local finished = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameFinished")
                 if finished and finished.Value then status("match finished") lastProgress = os.clock() task.wait(2) return end
+                if started and not started.Value and workspace._wave_num.Value == 0 then status("waiting for the match to start") lastProgress = os.clock() task.wait(0.1) return end
                 if os.clock() < holdUntil then status("match just started, waiting") lastProgress = os.clock() task.wait(0.1) return end
                 if macroOwns() then status("a stage macro is playing") lastProgress = os.clock() task.wait(1) return end
                 syncLayoutSeed()
@@ -1954,6 +2125,8 @@ table.insert(Hub.connections, game.ReplicatedStorage:WaitForChild("endpoints"):W
     }) .. "\n"
     local path = Core.paths.data .. "/autoplay_runs.log"
     pcall(function() if isfile(path) then appendfile(path, line) else writefile(path, line) end end)
+    for k in counts do counts[k] = 0 end -- a seamless replay keeps the hub loaded: the next line starts from zero
+    t0, trailSeen, trailOff = os.clock(), 0, 0
 end))
 
 if cfg.enable then AutoPlay.start() end

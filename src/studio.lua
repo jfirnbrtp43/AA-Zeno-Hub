@@ -108,6 +108,7 @@ local function unitName(id)
 end
 
 local infoCache = {}
+if Hub.Macro then Hub.Macro.saved = function(name) infoCache[name] = nil end end -- src/macro.lua, after a recording
 local function infoOf(name)
     local i = infoCache[name]
     if i then return i end

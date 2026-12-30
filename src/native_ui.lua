@@ -92,7 +92,8 @@ local TAB_ORDER = {
     ["Macro"] = 31, ["Webhook"] = 32, ["Misc"] = 33, ["Info"] = 34, ["Settings"] = 35,
 }
 
-local Library = { Options = {}, Toggles = {}, Unloaded = false, IsMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled, Native = true }
+local Library = { Options = {}, Toggles = {}, Items = {}, -- Items: every setting row, for the search
+    Unloaded = false, IsMobile = UIS.TouchEnabled and not UIS.KeyboardEnabled, Native = true }
 Library.Scheme = { BackgroundColor = C.bg, MainColor = C.row, OutlineColor = C.grey, AccentColor = C.on, FontColor = C.text, Font = FONT }
 local unloadFns = {}
 function Library:OnUnload(fn) table.insert(unloadFns, fn) end
@@ -215,7 +216,7 @@ pcall(function()
             pcall(function()
                 if Hub.mode == "lobby" then
                     local a = Hub.Game and Hub.Game.loader and Hub.Game.loader().IsArenaLobby
-                    statLbl.Text = (a and "Stadium Lobby" or "Main Lobby") .. "  •  Ready"
+                    statLbl.Text = Hub.Plan and Hub.Plan.headline and Hub.Plan.headline() or (a and "Stadium Lobby" or "Main Lobby") .. "  •  Ready"
                 else
                     local w = workspace:FindFirstChild("_wave_num")
                     local wn = w and w.Value or 0
@@ -231,6 +232,9 @@ pcall(function()
             task.wait(2)
         end
     end)
+    -- a click on the pill opens the Plan tab, where the reason is explained
+    local pillBtn = new("TextButton", { Name = "Open", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 6 }, statPill)
+    pillBtn.MouseButton1Click:Connect(function() local p = Hub.UI and Hub.UI.Tabs.Plan if p then p:Show() end end)
     banner.Parent = shell
     shell.Title.Title.Visible = false
     shell.Title.BackgroundTransparency = 1
@@ -306,7 +310,9 @@ local function hint(o, text)
     o.MouseEnter:Connect(function() tipFor = o tip.Text = text tip.Visible = true end)
     o.MouseLeave:Connect(function() if tipFor == o then tip.Visible = false end end)
 end
-UIS.InputChanged:Connect(function(i)
+local uisConns = {} -- on UserInputService, so they outlive the window: disconnected in Library:Unload
+local function onUIS(signal, fn) table.insert(uisConns, UIS[signal]:Connect(fn)) end
+onUIS("InputChanged", function(i)
     if tip.Visible and i.UserInputType == Enum.UserInputType.MouseMovement then
         local p = toContent(Vector2.new(i.Position.X, i.Position.Y))
         tip.Position = UDim2.fromOffset(p.X + 14, p.Y + 6)
@@ -333,7 +339,8 @@ local function baseRow(tpl, box, text)
     return r
 end
 
-local function attach(box, obj, id)
+local function attach(box, obj, id, tooltip)
+    table.insert(Library.Items, { obj = obj, box = box, row = obj.Row, id = id, tip = tooltip or "" })
     if id then
         if obj.Type == "Toggle" then Library.Toggles[id] = obj end
         Library.Options[id] = obj
@@ -393,7 +400,7 @@ local function addToggle(box, id, o)
     if knob:IsA("GuiButton") then knob.MouseButton1Click:Connect(click) end
     hint(row, o.Tooltip)
     if o.Disabled then btn.Active = false end
-    return attach(box, obj, id)
+    return attach(box, obj, id, o.Tooltip)
 end
 
 -- ---- Slider -------------------------------------------------------------------------------------------------------------------------------------
@@ -441,15 +448,15 @@ local function addSlider(box, id, o)
     function obj:SetText(t) obj.Text = t row.Title.Text = t end
     obj.Value = clampRound(obj.Value)
     draw()
-    local dragging
+    local dragging, dragFrom
     local function setFromX(x)
         local w = bar.AbsoluteSize.X
         if w <= 0 then return end
-        obj:SetValue(obj.Min + (obj.Max - obj.Min) * math.clamp((x - bar.AbsolutePosition.X) / w, 0, 1))
+        obj:SetValue(obj.Min + (obj.Max - obj.Min) * math.clamp((x - bar.AbsolutePosition.X) / w, 0, 1), true)
     end
     sb.InputBegan:Connect(function(i)
         if i.Position.X >= val.AbsolutePosition.X then return end -- a click on the value box is for typing
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true setFromX(i.Position.X) end
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging, dragFrom = true, obj.Value setFromX(i.Position.X) end
     end)
     val.Focused:Connect(function() val.Text = tostring(obj.Value) end)
     val.FocusLost:Connect(function()
@@ -457,14 +464,17 @@ local function addSlider(box, id, o)
         if n then obj:SetValue(n) end
         draw() -- back to the formatted value (also when the text was not a number)
     end)
-    UIS.InputChanged:Connect(function(i)
+    onUIS("InputChanged", function(i)
         if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setFromX(i.Position.X) end
     end)
-    UIS.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    onUIS("InputEnded", function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if obj.Value ~= dragFrom then obj:_fire() end -- once, on release: each callback writes the whole config
+        end
     end)
     hint(row, o.Tooltip)
-    return attach(box, obj, id)
+    return attach(box, obj, id, o.Tooltip)
 end
 
 -- ---- Dropdown (single, Multi, Searchable) ---------------------------------------------------------------------------------------------------------------
@@ -609,7 +619,7 @@ local function addDropdown(box, id, o)
     end
     btn.MouseButton1Click:Connect(open)
     hint(row, o.Tooltip)
-    return attach(box, obj, id)
+    return attach(box, obj, id, o.Tooltip)
 end
 
 -- ---- Input --------------------------------------------------------------------------------------------------------------------------------------
@@ -639,7 +649,7 @@ local function addInput(box, id, o)
         tb:GetPropertyChangedSignal("Text"):Connect(function() local v = accept(tb.Text) if v ~= tb.Text then tb.Text = v return end obj.Value = v obj:_fire() end)
     end
     hint(row, o.Tooltip)
-    return attach(box, obj, id)
+    return attach(box, obj, id, o.Tooltip)
 end
 
 -- ---- Button -------------------------------------------------------------------------------------------------------------------------------------
@@ -688,6 +698,7 @@ local function addButton(box, a, b)
     end
     local bt0, lbl0 = make(o)
     obj.Button = bt0
+    table.insert(Library.Items, { obj = obj, box = box, row = row, tip = o.Tooltip or "" })
     function obj:SetText(t) lbl0.Text = t end
     function obj:SetVisible(v) row.Visible = v and true or false box:_fit() end
     function obj:AddButton(a2, b2)
@@ -732,7 +743,7 @@ local function addLabel(box, text, wrap)
         setKey(ko.Default, true)
         local waiting
         kb.MouseButton1Click:Connect(function() waiting = true kt.Text = "..." end)
-        UIS.InputBegan:Connect(function(i, gp)
+        onUIS("InputBegan", function(i, gp)
             if waiting and i.UserInputType == Enum.UserInputType.Keyboard then
                 waiting = false
                 if i.KeyCode == Enum.KeyCode.Escape then show() return end
@@ -855,9 +866,170 @@ local function newTabbox(side, tab)
     return tb
 end
 
+-- ---- Search and settings panel (2026-12-26) ---------------------------------------------------------------------------------------------------------
+-- The panel covers the tabs and borrows the real rows of the settings it lists (same switch, same callback); they go back to their box when it closes.
+-- How well a setting fits the typed words: every word must appear somewhere; the setting's own name counts most, its tooltip least. nil = no match.
+local function searchScore(query, title, box, tab, tip)
+    title, box, tab, tip = title:lower(), box:lower(), tab:lower(), tip:lower()
+    local total
+    for word in query:lower():gmatch("%S+") do
+        local at = title:find(word, 1, true)
+        local s = at and ((at == 1 or title:sub(at - 1, at - 1) == " ") and 8 or 5) or box:find(word, 1, true) and 4 or tab:find(word, 1, true) and 3 or tip:find(word, 1, true) and 1
+        if not s then return nil end
+        total = (total or 0) + s
+    end
+    return total
+end
+
+local activeTab
+local MAX_FOUND = 30
+local borrowed, panelOpen = {}, false
+local panel = new("Frame", { Name = "Panel", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Visible = false }, body)
+local panelHead = new("Frame", { BackgroundColor3 = C.panel, BorderSizePixel = 0, Size = UDim2.new(1, -6, 0, 0), AutomaticSize = Enum.AutomaticSize.Y }, panel)
+corner(panelHead, 10) stroke(panelHead, Color3.new(0, 0, 0), 2)
+new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 7), PaddingBottom = UDim.new(0, 7) }, panelHead)
+local panelTitle = outline(label(panelHead, { Size = UDim2.new(1, -90, 0, 24), TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }), 1.5)
+local panelNote = label(panelHead, { Position = UDim2.fromOffset(0, 26), Size = UDim2.new(1, -90, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextSize = 14, FontFace = FONT_MED, TextColor3 = C.dim, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left })
+local panelBack = new("TextButton", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(76, 26), BackgroundColor3 = Color3.new(1, 1, 1), AutoButtonColor = false, Text = "", BorderSizePixel = 0 }, panelHead)
+corner(panelBack, 7) stroke(panelBack, Color3.new(0, 0, 0), 2) gradient(panelBack, C.btn1, C.btn2, 90) bounce(panelBack, LIST)
+local panelBackText = outline(label(panelBack, { Size = UDim2.fromScale(1, 1), Text = "Back", TextSize = 14, ZIndex = 2 }), 1.3)
+local panelList = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollingDirection = Enum.ScrollingDirection.Y }, panel)
+new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, panelList)
+new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 6) }, panelList)
+local function fitPanel()
+    local h = panelHead.AbsoluteSize.Y / scale.Scale + 8
+    panelList.Position, panelList.Size = UDim2.fromOffset(0, h), UDim2.new(1, -4, 1, -h)
+end
+panelHead:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitPanel)
+
+local searchBox = new("TextBox", { Name = "Search", Position = UDim2.fromOffset(5, 5), Size = UDim2.fromOffset(160, 30), BackgroundColor3 = C.row, TextColor3 = C.text, FontFace = FONT_MED, TextSize = 14,
+    PlaceholderText = "Search settings", PlaceholderColor3 = C.dim, Text = "", ClearTextOnFocus = false, BorderSizePixel = 0, TextXAlignment = Enum.TextXAlignment.Left, ClipsDescendants = true }, content)
+corner(searchBox, 8)
+local searchStroke = stroke(searchBox, Color3.new(0, 0, 0), 2)
+new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 8) }, searchBox)
+searchBox.Focused:Connect(function() searchStroke.Color = C.pLine end)
+searchBox.FocusLost:Connect(function() searchStroke.Color = Color3.new(0, 0, 0) end)
+sidebar.Position, sidebar.Size = UDim2.fromOffset(5, 41), UDim2.new(0, 160, 1, -46)
+
+local function giveBack()
+    closePopup() tip.Visible = false
+    for _, b in borrowed do
+        -- a row or box destroyed in the meantime cannot be parented any more
+        pcall(function() b.row.LayoutOrder = b.order b.row.Parent = b.parent end)
+    end
+    table.clear(borrowed)
+    for _, c in panelList:GetChildren() do if c:IsA("GuiObject") then c:Destroy() end end
+end
+local searchOpen = false -- the panel shows search results (clearing the search box closes only those)
+local pageClosed -- ShowPage: called once when its page goes away
+local function endPage()
+    local fn = pageClosed
+    pageClosed = nil
+    if fn then task.spawn(fn) end
+end
+local function closePanel()
+    if not panelOpen then return end
+    panelOpen, searchOpen = false, false
+    endPage()
+    giveBack()
+    panel.Visible = false
+    if activeTab then activeTab.Frame.Visible = true end
+    if searchBox.Text ~= "" then searchBox.Text = "" end
+end
+panelBack.MouseButton1Click:Connect(closePanel)
+
+-- groups: { { box = groupbox, title = text or nil, items = { Library.Items entries } } }
+local function openPanel(title, note, groups)
+    endPage()
+    giveBack()
+    panelOpen, searchOpen = true, false
+    panelBackText.Text = "Back"
+    panelTitle.Text, panelNote.Text, panelNote.Visible = title, note or "", (note or "") ~= ""
+    if activeTab then activeTab.Frame.Visible = false end
+    panel.Visible = true
+    fitPanel()
+    panelList.CanvasPosition = Vector2.zero
+    local n = 0
+    for _, g in groups do
+        n += 1
+        local tab = g.box.Tab
+        local head = new("TextButton", { LayoutOrder = n, Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, AutoButtonColor = false, Text = "", BorderSizePixel = 0 }, panelList)
+        label(head, { Position = UDim2.fromOffset(6, 0), Size = UDim2.new(1, -90, 1, 0), Text = g.title or (tab.Name .. "  >  " .. g.box.Name), TextSize = 14, TextColor3 = C.pLine, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+        label(head, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 0), Size = UDim2.new(0, 80, 1, 0), Text = "Open tab", TextSize = 12, TextColor3 = C.dim, TextXAlignment = Enum.TextXAlignment.Right })
+        head.MouseButton1Click:Connect(function() tab:Show() end)
+        for _, it in g.items do
+            n += 1
+            table.insert(borrowed, { row = it.row, parent = it.row.Parent, order = it.row.LayoutOrder })
+            it.row.LayoutOrder = n
+            it.row.Parent = panelList
+        end
+    end
+end
+
+-- Settings by toggle / option id or by tab and box, as panel groups. Rows a module has hidden stay hidden, and no row is listed twice.
+local function collect(spec)
+    local groups, taken = {}, {}
+    for _, want in spec do
+        local byBox = {}
+        for _, it in Library.Items do
+            local box = it.box
+            local hit = want.ids and it.id and table.find(want.ids, it.id) or want.tab and box.Tab.Name == want.tab and (not want.box or box.Name == want.box)
+            if hit and not taken[it] and it.row.Parent and it.row.Visible then
+                taken[it] = true
+                if not byBox[box] then
+                    byBox[box] = { box = box, title = want.title, items = {} }
+                    table.insert(groups, byBox[box])
+                end
+                table.insert(byBox[box].items, it)
+            end
+        end
+    end
+    return groups
+end
+function Library:ShowSettings(title, note, spec)
+    closePanel()
+    openPanel(title, note, collect(spec))
+end
+
+-- A page a module draws itself: build(list) fills the panel (vertical list, LayoutOrder), onClose runs once when it closes or something replaces it.
+function Library:ShowPage(title, note, build, onClose)
+    openPanel(title, note, {})
+    if searchBox.Text ~= "" then searchBox.Text = "" end
+    panelBackText.Text = "Got It"
+    pageClosed = onClose
+    build(panelList)
+end
+
+local function search(query)
+    if not query:find("%S") then if searchOpen then closePanel() end return end
+    giveBack() -- borrowed rows count as hidden or moved otherwise
+    local found = {}
+    for i, it in Library.Items do
+        if it.row.Parent and it.row.Visible then
+            local s = searchScore(query, tostring(it.obj.Text or ""), it.box.Name, it.box.Tab.Name, it.tip)
+            if s then table.insert(found, { it = it, s = s, i = i }) end
+        end
+    end
+    table.sort(found, function(a, b) if a.s ~= b.s then return a.s > b.s end return a.i < b.i end)
+    local groups, byBox = {}, {}
+    for n = 1, math.min(#found, MAX_FOUND) do
+        local it = found[n].it
+        if not byBox[it.box] then byBox[it.box] = { box = it.box, items = {} } table.insert(groups, byBox[it.box]) end
+        table.insert(byBox[it.box].items, it)
+    end
+    openPanel(#found == 0 and "Nothing found" or #found == 1 and "1 setting" or #found .. " settings", #found == 0 and "Try a shorter word." or #found > MAX_FOUND and "Showing the best " .. MAX_FOUND .. "." or nil, groups)
+    searchOpen = true
+end
+local searchRun = 0
+searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+    searchRun += 1
+    local mine = searchRun
+    if searchBox.Text == "" then if searchOpen then closePanel() end return end
+    task.delay(0.12, function() if mine == searchRun and not Library.Unloaded then search(searchBox.Text) end end)
+end)
+
 -- ---- Window / tabs ------------------------------------------------------------------------------------------------------------------------------
 local Window = { MainFrame = shell, Tabs = {} }
-local activeTab
 -- one glow that follows the selected tab (the game's own halo image, cloned from the window's)
 local tabGlow
 if glowTpl then
@@ -867,6 +1039,7 @@ if glowTpl then
     tabGlow.AnchorPoint, tabGlow.Position, tabGlow.ZIndex = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), -1
 end
 local function showTab(t)
+    closePanel()
     if activeTab == t then return end
     activeTab = t
     for _, x in Window.Tabs do
@@ -908,6 +1081,16 @@ function Window:AddTab(name, icon)
     function tab:AddLeftTabbox() local t = newTabbox(self.Sides[1], self) table.insert(self.Tabboxes, t) return t end
     function tab:AddRightTabbox() local t = newTabbox(self.Sides[2], self) table.insert(self.Tabboxes, t) return t end
     function tab:Show() showTab(self) end
+    -- a full-width panel above the two columns
+    function tab:AddTopStrip(h)
+        local f = new("Frame", { Name = "TopStrip", BackgroundColor3 = C.panel, BorderSizePixel = 0, Size = UDim2.new(1, -4, 0, h), Position = UDim2.fromOffset(1, 1) }, frame)
+        corner(f, 10) stroke(f, Color3.new(0, 0, 0), 2)
+        for _, s in self.Sides do
+            s.Position = UDim2.new(s.Position.X.Scale, s.Position.X.Offset, 0, h + 9)
+            s.Size = UDim2.new(0.5, -3, 1, -h - 9)
+        end
+        return f
+    end
     btn.MouseButton1Click:Connect(function() showTab(tab) end)
     table.insert(Window.Tabs, tab)
     if not activeTab then showTab(tab) end
@@ -947,6 +1130,7 @@ local function setShown(v)
     end
 end
 function Library:Toggle() setShown(not want) end
+function Library:IsShown() return want end
 function Library:Show() setShown(true) end
 function Library:Hide() setShown(false) end
 close.MouseButton1Click:Connect(function() setShown(false) end)
@@ -992,14 +1176,14 @@ function Library:AddDraggableButton(text, fn)
     b.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, moved, start, origin = true, false, i.Position, b.Position end
     end)
-    UIS.InputChanged:Connect(function(i)
+    onUIS("InputChanged", function(i)
         if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - start
             if d.Magnitude > 4 then moved = true end
             b.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
         end
     end)
-    UIS.InputEnded:Connect(function(i)
+    onUIS("InputEnded", function(i)
         if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
             drag = false
             if not moved then task.spawn(fn) end
@@ -1013,6 +1197,7 @@ function Library:Unload()
     Library.Unloaded = true
     for _, fn in unloadFns do pcall(fn) end
     keyConn:Disconnect()
+    for _, c in uisConns do c:Disconnect() end
     if Library._launcher then pcall(function() Library._launcher:Destroy() end) end
     if Library._launcherGui then pcall(function() Library._launcherGui:Destroy() end) end
     pcall(function() gui:Destroy() end)

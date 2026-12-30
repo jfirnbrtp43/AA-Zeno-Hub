@@ -52,7 +52,7 @@ local SPEC = {
     },
     Macro = {
         left = { "Studio", "Manage", "Macro" },
-        right = { "Play Macro Config", "Information", "Stage Macros" },
+        right = { "Play Macro Config", "This Match", "Stage Macros" },
     },
     Webhook = { left = { "Setting" }, right = { "Notification" } },
     Misc = {

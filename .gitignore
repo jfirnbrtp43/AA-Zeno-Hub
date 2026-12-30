@@ -5,7 +5,12 @@ Config/
 Logs/
 __pycache__/
 dist/
+.serena/
+220---
 
 # internal notes stay on this machine only
 docs/
 CLAUDE.md
+.scratch/
+CONTEXT.md
+CONTEXT-MAP.md

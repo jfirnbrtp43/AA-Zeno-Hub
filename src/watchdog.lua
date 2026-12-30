@@ -23,6 +23,7 @@ local function summerOn() return Core.config.summer and Core.config.summer.enabl
 
 local function notify(title, text, color)
     Core.log("watchdog:", title, text)
+    if color ~= 0x57F287 then Core.emit("trouble", title) end -- green = recovered or a summary; the rest goes in the morning report
     if not Hub.Webhook then return end
     local ok, sent = pcall(Hub.Webhook.send, {
         username = "Zeno Hub",
@@ -39,7 +40,7 @@ function Watchdog.summary(hours)
     local rounds, wins, pearls, secs = 0, 0, 0, 0
     for line in readfile(path):gmatch("[^\n]+") do
         local ok, r = pcall(HttpService.JSONDecode, HttpService, line)
-        if ok and type(r) == "table" and type(r.date) == "string" and r.date >= since then
+        if ok and type(r) == "table" and type(r.date) == "string" and r.date >= since and (r.user == nil or r.user == LP.Name) then -- one file for every account; rounds logged before 2026-12-26 have no user
             rounds += 1
             if r.victory then wins += 1 end
             pearls += tonumber(r.rewards and r.rewards.SummerPearls) or 0
@@ -87,7 +88,7 @@ local function lobbyCheck()
         notify("Stalled in the lobby", "Still no Hunt, rejoining.", 0xED4245)
         if Hub.Misc and Hub.Misc.rejoin then Hub.Misc.rejoin("watchdog: lobby stall") end
     elseif stage == 2 and idle >= cfg.lobby_min * 2 + 3 then
-        loadedAt, stage = os.clock(), 0 -- the rejoin did not leave this server (Misc.rejoin gives up after 100 s): start over instead of staying silent
+        loadedAt, stage = os.clock(), 0 -- the rejoin did not leave this server (Misc.rejoin gives up after 10 min): start over instead of staying silent
     end
 end
 
@@ -118,19 +119,26 @@ local function endScreenCheck()
         cfg.pending = { time = os.time(), text = "end screen, the lobby call did not teleport" }
         notify("Stuck on the end screen", "Still here, rejoining.", 0xED4245)
         if Hub.Misc and Hub.Misc.rejoin then Hub.Misc.rejoin("watchdog: end screen") end
+    elseif finStage == 2 and up >= limit + 60 + 660 then
+        finAt, finStage = nil, 0 -- Misc.rejoin gave up after 10 min: start over
     end
 end
 
 local function matchCheck()
-    if not (Hub.Summer and Hub.Summer.piloting()) then lastChange = os.clock() warned = false return end
+    local hunt = Hub.Summer and Hub.Summer.piloting()
+    local limit = hunt and cfg.match_min or math.max(cfg.match_min, 20) -- other modes: a long boss wave is not a stall
     local wave = workspace:FindFirstChild("_wave_num")
     local data = workspace:FindFirstChild("_DATA")
     local fin = data and data:FindFirstChild("GameFinished")
     local key = tostring(wave and wave.Value) .. "/" .. tostring(fin and fin.Value)
     if key ~= lastKey then lastKey, lastChange, warned = key, os.clock(), false return end
-    if not warned and (os.clock() - lastChange) / 60 >= cfg.match_min then
+    if fin and fin.Value and not hunt then lastChange = os.clock() return end -- endScreenCheck's job
+    local started = data and data:FindFirstChild("GameStarted")
+    if not hunt and not (started and started.Value) then lastChange = os.clock() return end
+    if warned and (os.clock() - lastChange) / 60 >= limit + 11 then lastChange, warned = os.clock(), false end -- the rejoin gave up: watch again
+    if not warned and (os.clock() - lastChange) / 60 >= limit then
         warned = true
-        local text = ("no wave change for %d min (wave %s%s)"):format(cfg.match_min, tostring(wave and wave.Value), fin and fin.Value and ", end screen" or "")
+        local text = ("no wave change for %d min (wave %s%s)"):format(limit, tostring(wave and wave.Value), fin and fin.Value and ", end screen" or "")
         cfg.pending = { time = os.time(), text = text }
         notify("Match stalled", text .. ", rejoining.", 0xED4245)
         if Hub.Misc and Hub.Misc.rejoin then Hub.Misc.rejoin("watchdog: match stall") end
@@ -144,10 +152,10 @@ task.spawn(function()
         if cfg.enable then
             local ok, err = pcall(LOBBY and lobbyCheck or matchCheck)
             if not ok then Core.log("ERROR watchdog", err) end
-            if not LOBBY then
-                ok, err = pcall(endScreenCheck)
-                if not ok then Core.log("ERROR watchdog end screen", err) end
-            end
+        end
+        if not LOBBY then -- always on: without it one failed call leaves the account on the results screen
+            local ok, err = pcall(endScreenCheck)
+            if not ok then Core.log("ERROR watchdog end screen", err) end
         end
         tick += 1
         if tick % 12 == 0 and cfg.summary and os.time() - cfg.last_report >= cfg.summary_hours * 3600 then
