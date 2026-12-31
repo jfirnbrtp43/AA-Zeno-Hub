@@ -433,7 +433,7 @@ end
 
 if Hub.mode == "lobby" then
     -- One tick a second: the forge is read every 2 s (a purchase, a sword on the rack and a fed forge show up within seconds; the loop used to run every 30 s and
-    -- bought one level per pass), the item jobs every 5 to 10 s. Nothing runs before the profile is readable, which is retried every half second.
+    -- bought one level per pass), every 30 s when only the label needs it, the item jobs every 5 to 10 s. Nothing runs before the profile is readable, which is retried every half second.
     local EVERY = { forge = 2, equip = 5, repair = 10, craft = 10 }
     local JOBS = { { "forge", forge }, { "equip", equip }, { "repair", repair }, { "craft", craft } }
     task.spawn(function()
@@ -443,6 +443,7 @@ if Hub.mode == "lobby" then
             if not Game.profile() then
                 task.wait(0.5)
             else
+                EVERY.forge = (cfg.feed or cfg.sell or cfg.upgradeSpeed or cfg.upgradeQuality) and 2 or 30
                 for _, job in JOBS do
                     local name, fn = job[1], job[2]
                     local on = name == "forge" or name == "equip" and cfg.equip or name == "repair" and cfg.repair or name == "craft" and next(cfg.craft) ~= nil
@@ -582,6 +583,12 @@ local rp = RaycastParams.new()
 rp.FilterType = Enum.RaycastFilterType.Include
 rp.FilterDescendantsInstances = { terrain }
 local function ground(p)
+    local now = workspace:FindFirstChild("_terrain") -- the map can load after the hub, or be swapped
+    if now ~= terrain then
+        log("map terrain", terrain and "changed" or "was not there at the start")
+        terrain = now
+        rp.FilterDescendantsInstances = { now }
+    end
     local r = workspace:Raycast(Vector3.new(p.X, p.Y + 80, p.Z), Vector3.new(0, -400, 0), rp)
     return r and r.Position
 end
@@ -679,15 +686,15 @@ local function placeOne(d)
     return false
 end
 
-task.spawn(function()
-    while alive() do
-        task.wait(2)
+local function placePass()
         local s = session()
-        local started = workspace:FindFirstChild("_DATA") and workspace._DATA.GameStarted.Value
-        if cfg.place and (cfg.placeDay or LD.id ~= "swordsmith_day") and started and not workspace._DATA.GameFinished.Value and s and type(s.defense_units) == "table" and (#lanes > 0 or readLanes()) then
+        local data = workspace:FindFirstChild("_DATA")
+        local started, finished = data and data:FindFirstChild("GameStarted"), data and data:FindFirstChild("GameFinished")
+        if cfg.place and (cfg.placeDay or LD.id ~= "swordsmith_day") and started and started.Value and not (finished and finished.Value) and s and type(s.defense_units) == "table" and (#lanes > 0 or readLanes()) then
             local list = {}
             for _, d in s.defense_units do
-                local night = DEFENSES[d.item_id] and DEFENSES[d.item_id].night_only
+                if not DEFENSES[d.item_id] then continue end -- a kind this hub does not know yet
+                local night = DEFENSES[d.item_id].night_only
                 local allowed = night and cfg.placeShrines or TRAPS[d.item_id] and cfg.placeTraps or not night and not TRAPS[d.item_id]
                 -- A buff (aura) Defense needs units to cover: wait for three of ours to stand, or wave 4 (a short lineup), before it goes down.
                 if allowed and not night and not TRAPS[d.item_id] and DEFENSES[d.item_id].aura and #ownPositions() < 3 and workspace._wave_num.Value < 4 then allowed = false end
@@ -702,6 +709,13 @@ task.spawn(function()
                 task.wait(1.2)
             end
         end
+end
+task.spawn(function()
+    local lastErr
+    while alive() do
+        task.wait(2)
+        local ok, err = xpcall(placePass, debug.traceback) -- one error must not end the placing for the visit
+        if not ok and err ~= lastErr then lastErr = err log("ERROR place pass", err) end
     end
 end)
 

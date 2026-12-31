@@ -172,10 +172,20 @@ function Joiner.matchmake(id)
     return false
 end
 
+-- The loop asks every 3 s: a server answer is kept 30 s, never across a half hour (challenges change there) nor after a join was tried.
+local answers = {}
+local function ask(key, fn)
+    local now, a = workspace:GetServerTimeNow(), answers[key]
+    if a and now - a.at < 30 and math.floor(now / 1800) == math.floor(a.at / 1800) then return a.value end
+    local v = fn()
+    answers[key] = v and { at = now, value = v } or nil
+    return v
+end
+
 -- Each returns { pad folder, level id (nil = pad preset by the server), difficulty, tag, mm = matchmaking id } or nil + reason.
 local modes = {}
 function modes.challenge()
-    local c = Game.invoke("get_normal_challenge")
+    local c = ask("challenge", function() return Game.invoke("get_normal_challenge") end)
     if not c then return nil, "no challenge" end
     -- shortcut: a challenge is tried once per uuid (win or loss); a retry option can come later.
     if cfg.challenge.done == c.current_uuid then return nil, "done" end
@@ -188,7 +198,7 @@ function modes.challenge()
     return { folder = Joiner.folder("_CHALLENGES", "Challenges"), tag = c.current_uuid, mm = "__NORMAL_CHALLENGE" }
 end
 function modes.daily()
-    local c = Game.invoke("get_daily_challenge")
+    local c = ask("daily", function() return Game.invoke("get_daily_challenge") end)
     local tag = c and c.current_level and c.current_level._override_random_seed
     if not tag then return nil, "no daily" end
     if cfg.daily.done == tag then return nil, "done" end
@@ -219,7 +229,7 @@ end
 -- Weekly Artifact stage (two a week). Joined as a portal (open_portal_level_new, then request_start_game), not a raid pad. Matchmaking: Hard max 6.
 function modes.artifact()
     local lv, any, want = nil, nil, cfg.artifact.stage
-    for _, wid in Game.artifact_worlds() do -- bonus stage first, then this week's other one
+    for _, wid in ask("artifact", Game.artifact_worlds) do -- bonus stage first, then this week's other one
         local l = levelOf(wid, "1")
         if l and unlocked(l) then
             any = any or l
@@ -276,9 +286,17 @@ end
 -- teleports (verified live 2026-11-02, Divine Treasure Portal). Opening a portal costs one try of the item.
 local LocalPlayer = game:GetService("Players").LocalPlayer
 local function ownPortalPad()
-    for _, p in workspace._PORTALS.Lobbies:GetChildren() do
+    local lobbies = Joiner.folder("_PORTALS", "Lobbies")
+    for _, p in lobbies and lobbies:GetChildren() or {} do
         if p:FindFirstChild("Owner") and p.Owner.Value == LocalPlayer and p.PortalReady.Value then return p end
     end
+end
+-- The Artifact stage and the Misty Tower open the same pads as a portal does.
+local function isPortalPad(pad)
+    local lv = pad:FindFirstChild("Level")
+    local l = lv and Levels[lv.Value]
+    local w = l and Worlds[l.world]
+    return not (w and (w._artifact_stage or w._event_tower))
 end
 -- The profile is not readable in a match (Game.profile), but the GUI services hold the session.
 -- shortcut: borrows hover_info_ui's session; switch to another ui if the game renames it.
@@ -320,11 +338,17 @@ local function pickPortal(inMatch)
     if best then return best end
     return nil, "no portal in inventory"
 end
-function modes.portal() return pickPortal(false) end
+function modes.portal()
+    local plan, why = pickPortal(false)
+    -- Opening costs the try: a portal opened on its last one is no longer offered, but its pad still waits for the start.
+    local pad = why == "no portal in inventory" and ownPortalPad()
+    if pad and isPortalPad(pad) then return { pad = pad } end
+    return plan, why
+end
 -- Summer Hunt (src/summer.lua) waits while this is true: the Portal joiner is on and has a portal it would open (portals first, user 2026-11-20).
 function Joiner.portal_left()
     if not cfg.portal.enable then return false end
-    local ok, plan = pcall(pickPortal, false)
+    local ok, plan = pcall(modes.portal)
     return ok and plan ~= nil
 end
 -- Match end (src/match.lua): uuid of the next portal for set_game_finished_vote("replay", {item_uuid = uuid}), or nil.
@@ -384,7 +408,7 @@ function modes.relics()
     return Hub.Relics.plan()
 end
 
--- Misty Village (update 21.5, 2026-11-22): the three stages are raid levels on the raid pads (verified live on rubithhh: request_lock_level accepted
+-- Misty Village (update 21.5, 2026-11-22): the three stages are raid levels on the raid pads (seen live: request_lock_level accepted
 -- swordsmith_day, a Hard match started and Auto Play placed). They open by the village clock: Day always, Night at night, Blood Moon on a blood moon night;
 -- Night and Blood Moon need one Day clear. UNVERIFIED: that the Night stage is also open on a Blood Moon night (a refused lock backs off 60 s like any pad).
 local MISTY = { Day = "swordsmith_day", Night = "swordsmith_night", ["Blood Moon"] = "swordsmith_blood_moon" }
@@ -472,13 +496,6 @@ for _, n in MODE_NAMES do
         else table.insert(cfg.order, n) end
     end
 end
-local function order()
-    local out, seen = {}, {}
-    for _, n in cfg.order do
-        if MODES[n] and not seen[n] then seen[n] = true table.insert(out, MODES[n]) end
-    end
-    return out
-end
 -- Plan tab: mode on/off and priority. Each mode's switch is the one its own tab uses (config key + UI toggle id), so both stay in sync.
 local ENABLE = { -- UI name -> { read(), write(v), toggle id }
     World = { "world", "JoinWorld" }, Legend = { "legend", "JoinLegend" }, Raid = { "raid", "JoinRaid" }, ["Infinity Mansion"] = { "mansion", "JoinMansion" },
@@ -553,11 +570,15 @@ local function teamMatches(slot)
     if nWant == 0 then return nil end
     return nWant == nHave
 end
+local function ownHotbar(mode) if Hub.Summer then pcall(Hub.Summer.hotbarBack, mode) end end -- no team for this mode: not with the farm's or the Hunt's team
 local function equipTeam0(mode, override)
-    local slot = override or cfg.team[mode]
-    if not slot then return end
+    local slot = override or mode ~= "takedown" and cfg.team[mode] -- Takedown Farm equips its own team (src/takedown.lua)
+    if not slot then return ownHotbar(mode) end
     local m = teamMatches(slot)
-    if m == nil then return Core.log("joiner: team slot", slot, "is empty, keeping the hotbar", mode) end
+    if m == nil then
+        Core.log("joiner: team slot", slot, "is empty, keeping the hotbar", mode)
+        return ownHotbar(mode)
+    end
     if m then return end
     for _ = 1, 2 do
         Core.log("joiner: equip team", slot, "for", mode)
@@ -574,15 +595,7 @@ end
 -- Short Range + Burst ... ; High Cost is every 50% more up to 250% more on all costs) and Idol (hoshino, Idol (Star) = hoshino_evolved) negates every High Cost effect.
 -- With "Bring Idol on High Cost" on, an owned Idol that is not on the hotbar goes into the chosen slot when the stage about to be joined has High Cost, and the unit it
 -- replaced comes back when a stage without High Cost is joined. Nobody who does not own her loses anything: nothing happens. UNVERIFIED live: no test account owns Idol.
-local function highCost(levelId)
-    local ok, C = pcall(Game.loader().load_core_service, script, "SwordsmithServiceCore")
-    local c = Levels[levelId] and table.clone(Levels[levelId])
-    if not (ok and C and c and pcall(C.apply_rotation, c, workspace:GetServerTimeNow())) then return false end
-    for _, m in c._levelmodifiers or {} do
-        if family(m.id) == "high_cost" then return true end
-    end
-    return false
-end
+local function highCost(levelId) return table.find(stageMods(levelId), "high_cost") ~= nil end
 local function equippedAt(pd, slot) return pd.collection.equipped_units[tostring(slot)] or pd.collection.equipped_units[tonumber(slot)] end
 local function equippedSlot(pd, uuid)
     for slot, id in pd.collection.equipped_units do if id == uuid then return tostring(slot) end end
@@ -636,48 +649,164 @@ local function equipTeam(mode, override)
     end
 end
 
+-- What a try of a mode came to: "joined" (on the way, or the mode holds the lobby itself), "failed" + reason (something was started and nothing came of it),
+-- "skip" + reason (nothing to join now). A teleport ends this script, so whatever must survive it is saved before the call that starts it.
+-- Daily / Challenge: the tag waits in cfg[mode].pending and counts as played once the match is really there (end of this file).
+local function setPending(mode, plan) if plan.tag then cfg[mode].pending = plan.tag end end
+-- Still in the lobby after the wait: the start did not take. Not alive = the hub was reloaded meanwhile, the new one has the lobby.
+local function noTeleport(mode, pad)
+    if not alive() then return "joined" end
+    Core.log("joiner: no teleport after start", mode, pad and pad.Name or "")
+    return "failed", "the match did not start"
+end
+
+local function joinQueue(mode, plan)
+    equipTeam(mode)
+    Core.log("joiner", mode, "matchmaking", plan.mm)
+    setPending(mode, plan)
+    Core.save_config()
+    backoff[mode] = os.clock() + 35 -- the game refuses a second matchmaking try within 30 s
+    if not Joiner.matchmake(plan.mm) then
+        Core.log("joiner: matchmaking not entered", mode)
+        cfg.mmAt = nil -- Auto Play reads it for 2 h: a failed queue is not a matchmade match
+        Core.save_config()
+        return "failed", "matchmaking did not open"
+    end
+    task.wait(120) -- UNVERIFIED: how long a queue can take; leave it and let the next try start fresh
+    if not alive() then return "joined" end
+    Core.log("joiner: no match found, leaving matchmaking", mode)
+    pcall(Game.invoke, "leave_matchmaking")
+    cfg.mmAt = nil
+    Core.save_config()
+    return "failed", "no match found"
+end
+
+local function joinDirect(mode, plan)
+    equipTeam(mode)
+    Core.log("joiner", mode, table.unpack(plan.direct, 2))
+    Core.save_config()
+    local ok, err = pcall(Game.invoke, table.unpack(plan.direct))
+    if not ok then Core.log("ERROR joiner", mode, err) end
+    task.wait(20)
+    return noTeleport(mode)
+end
+
+local function joinPortal(mode, plan)
+    -- A pad already ours (earlier attempt, start refused) is reused, so no second try is spent.
+    local pad = plan.pad or ownPortalPad()
+    local lv = pad and pad:FindFirstChild("Level")
+    local other
+    if plan.openLevel then other = lv and lv.Value ~= "" and lv.Value ~= plan.openLevel else other = pad and not isPortalPad(pad) end
+    if other then -- opened by another mode: not this mode's stage or team
+        if plan.openLevel and cfg.portal.enable and isPortalPad(pad) then return "skip", "another portal is open" end
+        Core.log("joiner", mode, "leaves an open portal pad", lv.Value, pcall(Game.invoke, "request_leave_lobby", pad.Name))
+        backoff[mode] = os.clock() + 10
+        return "failed", "another portal is open"
+    end
+    if not pad then
+        if not freePad(workspace._PORTALS.Lobbies) then return "skip", "no free pad" end
+        -- user, 2026-11-04: the Summer team does not clear tier 8, so a tiered portal from cfg.portal.highFrom up loads its own team (Portal Team (High Tier)).
+        equipTeam(mode, (plan.depth or 0) >= cfg.portal.highFrom and cfg.team.portal_high or nil)
+        Core.log("joiner", mode, plan.name, plan.depth and plan.depth > 0 and ("tier " .. plan.depth) or "")
+        if Hub.Party then pcall(Hub.Party.prepare) end
+        if plan.openLevel then Game.invoke("open_portal_level_new", plan.openLevel, { difficulty = "Hard", friends_only = true })
+        else Game.invoke("use_portal", plan.portal, { friends_only = true }) end
+        -- 15 s: a pad that shows up late must not lead to a second use_portal (4 "portal not opened" in the logs, each followed by another call 3 s later)
+        for _ = 1, 60 do pad = ownPortalPad() if pad then break end task.wait(0.25) end
+    end
+    if not pad then
+        Core.log("joiner: portal not opened", plan.name)
+        backoff[mode] = os.clock() + 30
+        return "failed", "the portal did not open"
+    end
+    Core.save_config() -- before the teleport (OnTeleport does not fire)
+    if Hub.Party then pcall(Hub.Party.wait_for_party, pad) end
+    Game.invoke("request_start_game", pad.Name)
+    task.wait(20)
+    -- The pad stays ours: the next pass starts it again. Leaving it and opening the portal again may cost another portal (UNVERIFIED either way).
+    return noTeleport(mode, pad)
+end
+
+local function joinPad(mode, plan)
+    if not plan.folder then return "skip", "lobby pads not loaded" end
+    if Hub.Party then pcall(Hub.Party.arrive) end -- Host Mode: a listed player who is still loading in
+    if not alive() or cfg.paused then return "skip", "paused" end -- both can change during that wait
+    local pad = freePad(plan.folder)
+    if not pad then return "skip", "no free pad" end
+    equipTeam(mode)
+    Core.log("joiner", mode, plan.level or pad.Level.Value, plan.diff or "", pad.Name)
+    if Game.invoke("request_join_lobby", pad.Name) ~= true then
+        Core.log("joiner: join refused", mode, pad.Name)
+        backoff[mode] = os.clock() + 15
+        return "failed", "the pad was refused"
+    end
+    if plan.level and Game.invoke("request_lock_level", pad.Name, plan.level, true, plan.diff) ~= true then
+        Core.log("joiner: lock refused", mode, plan.level)
+        backoff[mode] = os.clock() + 60 -- it was join, refused, leave again every 3 s
+        Game.invoke("request_leave_lobby", pad.Name)
+        if plan.on_fail then plan.on_fail() end
+        return "failed", "the stage was refused"
+    end
+    if plan.on_join then plan.on_join() end
+    setPending(mode, plan)
+    Core.save_config() -- before the teleport (OnTeleport does not fire)
+    -- Pads preset by the server (challenge, daily) ignore request_start_game and start when their timer ends.
+    if plan.level then
+        task.wait(1)
+        -- Party farming, Host Mode: wait for the listed players to be on the pad first.
+        if Hub.Party then pcall(Hub.Party.wait_for_party, pad) end
+        Game.invoke("request_start_game", pad.Name)
+    end
+    task.wait(plan.level and 20 or 90)
+    local result, why = noTeleport(mode, pad)
+    if result == "failed" then pcall(Game.invoke, "request_leave_lobby", pad.Name) end -- free the pad and let the next mode try
+    return result, why
+end
+
 -- A match started from the Stadium lobby ends there again, and no other mode has a pad in it: back to the main lobby first ("public" is the game's own
--- Leave button). At most once a minute, saved because the teleport reloads the hub.
-local function leaveArena(mode)
-    if os.time() - (cfg.arenaLeft or 0) < 60 then return false, "leaving the Stadium lobby" end
+-- Leave button). At most once a minute.
+local function leaveArena(mode, hour)
+    if os.time() - (cfg.arenaLeft or 0) < 60 then return "skip", "leaving the Stadium lobby" end
     cfg.arenaLeft = os.time()
+    if hour then cfg.arenaHour = hour end
     Core.save_config()
     Core.log("joiner", mode, "needs the main lobby, arena_lobby_leave", pcall(Game.invoke, "arena_lobby_leave", "public"))
     task.wait(20)
-    return true
+    if not alive() then return "joined" end
+    return "failed", "still in the Stadium lobby"
 end
 
 local warnedIdle = false
 local function try(mode)
-    if cfg.paused then return false, "paused" end
-    -- Summer Hunt joins itself (team for the weather, matchmaking or pad): src/summer.lua. false = nothing to join now (toggle off, waiting for Starfall), so the next mode runs.
+    if cfg.paused then return "skip", "paused" end
+    -- Summer Hunt joins itself (team for the weather, matchmaking or pad): src/summer.lua. false = nothing to join now (waiting for Starfall), so the next mode runs.
     if mode == "summer" then
-        if not (Hub.Summer and Core.config.summer and Core.config.summer.enable) then return false, "Auto Summer Hunt is off" end
+        if not (Hub.Summer and Core.config.summer and Core.config.summer.enable) then return "skip", "Auto Summer Hunt is off" end
         if Game.loader().IsArenaLobby then
             -- The Hunt's weather shows only in the main lobby: look once an hour (it changes on the hour), or a wait for Starfall would leave and come back forever.
             local hour = math.floor(workspace:GetServerTimeNow() / 3600)
-            if cfg.arenaHour == hour then return false, "no Hunt to join this hour" end
-            local left, why = leaveArena(mode)
-            if left then cfg.arenaHour = hour Core.save_config() end
-            return left, why
+            if cfg.arenaHour == hour then return "skip", "no Hunt to join this hour" end
+            return leaveArena(mode, hour)
         end
         if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end
-        return Hub.Summer.join()
+        if Hub.Summer.join() then return "joined" end
+        return "skip", Hub.Summer.idleWhy
     end
     -- Heaven's Stadium enters itself too (src/stadium.lua: Fight / Climb / Survival, main lobby -> Stadium lobby); its team loads first.
     if mode == "stadium" then
-        if not (Hub.Stadium and Hub.Stadium.join and Core.config.stadium and Core.config.stadium.on) then return false, "Stadium Auto Play is off" end
+        if not (Hub.Stadium and Hub.Stadium.join and Core.config.stadium and Core.config.stadium.on) then return "skip", "Stadium Auto Play is off" end
         local blocked = Hub.Stadium.blocked()
-        if blocked then return false, blocked end -- before the team load: the modes below play with their own team
+        if blocked then return "skip", blocked end -- before the team load: the modes below play with their own team
         -- Two slots (user, 2026-12-14): Survival (Host / Join) has its own team, Fight and Climb share the other.
         local surv = tostring(Core.config.stadium.mode):find("Survival") ~= nil
         equipTeam("stadium", surv and cfg.team.stadium_survival or nil)
         if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end
-        return Hub.Stadium.join()
+        if Hub.Stadium.join() then return "joined" end
+        return "skip", Hub.Stadium.blocked()
     end
     local ok, plan, why = pcall(modes[mode])
-    if not ok then Core.log("ERROR joiner", mode, plan) return false end
-    if not plan then return false, why end
+    if not ok then Core.log("ERROR joiner", mode, plan) return "skip", "error" end
+    if not plan then return "skip", why end
     if Game.loader().IsArenaLobby then return leaveArena(mode) end
     planLevel = plan.level
     local ap, mc = Core.config.autoplay, Core.config.macro
@@ -688,105 +817,12 @@ local function try(mode)
         if Hub.UI then Hub.UI.Library:Notify("Auto Play is off: nothing will place units in the next match", 10) end
     end
     if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end -- Cycle Farmer: this match counts toward the step
-    if plan.mm and cfg[mode].mm then
-        equipTeam(mode)
-        Core.log("joiner", mode, "matchmaking", plan.mm)
-        if plan.tag then cfg[mode].done = plan.tag end
-        Core.save_config()
-        backoff[mode] = os.clock() + 35 -- the game refuses a second matchmaking try within 30 s
-        if not Joiner.matchmake(plan.mm) then
-            Core.log("joiner: matchmaking not entered", mode)
-            if plan.tag then cfg[mode].done = nil end
-            cfg.mmAt = nil -- Auto Play reads it for 2 h: a failed queue is not a matchmade match
-            Core.save_config()
-            return false
-        end
-        task.wait(120) -- UNVERIFIED: how long a queue can take; leave it and let the next try start fresh
-        if alive() then
-            Core.log("joiner: no match found, leaving matchmaking", mode)
-            pcall(Game.invoke, "leave_matchmaking")
-            if plan.tag then cfg[mode].done = nil end
-            cfg.mmAt = nil
-            Core.save_config()
-        end
-        return true
-    end
+    table.clear(answers)
+    if plan.mm and cfg[mode].mm then return joinQueue(mode, plan) end
     cfg.mmAt = nil -- a pad, portal or direct join is not a matchmade match
-    if plan.direct then
-        equipTeam(mode)
-        Core.log("joiner", mode, table.unpack(plan.direct, 2))
-        Core.save_config()
-        local ok2, err = pcall(Game.invoke, table.unpack(plan.direct))
-        if not ok2 then Core.log("ERROR joiner", mode, err) end
-        task.wait(20)
-        if alive() then Core.log("joiner: no teleport after start", mode) end
-        return true
-    end
-    if plan.portal or plan.openLevel then
-        -- A pad already ours (earlier attempt, start refused) is reused, so no second try is spent.
-        local pad = ownPortalPad()
-        local lv = pad and pad:FindFirstChild("Level")
-        if plan.openLevel and lv and lv.Value ~= "" and lv.Value ~= plan.openLevel then -- a portal another mode opened: not this mode's stage or team
-            if cfg.portal.enable then return false, "another portal is open" end
-            Core.log("joiner", mode, "leaves an open portal pad", lv.Value, pcall(Game.invoke, "request_leave_lobby", pad.Name))
-            backoff[mode] = os.clock() + 10
-            return false, "another portal is open"
-        end
-        if not pad then
-            if not freePad(workspace._PORTALS.Lobbies) then return false, "no free pad" end
-            -- user, 2026-11-04: the Summer team does not clear tier 8, so a tiered portal from cfg.portal.highFrom up loads its own team (Portal Team (High Tier)).
-            equipTeam(mode, (plan.depth or 0) >= cfg.portal.highFrom and cfg.team.portal_high or nil)
-            Core.log("joiner", mode, plan.name, plan.depth and plan.depth > 0 and ("tier " .. plan.depth) or "")
-            if Hub.Party then pcall(Hub.Party.prepare) end
-            if plan.openLevel then Game.invoke("open_portal_level_new", plan.openLevel, { difficulty = "Hard", friends_only = true })
-            else Game.invoke("use_portal", plan.portal, { friends_only = true }) end
-            -- 15 s: a pad that shows up late must not lead to a second use_portal (4 "portal not opened" in the logs, each followed by another call 3 s later)
-            for _ = 1, 60 do pad = ownPortalPad() if pad then break end task.wait(0.25) end
-        end
-        if not pad then
-            Core.log("joiner: portal not opened", plan.name)
-            backoff[mode] = os.clock() + 30
-            return false
-        end
-        Core.save_config() -- before the teleport (OnTeleport does not fire)
-        if Hub.Party then pcall(Hub.Party.wait_for_party, pad) end
-        Game.invoke("request_start_game", pad.Name)
-        task.wait(20)
-        -- The pad stays ours: the next pass starts it again. Leaving it and opening the portal again may cost another portal (UNVERIFIED either way).
-        if alive() then Core.log("joiner: no teleport after start, keeping the portal pad", mode, pad.Name) end
-        return true
-    end
-    if not plan.folder then return false, "lobby pads not loaded" end
-    local pad = freePad(plan.folder)
-    if not pad then return false, "no free pad" end
-    equipTeam(mode)
-    Core.log("joiner", mode, plan.level or pad.Level.Value, plan.diff or "", pad.Name)
-    if Game.invoke("request_join_lobby", pad.Name) ~= true then Core.log("joiner: join refused", mode, pad.Name) backoff[mode] = os.clock() + 15 return false end
-    if plan.level and Game.invoke("request_lock_level", pad.Name, plan.level, true, plan.diff) ~= true then
-        Core.log("joiner: lock refused", mode, plan.level)
-        backoff[mode] = os.clock() + 60 -- it was join, refused, leave again every 3 s
-        Game.invoke("request_leave_lobby", pad.Name)
-        if plan.on_fail then plan.on_fail() end
-        return false
-    end
-    if plan.on_join then plan.on_join() end
-    if plan.tag then cfg[mode].done = plan.tag end
-    Core.save_config() -- before the teleport (OnTeleport does not fire)
-    -- Pads preset by the server (challenge, daily) ignore request_start_game and start when their timer ends.
-    if plan.level then
-        task.wait(1)
-        -- Party farming, Host Mode: wait for the listed players to be on the pad first.
-        if Hub.Party then pcall(Hub.Party.wait_for_party, pad) end
-        Game.invoke("request_start_game", pad.Name)
-    end
-    -- Still here after that: the start did not take; free the pad and let the next mode try.
-    task.wait(plan.level and 20 or 90)
-    if alive() then
-        Core.log("joiner: no teleport after start", mode, pad.Name)
-        pcall(Game.invoke, "request_leave_lobby", pad.Name)
-        if plan.tag then cfg[mode].done = nil end
-    end
-    return true
+    if plan.direct then return joinDirect(mode, plan) end
+    if plan.pad or plan.portal or plan.openLevel then return joinPortal(mode, plan) end
+    return joinPad(mode, plan)
 end
 
 if Hub.mode == "lobby" then
@@ -796,13 +832,12 @@ if Hub.mode == "lobby" then
         for _ = 1, 60 do if Hub.Cycle then break end task.wait(0.5) end -- the Cycle Farmer module loads after this one
         local function pass()
             -- Summons, shops, stars and claims finish first (Lobby.hold), so a join does not cut a summon short.
-            local hold = (Hub.Lobby and Hub.Lobby.hold and Hub.Lobby.hold()) or (Hub.Takedown and Hub.Takedown.busy)
+            local hold = Hub.Lobby and Hub.Lobby.hold and Hub.Lobby.hold()
             -- Cycle Farmer: only the current step's mode is tried, whatever the per-mode switches say.
             local cyc = Hub.Cycle and Hub.Cycle.active()
-            local en = {} -- enabled modes in priority order (names), for the status line
-            for _, mode in (cyc and { cyc } or order()) do
-                local on = mode == "summer" and Core.config.summer and Core.config.summer.enable or mode == "stadium" and Core.config.stadium and Core.config.stadium.on or cfg[mode] and cfg[mode].enable
-                if cyc or on then table.insert(en, MODE_OF[mode] or mode) end
+            local en = {} -- the modes to try in priority order (names)
+            for _, name in (cyc and { MODE_OF[cyc] } or Joiner.orderNames()) do
+                if cyc or Joiner.modeEnabled(name) then table.insert(en, name) end
             end
             status.next = en[2] or "-"
             if cfg.paused then
@@ -813,39 +848,24 @@ if Hub.mode == "lobby" then
                 status.now = "Following the host"
             else
                 status.now = en[1] and (en[1] .. " (waiting)") or "Nothing to join"
-                for _, mode in (cyc and { cyc } or order()) do
-                    -- Party farming, Follow Host: this account joins the host's pad instead of making its own.
-                    -- Summer Hunt's switch is Auto Summer Hunt in the Summer tab (Core.config.summer), not a Joiner config table.
-                    -- Heaven's Stadium's switch is Auto Play in the Stadium tab (Core.config.stadium).
-                    local on = mode == "summer" and Core.config.summer and Core.config.summer.enable or mode == "stadium" and Core.config.stadium and Core.config.stadium.on or cfg[mode] and cfg[mode].enable
-                    if (cyc or on) and (backoff[mode] or 0) < os.clock() then
-                        local label = MODE_OF[mode] or mode
+                for _, label in en do
+                    local mode = MODES[label]
+                    if (backoff[mode] or 0) < os.clock() then
                         status.now = label .. " (trying)"
                         -- An error in a remote or a pad value used to end this loop for the whole lobby visit, with nothing in the hub log.
-                        local ok, started, why = xpcall(try, debug.traceback, mode)
+                        local ok, result, why = xpcall(try, debug.traceback, mode)
                         if not ok then
-                            Core.log("ERROR joiner", mode, started)
+                            Core.log("ERROR joiner", mode, result)
                             backoff[mode] = os.clock() + 30
-                            status.now = label .. " (error, retrying)"
-                            Joiner.reasons[label] = "error"
-                            if cyc then pcall(Hub.Cycle.report, false, "error") end
-                        elseif started then
-                            backoff[mode] = os.clock() + ((mode == "summer" or mode == "stadium") and 0 or 60) -- the Hunt holds the lower modes itself while its join is in flight
-                            status.now = label .. " (joining)"
-                            Joiner.reasons[label] = nil
-                            note(label, nil)
-                            if cyc and ok then pcall(Hub.Cycle.report, started, why) end
-                            break
-                        else
-                            Joiner.reasons[label] = why or mode == "summer" and Hub.Summer and Hub.Summer.idleWhy or "waiting"
-                            status.now = label .. (why and (" (" .. tostring(why) .. ")") or " (waiting)")
-                            if why == "no world" or why == "no portal selected" or why == "no relic selected" then
-                                note(label, label .. " Joiner: " .. (why == "no world" and "no world selected" or why))
-                            else
-                                note(label, nil)
-                            end
+                            result, why = "skip", "error"
                         end
-                        if cyc and ok then pcall(Hub.Cycle.report, started, why) end
+                        if cyc then pcall(Hub.Cycle.report, result, why) end
+                        Joiner.reasons[label] = result ~= "joined" and (why or "waiting") or nil
+                        status.now = ("%s (%s)"):format(label, result == "joined" and "joining" or why or "waiting")
+                        local unset = why == "no world" or why == "no portal selected" or why == "no relic selected"
+                        note(label, unset and (label .. " Joiner: " .. (why == "no world" and "no world selected" or why)) or nil)
+                        if result == "failed" and (backoff[mode] or 0) < os.clock() then backoff[mode] = os.clock() + 60 end
+                        if result ~= "skip" then break end -- joining, or time went by: the lobby jobs and Pause are asked again before the next mode
                     end
                 end
             end
@@ -862,7 +882,6 @@ end
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
     local function set(t, key) return function(v) t[key] = v Core.save_config() end end
-    local function multi(t, key) return function(v) t[key] = v Core.save_config() end end
     local T = Tabs.Joiner
 
     local setting = T:AddLeftGroupbox("Auto Join Setting", "settings-2")
@@ -881,7 +900,7 @@ if Tabs then
     for _, n in MODE_NAMES do
         local key = MODES[n]
         local cur = cfg.team[key]
-        if key ~= "summer" then -- the Hunt plans its own team for the weather (Summer tab)
+        if key ~= "summer" and key ~= "takedown" then -- both equip their own team
             team:AddDropdown("JoinTeam" .. key, { Text = key == "stadium" and "Stadium Fight / Climb Team" or (n .. " Team"), Values = teamValues, Default = cur and teamValues[tonumber(cur) + 1] or "None", Callback = function(v)
                 cfg.team[key] = v and v ~= "None" and v:match("%d+") or nil
                 Core.save_config()
@@ -932,7 +951,7 @@ if Tabs then
     local REWARDS = { "StarFruit", "StarFruitGreen", "StarFruitRed", "StarFruitPink", "StarFruitBlue", "StarFruitEpic", "star_remnant" }
     local chal = T:AddRightGroupbox("Challenge Joiner", "trophy")
     chal:AddToggle("JoinChallenge", { Text = "Auto Join Challenge", Default = cfg.challenge.enable, Callback = set(cfg.challenge, "enable") })
-    chal:AddDropdown("JoinChallengeReward", { Text = "Select Reward", Tooltip = "Join only if the current challenge gives one of these. None selected = any. StarFruitEpic = Rainbow.", Values = REWARDS, Multi = true, Default = Core.keys(cfg.challenge.rewards), Callback = multi(cfg.challenge, "rewards") })
+    chal:AddDropdown("JoinChallengeReward", { Text = "Select Reward", Tooltip = "Join only if the current challenge gives one of these. None selected = any. StarFruitEpic = Rainbow.", Values = REWARDS, Multi = true, Default = Core.keys(cfg.challenge.rewards), Callback = set(cfg.challenge, "rewards") })
     chal:AddToggle("JoinChallengeMM", { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = cfg.challenge.mm, Callback = set(cfg.challenge, "mm") })
 
     local mansion = T:AddRightGroupbox("Infinity Mansion Joiner", "castle")
@@ -949,7 +968,7 @@ if Tabs then
     table.sort(PORTALS)
     local portal = T:AddRightGroupbox("Portal Joiner", "orbit")
     portal:AddToggle("JoinPortal", { Text = "Auto Join Portal", Tooltip = "Opens a portal from your inventory (one try each) and starts it solo.", Default = cfg.portal.enable, Callback = set(cfg.portal, "enable") })
-    portal:AddDropdown("JoinPortalSelect", { Text = "Select Portal", Tooltip = "Only these portals are opened. Empty = none.", Values = PORTALS, Multi = true, Default = Core.keys(cfg.portal.portals), Callback = multi(cfg.portal, "portals") })
+    portal:AddDropdown("JoinPortalSelect", { Text = "Select Portal", Tooltip = "Only these portals are opened. Empty = none.", Values = PORTALS, Multi = true, Default = Core.keys(cfg.portal.portals), Callback = set(cfg.portal, "portals") })
     portal:AddDropdown("JoinPortalOrder", { Text = "Portal Tier Order", Tooltip = "Tiered portals (Sky Portal) are opened lowest or highest tier first. Portals without a tier, like the secret Explosion Mage's Portal, always come first.", Values = { "Lowest Tier First", "Highest Tier First" }, Default = cfg.portal.order, Callback = set(cfg.portal, "order") })
     portal:AddSlider("JoinPortalMin", { Text = "Lowest Tier", Suffix = " tier", Tooltip = "Tiered portals below this tier are skipped.", Default = cfg.portal.min, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "min") })
     portal:AddSlider("JoinPortalMax", { Text = "Highest Tier", Suffix = " tier", Tooltip = "Tiered portals above this tier are skipped.", Default = cfg.portal.max, Min = 1, Max = 12, Rounding = 0, Callback = set(cfg.portal, "max") })
@@ -975,7 +994,27 @@ if Tabs then
     daily:AddToggle("JoinDailyMM", { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = cfg.daily.mm, Callback = set(cfg.daily, "mm") })
 end
 
-Joiner.modes, Joiner.highest, Joiner.unlocked = modes, highest, unlocked
+-- A match is there: a pending Daily / Challenge counts as played once this really is one. LevelData can be missing for a moment after the teleport.
+if Hub.mode == "match" then
+    task.spawn(function()
+        for _ = 1, 60 do
+            if not alive() then return end
+            local ok, stage = pcall(function() return Game.stage(Game.loader().LevelData) end)
+            if ok and stage then
+                local c = stage == "Daily Challenge" and cfg.daily or stage == "Challenge" and cfg.challenge
+                if c and c.pending ~= nil then
+                    c.done, c.pending = c.pending, nil
+                    Core.save_config()
+                    Core.log("joiner:", stage, "counts as played", c.done)
+                end
+                return
+            end
+            task.wait(1)
+        end
+    end)
+end
+
+Joiner.modes, Joiner.highest, Joiner.unlocked, Joiner.triesLeft = modes, highest, unlocked, triesLeft
 Joiner.mode_names, Joiner.mode_keys = MODE_NAMES, MODES -- the Cycle Farmer steps use the same mode names
 -- False for a Misty Village stage the village clock has closed (the relic planner skips it).
 Joiner.mistyWant = mistyWant

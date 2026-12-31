@@ -41,7 +41,7 @@ end
 
 -- Auto Sell Skins: the banner's capsule is capsule_halloween3, so this event's skins are set halloween3 (older halloween2 ones are left alone).
 -- One copy of every skin always stays (user, 2026-12-13), so the equip below never runs out.
-function Halloween.sellSkins() return Hub.Skins.sell("halloween3", cfg.sellSkins.rarity, "halloween", true) end
+function Halloween.sellSkins() return Hub.Skins.sell("halloween3", cfg.sellSkins.rarity, "halloween") end
 -- Auto Equip: the Summer tab's equip (src/skins.lua) with Halloween skins. A unit wearing a Halloween or this summer's skin is left alone.
 local function isHalloween(sk) return sk._skin_set == "halloween3" or (cfg.equip.all and (sk._skin_set == "halloween2" or sk.id:find("_halloween$") ~= nil)) end
 local function keepWorn(sk) return isHalloween(sk) or sk._skin_set == "halloween2" or sk._skin_set == "summer2" end
@@ -109,13 +109,31 @@ end
 -- priority order (lowest number first, ties by the shop's own order). A refused buy (maxed, locked) stops that item for this visit.
 local SHOP_DEFAULT = { "arena_max_health", "arena_stretchy_band", "arena_mine", "arena_barricade", "arena_air_cannon", "arena_gum_cannon", "arena_lighthouse", "arena_wall", "arena_candy_bucket", "arena_fortune_teacup" }
 local function tickets() return owned("arena_ticket") end
+-- What the server charges next (the list shows the base price), read like the game's own shop window; nil = maxed or still locked.
+local function shopPrice(id, listed)
+    local ok, price = pcall(function()
+        local core = Game.loader().load_core_service(script, "HeavensArenaCore")
+        local ha = Game.profile()._heavens_arena
+        if id == "arena_max_health" then
+            local lv = core.max_health_level(ha)
+            return lv < core.max_health_cap((core.read(ha))) and core.max_health_price(lv) or nil
+        elseif core.is_arena_upgrade(id) then
+            local lv = core.defense_level(ha, id)
+            return core.defense_unlocked(ha, id) and lv < core.defense_upgrade_cap(id, core.best_cleared(ha)) and core.defense_upgrade_price(id, lv) or nil
+        end
+        local cap = Game.data("GameplaySettings").ITEM_CAPS[id]
+        return not (cap and owned(id) >= cap) and listed or nil
+    end)
+    if ok then return price end
+    return listed
+end
 local blocked = {}
 local function buyShop()
     local ok, shop = pcall(Game.invoke, "request_current_arena_shop")
     if not (ok and type(shop) == "table") then return end
     local list = {}
     for id, it in shop do
-        if cfg.shop.items[id] and not blocked[id] and it.item_cost and it.item_cost.item_id == "arena_ticket" then table.insert(list, { id = id, cost = it.item_cost.amount, order = it.LayoutOrder or 0 }) end
+        if cfg.shop.items[id] and not blocked[id] and it.item_cost and it.item_cost.item_id == "arena_ticket" then table.insert(list, { id = id, game_id = it.id or id, listed = it.item_cost.amount, order = it.LayoutOrder or 0 }) end
     end
     table.sort(list, function(a, b)
         local pa, pb = cfg.shop.prio[a.id] or 5, cfg.shop.prio[b.id] or 5
@@ -124,11 +142,12 @@ local function buyShop()
     end)
     for _, it in list do
         for _ = 1, 40 do
-            if not (alive() and cfg.shop.enable) or tickets() - cfg.shop.keep < it.cost then break end
+            local cost = shopPrice(it.game_id, it.listed) -- again after every buy: the price goes up
+            if not cost or not (alive() and cfg.shop.enable) or tickets() - cfg.shop.keep < cost then break end
             local before = tickets()
             call("buy_arena_shop_item", it.id, "1")
             if not wait(function() return tickets() < before end, 3) then blocked[it.id] = true log("stadium shop:", it.id, "refused or maxed, skipped this visit") break end
-            log("stadium shop: bought", it.id, "for", before - tickets()) -- the real price (the list shows the base one)
+            log("stadium shop: bought", it.id, "for", before - tickets())
             task.wait(0.4)
         end
     end
@@ -164,10 +183,20 @@ local function tries()
     if type(t) ~= "table" or t.day ~= day then t = { day = day } cfg.challenge.tries = t end
     return t
 end
+local claims = {} -- level -> claims sent this visit
+local function claimable(c) -- won, the reward is still to take
+    if (claims[c.level] or 0) >= 3 then return false end
+    local ok, done = pcall(function()
+        local s = session()
+        local q = s.quest_handler:get_first_unique_quest_by_id(c.quest)
+        return q ~= nil and Game.loader().load_core_service(script, "QuestClassesCore").is_quest_complete(s, q)
+    end)
+    return ok and done
+end
 local function nextChallenge()
     local best = bestCleared()
     for _, c in CHALLENGES do
-        if cfg.challenge.ids[c.level] and best >= c.gate and not questDone(c.quest) and (tries()[c.level] or 0) < 5 then return c end
+        if cfg.challenge.ids[c.level] and best >= c.gate and not questDone(c.quest) and ((tries()[c.level] or 0) < 5 or claimable(c)) then return c end
     end
 end
 function Halloween.wantsChallenge() return LOBBY and cfg.challenge.enable and ready() and nextChallenge() ~= nil end
@@ -183,6 +212,7 @@ local function runChallenge()
         q = s.quest_handler:get_first_unique_quest_by_id(c.quest)
     end
     if q and core.is_quest_complete(s, q) then
+        claims[c.level] = (claims[c.level] or 0) + 1
         log("challenge:", c.npc, "claim", call("redeem_quest", q.uuid))
         return
     end
@@ -226,8 +256,10 @@ if LOBBY then
                         if not ok then log("ERROR", n, err) end
                     end
                 end
+                task.wait(10)
+            else
+                task.wait(0.5) -- the joins wait for these jobs' first pass
             end
-            task.wait(10)
         end
     end)
 end

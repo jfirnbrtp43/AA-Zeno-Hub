@@ -319,12 +319,11 @@ task.spawn(function()
     local lastErr
     -- Keeps running after voting ends: a seamless replay resets VotingFinished in the same match.
     while alive() and vf do
-        if (voteStartOn() or forced()) and not vf.Value then
-            if not (Hub.Stadium and Hub.Stadium.preStartBusy and Hub.Stadium.preStartBusy()) then
-                local ok, err = pcall(Game.invoke, "vote_start")
-                if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("vote start refused:", lastErr) end
-            end
-        end
+        local ok, err = pcall(function() -- an error in another module's check must not end the votes for the rest of the visit
+            if (voteStartOn() or forced()) and not vf.Value
+                and not (Hub.Stadium and Hub.Stadium.preStartBusy and Hub.Stadium.preStartBusy()) then Game.invoke("vote_start") end
+        end)
+        if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("vote start refused:", lastErr) end
         task.wait(2)
     end
 end)

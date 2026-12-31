@@ -9,7 +9,7 @@ local env = getgenv()
 
 local cfg = Core.config.macro or {}
 Core.config.macro = cfg
-local defaults = { play = false, retries = 10, overlay = true, maps = {}, ignore_timing = false, sell_timing = true, first_delay = 0, after_losses = 0, streak = {} }
+local defaults = { play = false, retries = 10, overlay = true, ignore_timing = false, sell_timing = true, first_delay = 0, after_losses = 0, streak = {} }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
 
 local Macro = {}
@@ -214,6 +214,7 @@ if Tabs then
             paintList()
         end
     end
+    Macro.refreshUI = refresh -- src/studio.lua, after it changed a file or an assignment
 
     local manage = Tabs.Macro:AddLeftGroupbox("Manage", "folder")
     -- cfg.file keeps the choice across teleports; it also plays on maps that have no macro assigned below.
@@ -525,8 +526,19 @@ table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function(re
     Core.log("macro streak", k, cfg.streak[k], "losses in a row")
 end) })
 
-local function exists(name) return name and isfile(("%s/%s.json"):format(Core.paths.macro, name)) and name or nil end
--- The macro for a stage: its own, else Select Macro; nil when the file is gone. The hub's own farms (Hunt, Stadium, Takedown) only take one assigned to them.
+-- A macro counts only when it reads and has a step: a new, empty one owned every stage and nothing was placed.
+local checked = {} -- name -> { at = os.clock(), ok }: Auto Play asks several times a second
+local function exists(name)
+    if not (name and isfile(("%s/%s.json"):format(Core.paths.macro, name))) then return nil end
+    local c = checked[name]
+    if not c or os.clock() - c.at > 5 then
+        local ok, steps = pcall(Macro.load, name)
+        c = { at = os.clock(), ok = ok and #steps > 0 }
+        checked[name] = c
+    end
+    return c.ok and name or nil
+end
+-- The macro for a stage: its own, else Select Macro; nil when the file is gone or has no steps. The hub's own farms (Hunt, Stadium, Takedown) only take one assigned to them.
 function Macro.resolve(ld)
     local mode, map = stageOf(ld)
     local own = exists(mode and cfg.stage[mode] and cfg.stage[mode][map])
@@ -537,6 +549,7 @@ end
 function Macro.start()
     level = Game.loader().LevelData or level -- Next Story and tower floors restart in place with another level
     local mode, map = stageOf(level)
+    table.clear(checked) -- the file may have been changed a moment ago
     local name = Macro.resolve(level)
     if not name then status("wait", ("no macro for %s, %s"):format(tostring(mode), tostring(map))) return end
     if Macro.held() then
@@ -632,6 +645,7 @@ local function save()
     local out = {}
     for i, s in recording.steps do out[tostring(i)] = s end
     writefile(("%s/%s.json"):format(Core.paths.macro, recording.name), HttpService:JSONEncode(out))
+    checked[recording.name] = nil
     if Macro.saved then Macro.saved(recording.name) end -- src/studio.lua: its step count is stale
 end
 -- `at` is the moment of the click (taken before the handler waits for confirmation).
@@ -799,12 +813,13 @@ table.insert(Hub.connections, game:GetService("ReplicatedStorage"):WaitForChild(
         Macro.stop()
         if recording then Macro.record(false) if options.record then options.record:SetValue(false) end end
     end))
-if cfg.play then Macro.start() end
--- Seamless replay (Summer 2026) restarts the match in place: play the macro again when GameFinished drops.
+table.insert(Hub.connections, { Disconnect = function() Macro.record(false) end }) -- a reloaded hub must not write its old steps over a new recording
+-- Which macro plays depends on the hub's own farms, and those modules load after this one.
 task.spawn(function()
-    local data = workspace:WaitForChild("_DATA", 30)
-    local gf = data and data:WaitForChild("GameFinished", 10)
-    if gf then table.insert(Hub.connections, gf.Changed:Connect(function(v) if not v and cfg.play then Macro.start() end end)) end
+    while alive() and not Hub.booted do task.wait(0.1) end
+    if alive() and cfg.play and runId == 0 then Macro.start() end -- runId: started or stopped in the meantime
 end)
+-- Seamless replay (Summer 2026) restarts the match in place: play the macro again.
+table.insert(Hub.connections, { Disconnect = Core.on("match_restarted", function() if cfg.play then Macro.start() end end) })
 
 return Macro

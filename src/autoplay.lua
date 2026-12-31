@@ -16,16 +16,19 @@ local function store()
     if stad() then cfg.unit_stadium = cfg.unit_stadium or {} return cfg.unit_stadium end
     return cfg.unit
 end
-local function upOn() return stad() and Hub.Stadium.cfg().upgrade or cfg.upgrade end
+local function upOn()
+    if stad() then return Hub.Stadium.cfg().upgrade end
+    return cfg.upgrade
+end
 local METHODS = { "Cheapest first (farms first)", "Smart (best value per yen)", "Hotbar left to right (until Max)", "Customize order (Upgrade Order)", "Round robin (lowest level first)" }
 local PRIOS = { "Game default", "first", "last", "strongest", "weakest", "closest", "farthest" }
 local UNIT_PRIOS = { "Use global", "first", "last", "strongest", "weakest", "closest", "farthest" } -- per unit; "soaring" is added for units that can stand on a hill
 local defaults = {
-    enable = false, upgrade = false, upgrade_place = false, focus_farm = false, opening = true, fuse = true, fuse_on = "Better One", fuse_nosoar = false,
+    enable = false, upgrade = false, focus_farm = false, opening = true, fuse = true, fuse_on = "Better One", fuse_nosoar = false,
     order = six(function(i) return i end), wave = six(function() return 0 end), limit = six(function() return 0 end),
     ulimit = six(function() return 0 end), uorder = six(function(i) return i end), uwave = six(function() return 0 end),
     method = METHODS[1], upgrade_one = false, priority = PRIOS[1], boss_priority = PRIOS[1], mode_preset = {},
-    distance = 50, ground = 60, hill = 80, margin = 0, pack = true,
+    distance = 50, ground = 60, hill = 80, pack = true,
     hybrid_hill = true, -- units that can stand on ground or hills (not buffers, not farms) take a hill when one is in reach: only units on a hill hit Soaring enemies
     kind = {}, mid = {}, slotpos = {}, -- no longer used (saved positions were removed); kept so the Summer autopilot copies still have the keys
     follow = { enable = true, units = 3, wave = 7 }, -- Follow Teammates' Placement in matchmade matches (see the wrapper after `local hb`)
@@ -40,7 +43,6 @@ if cfg.place_custom == nil then
 end
 local function placeOrd(slot) return (stad() and Hub.Stadium.cfg().place_custom or not stad() and cfg.place_custom) and cfg.order[slot] or slot end
 -- Saved positions, Center Units On and Space Between Units were removed (user, 2026-12-19): old saved values are ignored, units always center on the enemy path and stand as tight as the rules allow.
-cfg.margin = 0
 -- v2: the default upgrade method became Smart; the old default was never a deliberate choice.
 if (cfg.version or 1) < 2 then
     if cfg.method == METHODS[3] then cfg.method = METHODS[1] end
@@ -61,7 +63,7 @@ end
 -- v5 (2026-11-10, UI organizing): Focus Farm Units, Upgrade Between Placements, Ground Percentage and the Preset dropdown were removed.
 -- Their saved values go back to the defaults so no old choice stays active with no control to change it. (The Summer autopilot still sets focus_farm on its own copy.)
 if cfg.version < 5 then
-    cfg.focus_farm, cfg.upgrade_place, cfg.ground, cfg.mode_preset, cfg.version = false, false, 60, {}, 5
+    cfg.focus_farm, cfg.ground, cfg.mode_preset, cfg.version = false, 60, {}, 5
     Core.save_config()
 end
 -- v6 (2026-11-10): picked spots belong to the unit, not the hotbar slot. Entries keyed by a slot number (recorded by the removed Learn hook) are dropped.
@@ -676,6 +678,7 @@ rp.FilterType = Enum.RaycastFilterType.Include
 rp.FilterDescendantsInstances = { T }
 local cells = {} -- ix * 100003 + iz -> { pos, cls = "G" | "H" } or false
 local rays = {}
+local blacklist = {} -- spot key -> { pos, all = blocked for every unit until then, [unit id] = for this unit } (os.clock)
 local lastLayoutSeed, lastSeedCheck = nil, 0
 local function refreshTerrain()
     local cur = workspace:FindFirstChild("_terrain")
@@ -692,6 +695,7 @@ local function clearTerrainCache()
     refreshTerrain()
     table.clear(cells)
     table.clear(rays)
+    table.clear(blacklist)
     laneSig = nil
     StadiumPlay.clearCache()
 end
@@ -787,13 +791,14 @@ local function touches(pos, r, boundsOnly)
         if part.Name == "_hitbox" and part.Parent and CS:HasTag(part.Parent, "player_units") then return part end -- another player's unit
     end
 end
-AutoPlay.touches = function(pos, r) return touches(pos, r) end
 
 -- Other players' damage units (Summer autopilot in a party / matchmaking, user 2026-11-03): how many stand, and the median of where they stand as a
 -- fraction of the longest lane (0 = enemy spawn, 1 = base: the same scale as Distance Percentage). Farms, buffers and units without damage do not count.
 -- shortcut: an owner's summons (Elyssia's eels, scouts) are counted too when their id has damage; the median hardly moves, the count can run ahead.
 -- UNVERIFIED live: read from the same `_stats.player` / `_stats.id` fields as myUnits, not yet run against a real teammate's units.
+local mates = { at = -1 } -- the last count, kept for a second: the wave and distance of every slot ask for it several times a tick
 function AutoPlay.teammates()
+    if os.clock() - mates.at < 1 then return mates.n, mates.med end
     local lane
     for _, l in lanes do if not lane or l.length > lane.length then lane = l end end
     local folder = workspace:FindFirstChild("_UNITS")
@@ -814,7 +819,8 @@ function AutoPlay.teammates()
         end
     end
     table.sort(fracs)
-    return #fracs, fracs[1] and fracs[math.ceil(#fracs / 2)] or nil
+    mates = { at = os.clock(), n = #fracs, med = fracs[math.ceil(#fracs / 2)] }
+    return mates.n, mates.med
 end
 
 ------------------------------------------------------------------ units and planning
@@ -833,7 +839,6 @@ local function slotOf(hb, u)
     for slot, h in hb do if isCopy(u, h) then return slot end end
 end
 
-local blacklist = {} -- cell key -> expiry (os.clock)
 local recent = {}    -- { pos, r, t } placed a moment ago, maybe not in _UNITS yet
 local hb -- hotbar, set when the loop starts
 
@@ -1035,7 +1040,6 @@ StadiumPlay.bind({
     syncLayout = syncLayoutSeed,
 })
 AutoPlay.forceHill = StadiumPlay.forceHill
-AutoPlay.arenaHills = StadiumPlay.arenaHills
 AutoPlay.entryPaths = StadiumPlay.entryPaths
 AutoPlay.entryAnchors = StadiumPlay.entryAnchors
 AutoPlay.arenaMove = StadiumPlay.arenaMove
@@ -1073,7 +1077,7 @@ end
 -- hills within Hill Percentage; `boost` widens both radii when nothing in the pass before passed the hitbox check. Candidates are
 -- ordered by the square spiral around the origin (the origin cell first), the same origin for every unit, so the first free cell
 -- in spiral order wins and the units grow outward in a packed square.
-local function rank(slot, h, placed, center, around, boost, picked)
+local function rank(slot, h, placed, center, boost, picked)
     syncLayoutSeed()
     local def = h.def
     local R0 = plannedRange(slot, h)
@@ -1134,7 +1138,7 @@ local function rank(slot, h, placed, center, around, boost, picked)
     for pass = 1, 3 do
         for _, pl in placed do
             if rankOf(pl) == pass then
-                local dist = packed() and gapFor(pl.r, r0) or (pl.r + r0 + cfg.margin + 0.1)
+                local dist = packed() and gapFor(pl.r, r0) or (pl.r + r0 + 0.1)
                 local lift = stad() and 0 or (pass == 1 and 2000 or (pass == 2 and 1000 or 0)) -- Stadium: copies are spread over the entries, not stacked
                 for _, dir in DIRS do touching(pl.pos.X + dir[1] * dist, pl.pos.Z + dir[2] * dist, dir[3], lift) end
             end
@@ -1172,22 +1176,47 @@ end
 
 -- Ghost check (road, bounds) plus hitbox spacing to every unit standing, planned or just placed: unit hitboxes are not
 -- reachable by the ghost query (the server refused such spots), so spacing is measured by distance.
+local function blocked(c, id)
+    local b = blacklist[c.key]
+    return b ~= nil and math.max(b.all, b[id] or 0) > os.clock()
+end
+-- told = the server said the spot is bad: this unit does not ask again this round (the retry wait reaches 120 s too, so a shorter block tried the same few spots
+-- all match). Another unit may still fit there. In the Stadium the ground changes during a run: 10 minutes.
+local function block(c, id, told)
+    local b = blacklist[c.key] or { pos = c.pos }
+    b.all = os.clock() + 120
+    if told then b[id] = stad() and os.clock() + 600 or math.huge end
+    blacklist[c.key] = b
+end
+-- One of our units was sold, fused or moved: the blocked spots around it can be asked for again. Summons walk about and do not count.
+local FREED = 8 -- studs: the two widest hitboxes side by side
+local stood = {} -- unit -> where it stood at the last look
+local function freeSpots(units)
+    local now = {}
+    for _, u in units do
+        local id = u._stats.id.Value
+        if slotOf(hb, u) or id == "vegito" or id:find("^arena_") then now[u] = u:GetPivot().Position end
+    end
+    for u, p in stood do
+        if not now[u] or (now[u] - p).Magnitude > 1 then
+            for key, b in blacklist do if (b.pos - p).Magnitude <= FREED then blacklist[key] = nil end end
+        end
+    end
+    stood = now
+end
 local function spotFree(c, h, virtual)
-    if (blacklist[c.key] or 0) > os.clock() then return false end
+    if blocked(c, h.id) then return false end
     local r = hitR(h.def)
     if stad() and StadiumPlay.arenaBlocked(c.pos, r, c.cls == "H") then return false end
     local pk = packed()
     if touches(c.pos, r, pk) then return false end
-    local m = cfg.margin
     for _, v in virtual or {} do
-        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < (pk and gapFor(r, v.r) or r + v.r + m) then return false end
+        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < (pk and gapFor(r, v.r) or r + v.r) then return false end
     end
     for i = #recent, 1, -1 do
         if os.clock() - recent[i].t > 3 then table.remove(recent, i)
-        elseif (Vector3.new(recent[i].pos.X, 0, recent[i].pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < (pk and gapFor(r, recent[i].r) or r + recent[i].r + m) then return false end
+        elseif (Vector3.new(recent[i].pos.X, 0, recent[i].pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < (pk and gapFor(r, recent[i].r) or r + recent[i].r) then return false end
     end
-    -- the margin also applies to standing units (the ghost only needs them not to touch)
-    if not pk and m > 0 and touches(c.pos, r + m) then return false end
     return true
 end
 
@@ -1281,31 +1310,34 @@ local copyNo = 0 -- Stadium: copies of this unit already standing (set by place 
 local function centerFor(slot, h, placed)
     if stad() then
         local ok, c = pcall(StadiumPlay.arenaCenter, slot, h, placed, copyNo)
-        if ok and c then return c, false end
+        if ok and c then return c end
     end
     local picked = h and pickedSpot(h)
-    if picked then return picked, true, true end
+    if picked then return picked, true end
     local zone = h and h.id == Sac.ID and Sac.zone(placed or {})
-    if zone then return zone.pos, false end
+    if zone then return zone.pos end
     local c = auraPoint() or pathPoint(cfg.distance / 100)
     if not c then
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         c = hrp and hrp.Position
     end
-    return c, false
+    return c
 end
 
 ------------------------------------------------------------------ server messages and learning
 local lastMsg, lastMsgAt = nil, 0
 table.insert(Hub.connections, game.ReplicatedStorage:WaitForChild("endpoints"):WaitForChild("server_to_client"):WaitForChild("show_message").OnClientEvent:Connect(function(text)
-    lastMsg, lastMsgAt = tostring(text), os.clock()
+    text = tostring(text)
+    local low = text:lower()
+    -- Any other message ("Wave Completed!") says nothing about the unit being placed.
+    if low:find("place", 1, true) or low:find("money", 1, true) then lastMsg, lastMsgAt = text, os.clock() end
 end))
 
 AutoPlay.pickedSpot, AutoPlay.mapKey = pickedSpot, mapKey -- exposed for checks from the executor
 local prioTry = setmetatable({}, { __mode = "k" }) -- unit -> os.clock() of the last change_priority call
 -- The unit's own Target (Team box), or nil = use the global one. "soaring" only counts while the unit stands on a hill (the game's own rule: get_valid_priorities).
 local function unitPrio(h, u)
-    local own = (store()[h.id] or {}).priority
+    local own = (cfg.unit[h.id] or {}).priority -- also in the Stadium: its tab has no Target of its own
     if own and own ~= UNIT_PRIOS[1] and (own ~= "soaring" or u:GetAttribute("_on_hill")) then return own end
 end
 local logLine
@@ -1317,16 +1349,16 @@ local function place(slot, h, units, live)
     copyNo = 0
     for _, u in units do if isCopy(u, h) then copyNo += 1 end end
     local placed = placedList(units)
-    local center, around, picked = centerFor(slot, h, placed) -- picked: every copy of the unit packs around its Map Picker spot
+    local center, picked = centerFor(slot, h, placed) -- picked: every copy of the unit packs around its Map Picker spot
     if not center then return false, "no position" end
-    local list, checked, tries = {}, 0, 0
-    for _, boost in BOOSTS do -- wider search when nothing in the pass before passed the hitbox check
-    list = rank(slot, h, placed, center, around, boost, picked)
-    checked, tries = 0, 0
-    local silentRun = 0
+    local list, checked, tries, silentRun = {}, 0, 0, 0
+    for _, boost in BOOSTS do -- wider search while the pass before had no six spots to try
+    list = rank(slot, h, placed, center, boost, picked)
+    checked = 0
     for _, c in list do
         if not live() then return false, "stopped" end
         if tries >= 6 or checked >= 700 then break end
+        if blocked(c, h.id) then continue end -- before the count: refused spots must not use up the 700
         checked += 1
         if checked % 60 == 0 then task.wait() end
         if not spotFree(c, h, placed) then continue end
@@ -1393,7 +1425,7 @@ local function place(slot, h, units, live)
             logLine(("slot %d %s refused: %s"):format(slot, h.id, msgd))
             return false, msgd
         end
-        blacklist[c.key] = os.clock() + 120
+        block(c, h.id, msgd)
         if msgd then
             counts.refused_pos += 1
             logLine(("refused slot %d %s at (%.1f, %.1f, %.1f): %s%s"):format(slot, c.cls, c.pos.X, c.pos.Y, c.pos.Z, msgd, tag))
@@ -1414,7 +1446,7 @@ local function place(slot, h, units, live)
         end
         task.wait(0.1)
     end
-    if tries > 0 then break end
+    if tries >= 6 then break end
     end
     return false, ("no spot (%d candidates, %d checked, %d tried)"):format(#list, checked, tries)
 end
@@ -1692,7 +1724,9 @@ local function macroOwns()
     if Hub.Macro.held and Hub.Macro.held() then return false end -- Macro tab > Auto Play After Losses
     return Hub.Macro.resolve(level) ~= nil
 end
-function AutoPlay.fusing() return looping and cfg.enable and cfg.fuse and not macroOwns() end -- src/abilities.lua: Auto Play casts the fusion itself
+local function on() return cfg.enable or (Hub.Stadium ~= nil and Hub.Stadium.piloting()) end -- the Stadium tab can run it with the main switch off
+function AutoPlay.running() return on() and not macroOwns() end -- Auto Play places units in this match (src/phoenix.lua)
+function AutoPlay.fusing() return looping and cfg.fuse and AutoPlay.running() end -- src/abilities.lua: Auto Play casts the fusion itself
 function AutoPlay.macroOwns() return macroOwns() end -- read by Phoenix: it sells only when Auto Play will place him again
 
 ------------------------------------------------------------------ logging, snapshot, plan preview
@@ -1808,11 +1842,11 @@ local function planSpots(units)
         for k = (count[e.h.uuid] or 0) + 1, cap do
             copyNo = k - 1
             local pl = placedList(units, virtual)
-            local center, around, picked = centerFor(e.slot, e.h, pl)
+            local center, picked = centerFor(e.slot, e.h, pl)
             if not center then break end
             local found
             for _, boost in BOOSTS do
-                local ranked = rank(e.slot, e.h, pl, center, around, boost, picked)
+                local ranked = rank(e.slot, e.h, pl, center, boost, picked)
                 for i = 1, math.min(#ranked, 300) do
                     if spotFree(ranked[i], e.h, pl) then found = ranked[i] break end
                 end
@@ -1927,7 +1961,6 @@ end
 
 ------------------------------------------------------------------ main loop
 local runId = 0
-function AutoPlay.stop() runId += 1 status("stopped") end
 
 -- Enemy trail: ground enemies far from every lane sample mean the lane data misses part of their route.
 local trail, trailSeen, trailOff = {}, 0, 0
@@ -1968,11 +2001,8 @@ local function doUpgrade(up)
     return ok
 end
 
-AutoPlay.sampleEnemies = sampleEnemies
-function AutoPlay.stats() return counts, { seen = trailSeen, off = trailOff } end
 local notified = false
 local START_HOLD = 1.5 -- seconds after the match starts before Auto Play places anything (see the glitch note in start)
-local function on() return cfg.enable or (Hub.Stadium ~= nil and Hub.Stadium.piloting()) end -- the Stadium tab can run it with the main switch off
 
 -- Asked by the Sacrifice rule before it buys an upgrade: true = Auto Play runs this match and the team still comes first.
 function AutoPlay.sacWait()
@@ -1984,19 +2014,23 @@ function AutoPlay.start()
     looping = true
     local function live() return alive() and on() and runId == myId end
     task.spawn(function()
-        for _ = 1, 40 do
+        local tries = 0
+        while live() do
             local ok, r = pcall(hotbar)
             if ok and next(r) then hb = r break end
-            if not live() then return end
+            tries += 1
+            if tries == 40 then Core.log("ERROR autoplay hotbar unreadable, still trying", ok and "empty" or r) end
             status("waiting for hotbar")
-            task.wait(1)
+            task.wait(tries < 40 and 1 or 5)
         end
-        if not hb then Core.log("ERROR autoplay hotbar unreadable") status("hotbar unreadable") return end
+        if not live() then
+            if runId == myId then looping = false end
+            return
+        end
         ensureReady()
         pcall(snapshot)
         soarSeen = false
         logLine(("start %s | %d lanes | cost scale %.2f"):format(stageKey(), #lanes, Game.spawnScale()))
-        local owed = false -- Upgrade and Place: one upgrade is due after a placement
         local lastProgress, lastTrail, lastExplain, lastPrio = os.clock(), 0, 0, 0
         local fullAt = nil
         -- Game glitch (user, 2026-11-20): a unit placed in the first moments of the match (mostly Bulma) takes its money and never appears. Nothing is placed
@@ -2010,6 +2044,7 @@ function AutoPlay.start()
                 if not wasStarted then
                     for _, t in { learnedCap, slotBlock, noSpot, blacklist } do table.clear(t) end
                     fullAt = nil
+                    t0 = os.clock()
                     level = Game.loader().LevelData or level -- Next Story and tower floors restart in place with another level
                     totalWaves = wavesOf(level)
                     clearTerrainCache()
@@ -2035,6 +2070,7 @@ function AutoPlay.start()
                 local sig = StadiumPlay.arenaSig()
                 if #lanes == 0 or sig ~= laneSig then lanes, laneSig = loadLanes(), sig end
                 local units = myUnits()
+                freeSpots(units)
                 pcall(scanSoar)
                 tryFuse(units)
                 local money = LP._stats.resource.Value
@@ -2047,20 +2083,10 @@ function AutoPlay.start()
                 if hold then status(hold) lastProgress = os.clock() task.wait(1) return end
                 local want, why = choose(list, money, rate, #units == 0)
                 local up = upOn() and pickUpgrade(upgradeList(units), money, rate)
-                if owed then
-                    owed = false
-                    if up and money >= up.cost then
-                        status(("upgrade slot %d"):format(up.slot))
-                        doUpgrade(up)
-                        lastProgress = os.clock()
-                        return
-                    end
-                end
                 if want then
                     local placed, reason = place(want.slot, want.h, units, live)
                     if placed then
                         noSpot[want.slot] = nil
-                        owed = cfg.upgrade_place and upOn()
                         lastProgress = os.clock()
                         status(("placed slot %d %s%s"):format(want.slot, want.h.def.name or want.h.id, why and (" (" .. why .. ")") or ""))
                     else
@@ -2115,15 +2141,15 @@ function AutoPlay.start()
 end
 function AutoPlay.ensureRunning() if not looping and on() then AutoPlay.start() end end -- src/stadium.lua
 
--- One stats line per match for tuning (Data/autoplay_runs.log).
+-- One stats line per match for tuning (Data/autoplay_runs_<month>.log).
 table.insert(Hub.connections, game.ReplicatedStorage:WaitForChild("endpoints"):WaitForChild("server_to_client"):WaitForChild("game_finished").OnClientEvent:Connect(function(data)
-    if not cfg.enable or counts.placed + counts.upgrades == 0 then return end
+    if counts.placed + counts.upgrades == 0 then return end -- Auto Play did not play this one
     local line = HttpService:JSONEncode({
-        t = os.date("%Y-%m-%d %H:%M:%S"), stage = stageKey(), map = mapKey(), victory = data and data.victory, wave = workspace._wave_num.Value,
+        user = LP.Name, t = os.date("%Y-%m-%d %H:%M:%S"), stage = stageKey(), map = mapKey(), victory = data and data.victory, wave = workspace._wave_num.Value,
         seconds = math.floor(os.clock() - t0), counts = counts, trail = { seen = trailSeen, off = trailOff },
         cfg = { distance = cfg.distance, ground = cfg.ground, hill = cfg.hill, method = cfg.method, opening = cfg.opening, upgrade = cfg.upgrade },
     }) .. "\n"
-    local path = Core.paths.data .. "/autoplay_runs.log"
+    local path = ("%s/autoplay_runs_%s.log"):format(Core.paths.data, os.date("%Y-%m"))
     pcall(function() if isfile(path) then appendfile(path, line) else writefile(path, line) end end)
     for k in counts do counts[k] = 0 end -- a seamless replay keeps the hub loaded: the next line starts from zero
     t0, trailSeen, trailOff = os.clock(), 0, 0

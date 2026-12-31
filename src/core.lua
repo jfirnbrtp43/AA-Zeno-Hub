@@ -19,8 +19,8 @@ for _, p in { ROOT, ROOT .. "/Macro", Core.paths.macro, ROOT .. "/Config", Core.
 end
 
 -- Log: one file per account per day (several accounts can run at once).
-local logFile = ("%s/%s_%s.log"):format(Core.paths.logs, user, os.date("%Y-%m-%d"))
 function Core.log(...)
+    local logFile = ("%s/%s_%s.log"):format(Core.paths.logs, user, os.date("%Y-%m-%d")) -- per line: a replay session runs past midnight
     local parts = table.pack(...)
     for i = 1, parts.n do parts[i] = tostring(parts[i]) end
     local line = ("[%s] [%s] %s\n"):format(os.date("%H:%M:%S"), Hub.mode, table.concat(parts, " ", 1, parts.n))
@@ -70,6 +70,18 @@ function Core.emit(name, ...)
         local ok, err = pcall(fn, ...)
         if not ok then Core.log("ERROR event", name, err) end
     end
+end
+
+-- Text for numbers and ids, shared by the webhook, the report and the Info tab.
+function Core.commas(n)
+    return (tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^(%-?),", "%1"))
+end
+function Core.short(n) -- 20.5M / 56.0K
+    if type(n) ~= "number" then return tostring(n or "-") end
+    if n >= 1e9 then return ("%.1fB"):format(n / 1e9) end
+    if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
+    if n >= 1e4 then return ("%.1fK"):format(n / 1e3) end
+    return tostring(math.floor(n + 0.5))
 end
 
 -- Keys of a set ({name = true}) as a list: multi-select dropdowns store sets but take a list as Default.

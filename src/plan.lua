@@ -119,7 +119,6 @@ function Plan.headline()
         if not job and (event == "summer" or event == "halloween") then return "Waiting for " .. waits, { { tab = sentence(event) } } end
         return "Waiting for " .. (job and job[1] or tostring(waits)), job and job[2] and { { tab = job[2], box = job[3] } } or nil
     end
-    if Hub.Takedown and Hub.Takedown.busy then return "Takedown Farm is getting ready", { { tab = "Joiner", box = "Takedown Farm" } } end
     if Hub.Party and Hub.Party.following() then return "Following the host", { { tab = "Joiner", box = "Party Farming" } } end
     if #queue == 0 then return "Nothing to join, switch a mode on" end
     local now = tostring((call("status") or {}).now)

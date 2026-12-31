@@ -380,12 +380,20 @@ box:AddButton({ Text = "Refresh Map List", Tooltip = "Picks up maps saved since 
     paintStatus()
 end })
 
-if startId then select(startId) elseif labels[1] then ui.drop:SetValue(labels[1]) else build() end
-
--- The hotbar changes with the team: repaint the buttons and spots when the six unit ids differ.
+-- The first map is drawn when the tab is first seen: reading a snapshot and thousands of frames, on every teleport, for a closed window.
+-- After that: the hotbar changes with the team, so repaint the buttons and spots when the six unit ids differ.
 task.spawn(function()
-    local shown
+    local shown, opened
     while Hub == getgenv().ZenoHub and not lib.Unloaded do
+        if not opened then
+            if not (lib:IsShown() and Tabs.AutoPlay.Frame.Visible) then task.wait(0.5) continue end
+            opened = true
+            local ok, err = pcall(function()
+                if map then return end -- picked already
+                if startId then select(startId) elseif labels[1] then ui.drop:SetValue(labels[1]) else build() end
+            end)
+            if not ok then Core.log("ERROR mappicker map:", err) end
+        end
         local ids = {}
         for i = 1, 6 do ids[i] = unitOf(i) or "-" end
         local sig = table.concat(ids, ",")

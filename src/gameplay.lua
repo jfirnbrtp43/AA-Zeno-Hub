@@ -410,7 +410,7 @@ local function check()
     end
 end
 -- Auto Modifier: show_roguelike_options carries the options ({[slot] = {title, effects}}); the game's own
--- Confirm button sends select_roguelike_option(slot). Every offer is logged for checking the format.
+-- Confirm button sends select_roguelike_option(slot). Dev builds log every offer for checking the format.
 local picked = {} -- card -> picks this run
 -- A seamless replay keeps the hub loaded, so "this run" has to end with the match (the caps turned into permanent blocks after a few replays).
 table.insert(Hub.connections, { Disconnect = Core.on("game_finished", function() table.clear(picked) end) })
@@ -431,11 +431,15 @@ table.insert(Hub.connections, game:GetService("ReplicatedStorage").endpoints.ser
     end
     local titles = {}
     for slot, v in options or {} do titles[tostring(slot)] = cardOf(v.title) end
-    local logPath = Core.paths.data .. "/roguelike_offers.log"
-    local effects = {}
-    for slot, v in options or {} do effects[tostring(slot)] = v.effects end -- Summer Medium preset reads the health amount from here (format unverified)
-    local line = game:GetService("HttpService"):JSONEncode({ wave = waveVal.Value, n = args.n, titles = titles, effects = effects }) .. "\n"
-    pcall(function() if isfile(logPath) then appendfile(logPath, line) else writefile(logPath, line) end end) -- appendfile fails on a missing file
+    if Hub.dev then -- nothing reads this file, it is for us
+        local logPath = Core.paths.data .. "/roguelike_offers.log"
+        local effects = {}
+        for slot, v in options or {} do effects[tostring(slot)] = v.effects end
+        pcall(function()
+            local line = game:GetService("HttpService"):JSONEncode({ wave = waveVal.Value, n = args.n, titles = titles, effects = effects }) .. "\n"
+            if isfile(logPath) then appendfile(logPath, line) else writefile(logPath, line) end -- appendfile fails on a missing file
+        end)
+    end
     -- Card texts (title, description, as the game's own card UI shows them) for ranking the weather cards from data: once per title, Data/roguelike_cards.jsonl.
     task.spawn(function()
         task.wait(0.8)

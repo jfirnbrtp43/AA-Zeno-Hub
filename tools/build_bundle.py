@@ -28,6 +28,9 @@ for f in sorted(os.listdir("src")):
 bundled = "{\n" + ",\n".join(mods) + "\n}"
 
 rev = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+dirty = subprocess.check_output(["git", "status", "--porcelain", "loader.lua", "src", "tools/key_prompt.lua"], text=True).strip()
+if dirty:
+    rev += "+dirty"
 assert loader.count('local version = ""') == 1, "loader.lua lost its version line"
 loader = loader.replace('local version = ""', f'local version = "{rev}"')
 out = loader.replace("local BUNDLED = nil", "local BUNDLED = " + bundled, 1)
@@ -38,7 +41,6 @@ names = {f[:-4] for f in os.listdir("src") if f.endswith(".lua")}
 used = set(re.findall(r'Hub\.require\("([^"]+)"\)', loader + "".join(open(os.path.join("src", f), encoding="utf-8").read() for f in os.listdir("src") if f.endswith(".lua"))))
 assert used <= names, f"modules required but missing from src/: {used - names}"
 
-dirty = subprocess.check_output(["git", "status", "--porcelain", "loader.lua", "src"], text=True).strip()
 os.makedirs("dist", exist_ok=True)
 path = os.path.join("dist", "ZenoHub.luarmor.lua")
 prompt = open(os.path.join("tools", "key_prompt.lua"), encoding="utf-8").read().replace("__KEY_LINK__", args.key_link).replace("__SCRIPT_ID__", sid)
@@ -46,6 +48,8 @@ open(path, "w", encoding="utf-8", newline="\n").write(f"-- Zeno Hub {rev}\n" + p
 # Test copy for any Roblox game (no Anime Adventures needed): shows the window, prints the result. LRM_INIT_SCRIPT only exists inside Luarmor, so it is stubbed here.
 open(os.path.join("dist", "key_prompt_test.lua"), "w", encoding="utf-8", newline="\n").write(
     "LRM_INIT_SCRIPT = function(f) f() end\n" + prompt + '\nprint("script_key now:", tostring(script_key))\n')
+# The start line is only a string inside the bundle, so the bundle's compile check cannot see a broken one: release.ps1 compiles this copy.
+open(os.path.join("dist", "boot_test.lua"), "w", encoding="utf-8", newline="\n").write('script_key="x"; ' + (args.boot or "") + "\n")
 print("script id:", sid, "| key link:", args.key_link)
 print(f"{path}: {len(mods)} modules, {os.path.getsize(path) // 1024} KB" + (" (UNCOMMITTED changes included)" if dirty else ""))
 if not args.boot:

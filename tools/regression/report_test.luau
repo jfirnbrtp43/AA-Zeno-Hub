@@ -7,8 +7,7 @@ local function cut(path, from, to)
 end
 local function run(code, globals) return luau.load(code, { environment = globals })() end
 
-local Session = {}
-local gainsOf = run(cut("src/session.lua", "local function gainsOf", "local function unitName") .. "\nreturn gainsOf", {})
+local gainsOf = run(cut("src/session.lua", "local function gainsOf", "Session.gainsOf") .. "\nreturn gainsOf", {})
 local g = gainsOf({ gems = 5, gold = 0, resources = { SummerPearls = 10 }, new_items = { { item_id = "a", amount = 2 }, { item_id = "b" } }, item_reward = { a = 7 } })
 assert(g.gems == 5 and g.gold == nil and g.SummerPearls == 10 and g.a == 7 and g.b == 1, "item_reward wins over new_items, zero is left out")
 

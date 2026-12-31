@@ -47,7 +47,7 @@ local SPEC = {
     },
     Stadium = {
         left = { "Stadium Auto Play", "In the Match", "Survival Walls", "NPC Challenges" },
-        right = { "Auto Play Settings", "Team", "Stadium Shop", "Place Order", "Upgrade Order", "Stadium Shop Buy Order" },
+        right = { "Auto Play Settings", "Team", "Unit Limits", "Stadium Shop", "Place Order", "Upgrade Order", "Stadium Shop Buy Order" },
         height = { ["Place Order"] = 260, ["Upgrade Order"] = 260, ["Stadium Shop Buy Order"] = 260 },
     },
     Macro = {

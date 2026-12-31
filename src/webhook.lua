@@ -46,10 +46,11 @@ function Webhook.send(payload)
 end
 
 -- Ping the configured Discord id once per unit (uuid) when its takedowns reach the evolve requirement.
+local evolveNext = {} -- uuid -> os.clock() of the next try: the Info loop asks every 3 s
 function Webhook.evolveReady(uuid, name, total, need)
     if not cfg.evolve or cfg.evolve_sent[uuid] or not (cfg.discord_id or ""):match("^%d+$") then return end
-    cfg.evolve_sent[uuid] = true
-    Core.save_config()
+    if os.clock() < (evolveNext[uuid] or 0) then return end
+    evolveNext[uuid] = os.clock() + 600
     task.spawn(function()
         local ok, code = Webhook.send({
             username = "Zeno Hub",
@@ -58,7 +59,10 @@ function Webhook.evolveReady(uuid, name, total, need)
             embeds = { { title = name .. " is ready to evolve", description = ("%d / %d takedowns"):format(total, need), color = 0xF1C40F,
                 footer = { text = game:GetService("Players").LocalPlayer.Name } } },
         })
-        if not ok then cfg.evolve_sent[uuid] = nil end -- try again next refresh
+        if ok then -- saved only now: a teleport during the send must not lose the ping
+            cfg.evolve_sent[uuid] = true
+            Core.save_config()
+        end
         Core.log("webhook: evolve ready", name, ok and "sent" or "failed", tostring(code))
     end)
 end
@@ -74,45 +78,15 @@ local function duration(s)
     return ("%d:%02d"):format(s // 60, s % 60)
 end
 
--- Large numbers as 20.5M / 3.2K (damage reaches eight digits).
-local function short(v)
-    if type(v) ~= "number" then return tostring(v or "-") end
-    for _, u in { { 1e9, "B" }, { 1e6, "M" }, { 1e4, "K" } } do
-        if math.abs(v) >= u[1] then return ("%.1f%s"):format(v / u[1], u[2]) end
-    end
-    return num(v)
-end
-
--- Proper names for ids, from the game's own data; unknown ids are made readable (star_remnant -> Star Remnant).
-local Game = Hub.Game
-local cache = {}
-local function data(name)
-    if cache[name] == nil then
-        local ok, d = pcall(Game.data, name)
-        cache[name] = ok and type(d) == "table" and d or false
-    end
-    return cache[name] or {}
-end
-local CURRENCY = { gems = "Gems", gold = "Gold", units = "Units", GemsLegacy = "Legacy Gems", AprilCoins = "April Coins", HalloweenCandies = "Halloween Candies" } -- not in the Items data
-local function readable(id)
-    id = tostring(id):gsub("^_+", ""):gsub("__.*$", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
-    return (id:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
-end
-local function itemName(id)
-    id = tostring(id)
-    local d = not CURRENCY[id] and data("Items")[id]
-    return CURRENCY[id] or (d and d.name) or readable(id)
-end
-local function unitName(id)
-    local d = data("Units")[tostring(id)]
-    return d and d.name or readable(id)
-end
+local Game, RunLog = Hub.Game, Hub.RunLog
+local commas, short = Core.commas, Core.short
+local data, readable, itemName, unitName = RunLog.data, RunLog.readable, RunLog.itemName, RunLog.unitName
 local STAGE = { story = "Story", raid = "Raid", challenge = "Challenge", infinite = "Infinite", legend = "Legend" }
 
 -- Remnant totals (user, 2026-10-26): "(Total: N)" next to what a match or chest run gave. The lobby reads the real count
 -- from the profile (profile_data.inventory.normal_items); a match has no profile, so the last lobby reading is kept in
 -- Data/totals_<user>.json and each match's drops are added to it. Unknown total = no suffix, never a guess.
-local TRACK = { star_remnant = true, star_remnant_limited = true, SummerPearls = true, HalloweenCandies = true, gems = true, gold = true, xp = true, trait = true, swordsmith_dawn_coin = true, swordsmith_scarlet_ore = true }
+local TRACK = { star_remnant = true, star_remnant_limited = true, SummerPearls = true, HalloweenCandies = true, gems = true, gold = true, xp = true, trait = true, swordsmith_dawn_coin = true, swordsmith_scarlet_ore = true, arena_ticket = true }
 -- Misty Village currencies (update 21.5): listed under Rewards with the amount of the whole match (game_finished.item_reward, read live 2026-11-22: a Day win gave
 -- item_reward = { dawn coin 56, scarlet ore 66 } while new_items only held the 20-coin win bonus), so they are left out of the Drops list and counted from item_reward.
 local GAINED = { "swordsmith_scarlet_ore", "swordsmith_dawn_coin", "arena_ticket" }
@@ -121,9 +95,10 @@ local RESOURCE = { SummerPearls = true, HalloweenCandies = true } -- kept in pro
 local TOP = { gems = "gem_amount", gold = "gold_amount", xp = "player_xp", trait = "trait_reroll_tokens" } -- profile_data top-level fields (seen live 2026-11-10)
 local totalsFile = Core.paths.data .. "/totals_" .. game:GetService("Players").LocalPlayer.Name .. ".json"
 local totals = {}
+local readIn -- JobId of the server the profile was last read in
 do
     local ok, d = pcall(function() return HttpService:JSONDecode(readfile(totalsFile)) end)
-    if ok and type(d) == "table" then for id in TRACK do if type(d[id]) == "number" then totals[id] = d[id] end end end
+    if ok and type(d) == "table" then for id in TRACK do if type(d[id]) == "number" then totals[id] = d[id] end end readIn = d.server end
 end
 -- Live counters (LocalPlayer._stats._resource<Id>, e.g. _resourceHalloweenCandies, seen live 2026-12-14): right in a match too, where the profile copy
 -- is the one from when the match server loaded (it showed 8,089 Halloween Candies while the counter said 18,812 after hours of replays).
@@ -132,20 +107,20 @@ local function liveResource(id)
     local v = RESOURCE[id] and st and st:FindFirstChild("_resource" .. id)
     return v and tonumber(v.Value) or nil
 end
-local function saveTotals() pcall(writefile, totalsFile, HttpService:JSONEncode(totals)) end
--- The lobby profile; in a match the unit service holds the same profile_data (seen live 2026-11-02).
-local function profileData()
-    local pd = Game.profile()
-    if pd then return pd end
-    local ok, svc = pcall(Game.loader().load_client_service, script, "UnitServiceClient")
-    return ok and svc and svc.session and svc.session.profile_data or nil
+local function saveTotals()
+    local out = table.clone(totals)
+    out.server = readIn
+    pcall(writefile, totalsFile, HttpService:JSONEncode(out))
 end
 local function readProfileTotals()
-    local pd = profileData()
+    -- a match's profile is the copy from when its server loaded: read again after a hub reload it would undo the gains counted since
+    if readIn == game.JobId and not Game.profile() then return true end
+    local pd = RunLog.profile()
     local items = pd and pd.inventory and pd.inventory.normal_items
     local res = pd and pd.resources
     if type(items) ~= "table" and type(res) ~= "table" then return false end
-    local changed = false
+    local changed = readIn ~= game.JobId
+    readIn = game.JobId
     for id in TRACK do
         local src = TOP[id] and pd or RESOURCE[id] and res or items
         if type(src) ~= "table" then continue end
@@ -159,7 +134,8 @@ end
 local function addGain(id, n)
     if TRACK[id] and totals[id] and tonumber(n) then totals[id] += tonumber(n) saveTotals() end
 end
-local function commas(n) return (tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")) end
+-- Running total for the Info tab; nil where the lobby profile is live, or for an id that is not counted.
+function Webhook.total(id) return not Game.profile() and totals[id] or nil end
 local function totalOf(id) return TRACK[id] and totals[id] and (" · %s total"):format(commas(totals[id])) or "" end
 
 -- Custom emoji for currencies: cfg.emoji["gems"] = "<:zh_gems:123...>" (pasted from Discord, see the Webhook tab).

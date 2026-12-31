@@ -189,7 +189,7 @@ local function draw(list, d)
         if ra ~= rb then return ra < rb end
         return d.gains[a] > d.gains[b]
     end)
-    for i = 1, math.min(#ids, 8 - #tiles) do table.insert(tiles, { "+" .. Hub.Session.short(d.gains[ids[i]]), Hub.Session.label(ids[i]) }) end
+    for i = 1, math.min(#ids, 8 - #tiles) do table.insert(tiles, { "+" .. Core.short(d.gains[ids[i]]), Hub.Session.label(ids[i]) }) end
     local grid = make("Frame", { LayoutOrder = nextOrder(), BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, math.ceil(#tiles / 4) * 62 - 6) }, list)
     make("UIGridLayout", { CellSize = UDim2.new(0.25, -5, 0, 56), CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
     for i, t in tiles do
@@ -199,7 +199,7 @@ local function draw(list, d)
     end
     if #d.units > 0 then
         local names = {}
-        for _, id in d.units do table.insert(names, Hub.Session.unitName(id)) end
+        for _, id in d.units do table.insert(names, Hub.RunLog.unitName(id)) end
         text(card(list, nextOrder(), 30, Color3.fromRGB(108, 60, 200)), { Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Text = "New units: " .. table.concat(names, ", "), TextSize = 14 })
     end
 
@@ -246,10 +246,13 @@ local function draw(list, d)
     end
 end
 
+local shown -- the matches on the page
 -- period: st (still running, closing the page ends it) or an ended one (st.last).
-local function open(period)
+-- rec: the match that just ended, added to an open page without reading the whole run log again.
+local function open(period, rec)
     local to = period.to or os.time()
-    local d = Report.build(runsBetween(period.since, to), period, to, Hub.Session.gainsOf)
+    if rec and shown then table.insert(shown, rec) else shown = runsBetween(period.since, to) end
+    local d = Report.build(shown, period, to, Hub.Session.gainsOf)
     local day = os.date("%x", period.since) == os.date("%x") and "" or os.date("%a ", period.since)
     opening = true -- replacing our own page is not closing it
     lib:ShowPage(period.to and "Last report" or "While you were away", ("%s, since %s%s"):format(span(d.length), day, os.date("%H:%M", period.since)), function(list) draw(list, d) end, function()
@@ -259,6 +262,10 @@ local function open(period)
     end)
     opening = false
     isOpen = not period.to
+end
+local function show(rec)
+    local ok, err = pcall(open, st, rec)
+    if not ok then opening = false Core.log("ERROR report", err) end
 end
 
 local box = plan.Groupboxes.Plan
@@ -284,11 +291,8 @@ end))
 
 task.spawn(function()
     task.wait(2) -- the window slides in first
-    if alive() and due() then
-        local ok, err = pcall(open, st)
-        if not ok then opening = false Core.log("ERROR report", err) end
-    end
+    if alive() and due() then show() end
 end)
-table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function() if isOpen then pcall(open, st) end end) })
+table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function(rec) if isOpen then show(rec) end end) })
 
 return Report

@@ -68,10 +68,10 @@ function Cycle.mark(mode)
 end
 
 local stalledSince, lastWhy
--- Joiner, after a try for the current step: started or why it could not (a step that cannot start for SKIP_AFTER seconds is skipped).
-function Cycle.report(started, why)
-    if not started and why ~= lastWhy then lastWhy = why log("step waits:", tostring(why or "no plan")) end
-    if started or why == "no free pad" then stalledSince = nil return end
+-- Joiner, after a try for the current step: "joined" / "failed" / "skip" and why (a step that does not get going for SKIP_AFTER seconds is skipped).
+function Cycle.report(result, why)
+    if result ~= "joined" and why ~= lastWhy then lastWhy = why log("step waits:", tostring(why or "no plan")) end
+    if result == "joined" or why == "no free pad" then stalledSince = nil return end
     stalledSince = stalledSince or os.clock()
     if os.clock() - stalledSince >= SKIP_AFTER then
         stalledSince = nil

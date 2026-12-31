@@ -124,13 +124,18 @@ function Party.fill(limit)
     return false
 end
 
--- Host Mode: the joiner calls this before it opens a pad, so the members are in the party (and get pulled onto the pad). Instant when they already are.
--- It also waits (up to 40 s) for the listed player to be in this lobby: the other account loads a few seconds later, and the host used to open the portal alone (20:51).
+-- Host Mode: waits (up to 40 s) for the listed players to be in this lobby: the other account loads a few seconds later, and the host used to start alone.
+function Party.arrive()
+    if not cfg.host or Party.absent() == 0 then return end
+    local t = os.clock()
+    while alive() and cfg.host and Party.absent() > 0 and os.clock() - t < 40 do task.wait(1) end
+    if Party.absent() > 0 then Core.log("party: listed player not in the lobby after 40 s, going without") end
+end
+
+-- Host Mode: the joiner calls this before it opens a portal, so the members are in the party (and get pulled onto the pad). Instant when they already are.
 function Party.prepare()
     if not cfg.host then return end
-    local t = os.clock()
-    while alive() and Party.absent() > 0 and os.clock() - t < 40 do task.wait(1) end
-    if Party.absent() > 0 then Core.log("party: listed player not in the lobby after 40 s, going without") end
+    Party.arrive()
     Party.fill(cfg.wait)
 end
 
@@ -179,6 +184,7 @@ end
 -- Pending from the start when a server option is on, so a joiner cannot slip in before the first check.
 local srvPending, srvTried, srvFails, srvLast = ((cfg.server_join and cfg.server_id ~= "") or cfg.server_make) and "server check" or nil, -99, 0, ""
 local srvOwn = 0
+local arenaSeen = false
 local function hubState()
     local ok, res = pcall(Game.invoke, "hub_get_state")
     if ok and type(res) == "table" then return res end
@@ -190,7 +196,15 @@ local function srvCall(name, ...)
     Core.log("server:", name, ok, tostring(ret))
 end
 local function serverStep()
-    local st = hubState()
+    local st
+    if Game.loader().IsArenaLobby then -- not a lobby to leave for the server: Stadium would come right back here, over and over
+        srvPending = nil
+        if arenaSeen then return end
+        arenaSeen, st = true, hubState()
+        local cur = st and st.current
+        return Core.log("server: not from the Stadium lobby; current here:", cur and tostring(cur.type) or "-", cur and cur.id and "with an ID" or "no ID")
+    end
+    st = hubState()
     srvPending = nil
     if not st then return end
     local want = cfg.server_id:match("^%s*(.-)%s*$")

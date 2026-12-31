@@ -9,6 +9,39 @@ local dir = Core.paths.data .. "/runs"
 if not isfolder(dir) then makefolder(dir) end
 RunLog.file = ("%s/%s.jsonl"):format(dir, user)
 
+-- The account's profile: the lobby service, in a match the unit service (a copy from when the server loaded).
+function RunLog.profile()
+    local ok, pd = pcall(Game.profile)
+    if ok and pd then return pd end
+    local ok2, svc = pcall(function() return Game.loader().load_client_service(script, "UnitServiceClient") end)
+    return ok2 and svc and svc.session and svc.session.profile_data or nil
+end
+
+-- Proper names for ids, from the game's own data; unknown ids are made readable (star_remnant -> Star Remnant).
+local cache = {}
+local function data(name)
+    if cache[name] == nil then
+        local ok, d = pcall(Game.data, name)
+        cache[name] = ok and type(d) == "table" and d or false
+    end
+    return cache[name] or {}
+end
+local CURRENCY = { gems = "Gems", gold = "Gold", units = "Units", GemsLegacy = "Legacy Gems", AprilCoins = "April Coins", HalloweenCandies = "Halloween Candies" } -- not in the Items data
+local function readable(id)
+    id = tostring(id):gsub("^_+", ""):gsub("__.*$", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
+    return (id:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
+end
+local function itemName(id)
+    id = tostring(id)
+    local d = not CURRENCY[id] and data("Items")[id]
+    return CURRENCY[id] or (d and d.name) or readable(id)
+end
+local function unitName(id)
+    local d = data("Units")[tostring(id)]
+    return d and d.name or readable(id)
+end
+RunLog.data, RunLog.readable, RunLog.itemName, RunLog.unitName = data, readable, itemName, unitName
+
 -- Drop payload shapes are not verified; keep them as sent, minus anything JSON cannot hold (Instances, functions).
 local function plain(v, depth)
     local t = type(v)

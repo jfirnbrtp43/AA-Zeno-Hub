@@ -1,8 +1,8 @@
--- Native UI (2026-12-03): the hub window drawn from the game's own Settings window (PlayerGui.settings_new) instead of Obsidian.
+-- Native UI (2026-12-03): the hub window drawn from the game's own Settings window (PlayerGui.settings_new).
 -- It implements the part of Obsidian's API the modules use (Window:AddTab, Groupboxes / Tabboxes, Toggle, Slider, Dropdown, Input, Button, Label,
--- Divider, KeyPicker, AddUIPassthrough, Library:Notify ...) so no module changes. ui.lua falls back to Obsidian when this errors.
+-- Divider, KeyPicker, AddUIPassthrough, Library:Notify ...). When this file errors loader.lua runs the hub without a window.
 -- Looks come from the clones: Outer (frame, title bar, close button), Configuration.ToggleSetting / SliderSetting / ExtraSetting (rows), and the
--- HUD's own left button column (launcher). UNVERIFIED on other places than the lobby; the game rebuilds its UI on some places, hence the watchers.
+-- HUD's own left button column (launcher). The game rebuilds its HUD on some places, hence the watcher.
 local Hub = ...
 local Core = Hub.Core
 local env = getgenv()
@@ -12,17 +12,18 @@ local PG = LP:WaitForChild("PlayerGui")
 
 local function alive() return env.ZenoHub == Hub end
 
--- The game's Settings window is the source of every piece; it exists a moment after the place loads.
-local SN
--- 30 s, not 10: a dungeon room (place 14229839966) had no settings_new for over 10 s after the load (log 2026-12-03 20:35, "using Obsidian"), and the fallback lasts the whole visit.
-for _ = 1, 120 do
-    SN = PG:FindFirstChild("settings_new")
-    if SN and SN:FindFirstChild("Outer") and SN.Outer:FindFirstChild("Inner") then break end
+-- The game's Settings window is the source of every piece. Some places never make it (a dungeon room, 2026-12-24): plainParts below stands in. 25 s:
+-- in a match the window usually comes 10 to 14 s after the load, 23 s at most (logs 12-24 to 12-30).
+local T -- { outer, toggle, slider, extra }
+for _ = 1, 100 do
+    local ok, parts = pcall(function()
+        local outer = PG.settings_new.Outer
+        local rows = outer.Inner.SettingsList.Configuration
+        return { outer = outer, toggle = rows.ToggleSetting, slider = rows.SliderSetting, extra = rows.ExtraSetting }
+    end)
+    if ok then T = parts break end
     task.wait(0.25)
 end
-assert(SN and SN:FindFirstChild("Outer"), "native_ui: settings_new not found")
-local CFG = SN.Outer.Inner.SettingsList.Configuration
-local T = { toggle = CFG.ToggleSetting, slider = CFG.SliderSetting, extra = CFG.ExtraSetting }
 
 local FONT = Font.new("rbxasset://fonts/families/FredokaOne.json")
 local FONT_MED = Font.new("rbxasset://fonts/families/FredokaOne.json", Enum.FontWeight.Medium)
@@ -121,22 +122,54 @@ local function gradient(o, a, b, rot) return new("UIGradient", { Color = ColorSe
 -- The game's own spring (also used for the window slide); without it the buttons simply tween.
 local okS, Spring = pcall(function() return require(game:GetService("ReplicatedStorage").imported.SpringModule) end)
 if not okS then Spring = nil end
+local function stopSpring(us) if Spring then pcall(Spring.stop, us, "Scale") end end
+local function springTo(us, damping, speed, v)
+    if Spring then pcall(Spring.target, us, damping, speed, { Scale = v })
+    else TS:Create(us, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = v }):Play() end
+end
+local function tweenTo(us, v) stopSpring(us) TS:Create(us, TweenInfo.new(0.075, Enum.EasingStyle.Quad), { Scale = v }):Play() end
 -- Button bounce, copied from GUIService.setup_button_full: hover grows (0.075 s), press shrinks, release springs back to 1 with an overshoot.
 -- p: { big, small, damping } -- the game's list buttons use 1.02 / 0.95 / 0.8, normal buttons 1.05 / 0.85 / 0.45 (leave) and 0.3 (click).
 local function bounce(btn, p)
     p = p or {}
     local us = btn:FindFirstChildOfClass("UIScale") or new("UIScale", { Scale = 1 }, btn)
-    local function to(s) TS:Create(us, TweenInfo.new(0.075, Enum.EasingStyle.Quad), { Scale = s }):Play() end
-    local function back(d, f)
-        if Spring then pcall(Spring.target, us, d, f, { Scale = 1 }) else to(1) end
-    end
-    local function stop() if Spring then pcall(Spring.stop, us, "Scale") end end
-    btn.MouseEnter:Connect(function() stop() to(p.big or 1.05) end)
-    btn.MouseButton1Down:Connect(function() stop() us.Scale = 1 to(p.small or 0.85) end)
-    btn.MouseLeave:Connect(function() back(p.damping or 0.45, 3.8) end)
-    btn.MouseButton1Up:Connect(function() back(p.damping or 0.3, 5) end)
+    btn.MouseEnter:Connect(function() tweenTo(us, p.big or 1.05) end)
+    btn.MouseButton1Down:Connect(function() stopSpring(us) us.Scale = 1 tweenTo(us, p.small or 0.85) end)
+    btn.MouseLeave:Connect(function() springTo(us, p.damping or 0.45, 3.8, 1) end)
+    btn.MouseButton1Up:Connect(function() springTo(us, p.damping or 0.3, 5, 1) end)
 end
 local LIST = { big = 1.02, small = 0.95, damping = 0.8 }
+
+-- The same pieces drawn by hand, with the names the code below uses.
+local function plainParts()
+    local function row()
+        local r = new("Frame", { BorderSizePixel = 0 })
+        label(r, { Name = "Title" })
+        return r
+    end
+    local outer = new("Frame", { BackgroundColor3 = C.bg, BorderSizePixel = 0 })
+    corner(outer, 12) stroke(outer, C.pLine, 2)
+    local bar = new("Frame", { Name = "Title", BackgroundColor3 = C.p2, BorderSizePixel = 0, Size = UDim2.fromScale(1, 0.09) }, outer)
+    corner(bar, 12)
+    label(bar, { Name = "Title", Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -70, 1, 0), TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left })
+    corner(new("TextButton", { Name = "Close", Text = "X", TextSize = 18, FontFace = FONT, TextColor3 = C.text, BackgroundColor3 = C.risky, AutoButtonColor = false, BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(32, 32) }, bar), 8)
+    new("Frame", { Name = "Inner", BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.54), Size = UDim2.fromScale(0.97, 0.88) }, outer)
+    local toggle, slider, extra = row(), row(), row()
+    local pill = new("TextButton", { Name = "SettingButton", Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, toggle)
+    corner(pill, 11)
+    corner(new("ImageButton", { Name = "ImageButtonCircle", AutoButtonColor = false, BorderSizePixel = 0 }, pill), 8)
+    local track = new("Frame", { Name = "Bar", BackgroundColor3 = C.grey, BorderSizePixel = 0 }, new("Frame", { Name = "SliderBar", BackgroundTransparency = 1 }, slider))
+    corner(track, 4)
+    corner(new("Frame", { Name = "BarColor", BackgroundColor3 = C.on, BorderSizePixel = 0 }, track), 4)
+    corner(new("Frame", { Name = "UICircle", BackgroundColor3 = C.text, BorderSizePixel = 0, ZIndex = 2 }, track), 7)
+    new("TextButton", { Name = "SettingButton", Text = "", AutoButtonColor = false, BorderSizePixel = 0 }, extra)
+    return { outer = outer, toggle = toggle, slider = slider, extra = extra, plain = true }
+end
+if not T then
+    T = plainParts()
+    Core.log("ui: the game's settings window is missing, drawing a plain one")
+end
 
 -- ---- the window --------------------------------------------------------------------------------------------------------------------------------
 -- DisplayOrder 105: above AA's Minimap (99), GUIFX (100), MessageGui (101) so warnings/skulls don't draw over Zeno Hub, below NotificationWindows (1000).
@@ -144,7 +177,7 @@ local gui = new("ScreenGui", { Name = "ZenoWindow", DisplayOrder = 105, ResetOnS
 Library.ScreenGui = gui
 
 local SIZE = Vector2.new(880, 580)
-local shell = SN.Outer:Clone()
+local shell = T.outer:Clone()
 shell.Name = "Shell"
 strip(shell, { "UISizeConstraint", "UIAspectRatioConstraint" })
 shell.Size = UDim2.fromOffset(SIZE.X, SIZE.Y)
@@ -159,13 +192,16 @@ local close = shell.Title.Close
 bounce(close)
 
 -- Look (2026-12-04, user: "our current UI is boring ... take pieces from all the UI frames, mix it up, change colors, add glow"): the gold banner of the
--- game's Collection / Store windows in Zeno purple over the Settings body, a purple glow and border, outlined text. Any failure leaves the plain window.
+-- game's Collection / Store windows in Zeno purple over the Settings body, a purple glow and border, outlined text. A part that fails is logged and left out.
+local function part(name, fn)
+    local ok, err = pcall(fn)
+    if not ok then Core.log("ERROR ui part", name, err) end
+end
 local glowTpl = shell:FindFirstChild("EvolvedGlow")
-local glowHolder
-pcall(function()
-    -- glow: stacked rounded frames, each a little bigger and fainter (the game's halo image drew a hard line off the edge here)
-    local g = shell:FindFirstChild("EvolvedGlow")
-    if g then g.Visible = false end
+if glowTpl then glowTpl.Visible = false end
+local glowHolder, header -- header: the banner, once it is in place
+part("glow", function()
+    -- stacked rounded frames, each a little bigger and fainter (the game's halo image drew a hard line off the edge here)
     -- a child draws above its parent, so the layers live in a holder beside the shell (fitWindow keeps its size in step)
     glowHolder = new("Frame", { Name = "GlowHolder", BackgroundTransparency = 1, AnchorPoint = shell.AnchorPoint, Position = shell.Position, Size = shell.Size, ZIndex = 0 }, gui)
     for i, l in { { 34, 0.94 }, { 24, 0.88 }, { 15, 0.78 }, { 7, 0.62 } } do
@@ -173,13 +209,17 @@ pcall(function()
             Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.new(1, l[1] * 2, 1, l[1] * 2) }, glowHolder)
         corner(f, 12 + l[1])
     end
+end)
+part("border", function()
     local st = shell:FindFirstChildWhichIsA("UIStroke")
     if st then
         st.Color, st.StrokeSizingMode, st.Thickness = C.pLine, Enum.StrokeSizingMode.FixedSize, 2
         gradient(st, C.pLine, C.p2, 90)
     end
-    local grid = PG:WaitForChild("collection", 5):WaitForChild("grid", 5)
-    local banner = grid.Banner:Clone()
+end)
+part("banner", function()
+    local wait = T.plain and 0.1 or 5 -- a place without the settings window has been waited for already
+    local banner = assert(PG:WaitForChild("collection", wait), "no collection window"):WaitForChild("grid", wait).Banner:Clone()
     for _, d in banner:GetDescendants() do if d:IsA("LuaSourceContainer") then d:Destroy() end end
     strip(banner, { "SearchItem", "MoreFilters", "SortDropdown" })
     banner.Name, banner.ZIndex = "ZenoBanner", 0
@@ -203,85 +243,85 @@ pcall(function()
     local ht = banner:FindFirstChild("BannerDecoHT")
     local hg = ht and ht:FindFirstChildWhichIsA("UIGradient")
     if hg then hg.Color = ColorSequence.new(Color3.new(1, 1, 1)) end
+    banner.Parent = shell
+    shell.Title.Title.Visible = false
+    shell.Title.BackgroundTransparency = 1
+    -- the red X sits on the banner's right end; the body starts below the banner
+    close.Position = UDim2.new(1.0, 6, 0.5, -4)
+    inner.Position, inner.Size = UDim2.fromScale(0.5, 0.565), UDim2.fromScale(0.95, 0.85)
+    header = banner
+end)
+if header then part("status pill", function()
     -- Docked live status pill in the banner's right half (clean, never collides with title)
     local statPill = new("Frame", { Name = "StatusPill", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -68, 0.52, 0), Size = UDim2.fromOffset(300, 30),
-        BackgroundColor3 = Color3.fromRGB(10, 8, 16), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 4 }, banner)
+        BackgroundColor3 = Color3.fromRGB(10, 8, 16), BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 4 }, header)
     corner(statPill, 10) stroke(statPill, Color3.new(0, 0, 0), 2)
     local dot = new("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), Size = UDim2.fromOffset(9, 9), BackgroundColor3 = C.on, BorderSizePixel = 0, ZIndex = 5 }, statPill)
     corner(dot, 9) stroke(dot, Color3.new(0, 0, 0), 1.5)
     local statLbl = outline(label(statPill, { Name = "Text", Position = UDim2.fromOffset(25, 0), Size = UDim2.new(1, -32, 1, 0), Text = "Zeno Hub • " .. (Hub.mode == "lobby" and "Lobby" or "Match"),
         TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 5 }), 1.2)
+    local function drawPill()
+        if not gui.Enabled then return end -- the window is closed
+        pcall(function()
+            if Hub.mode == "lobby" then
+                local a = Hub.Game and Hub.Game.loader and Hub.Game.loader().IsArenaLobby
+                statLbl.Text = Hub.Plan and Hub.Plan.headline and Hub.Plan.headline() or (a and "Stadium Lobby" or "Main Lobby") .. "  •  Ready"
+            else
+                local w = workspace:FindFirstChild("_wave_num")
+                local wn = w and w.Value or 0
+                local a = workspace:FindFirstChild("_arena")
+                if a then
+                    local mv = tonumber(LP:GetAttribute("_arena_moves")) or 0
+                    statLbl.Text = ("Stadium  •  Wave %d  •  %d Moves"):format(wn, mv)
+                else
+                    statLbl.Text = ("In Match  •  Wave %d"):format(wn)
+                end
+            end
+        end)
+    end
+    gui:GetPropertyChangedSignal("Enabled"):Connect(drawPill)
     task.spawn(function()
         while alive() and not Library.Unloaded do
-            pcall(function()
-                if Hub.mode == "lobby" then
-                    local a = Hub.Game and Hub.Game.loader and Hub.Game.loader().IsArenaLobby
-                    statLbl.Text = Hub.Plan and Hub.Plan.headline and Hub.Plan.headline() or (a and "Stadium Lobby" or "Main Lobby") .. "  •  Ready"
-                else
-                    local w = workspace:FindFirstChild("_wave_num")
-                    local wn = w and w.Value or 0
-                    local a = workspace:FindFirstChild("_arena")
-                    if a then
-                        local mv = tonumber(LP:GetAttribute("_arena_moves")) or 0
-                        statLbl.Text = ("Stadium  •  Wave %d  •  %d Moves"):format(wn, mv)
-                    else
-                        statLbl.Text = ("In Match  •  Wave %d"):format(wn)
-                    end
-                end
-            end)
+            drawPill()
             task.wait(2)
         end
     end)
     -- a click on the pill opens the Plan tab, where the reason is explained
     local pillBtn = new("TextButton", { Name = "Open", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 6 }, statPill)
     pillBtn.MouseButton1Click:Connect(function() local p = Hub.UI and Hub.UI.Tabs.Plan if p then p:Show() end end)
-    banner.Parent = shell
-    shell.Title.Title.Visible = false
-    shell.Title.BackgroundTransparency = 1
-    -- the red X sits on the banner's right end; the body starts below the banner
-    shell.Title.Close.Position = UDim2.new(1.0, 6, 0.5, -4)
-    inner.Position, inner.Size = UDim2.fromScale(0.5, 0.565), UDim2.fromScale(0.95, 0.85)
+end) end
+part("body", function()
     -- themed body gradient instead of flat black
     inner.BackgroundColor3 = Color3.new(1, 1, 1)
     gradient(inner, C.bodyTop, C.bodyBot, 90)
 end)
 
--- The game's own button animation (GUIService.setup_button_full): UIScale 1.05 on hover, 0.85 on press, spring back. Its logic lives in client
--- modules that only act on the original buttons, so the clones repeat it. Returns the button's UIScale and the helpers the launcher reuses.
-local spring
-pcall(function() spring = require(game:GetService("ReplicatedStorage").imported.SpringModule) end)
-local function springTo(sc, damp, speed, v)
-    if spring then pcall(spring.target, sc, damp, speed, { Scale = v })
-    else TS:Create(sc, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = v }):Play() end
-end
-local function stopSpring(sc) if spring then pcall(spring.stop, sc, "Scale") end end
-local function tweenTo(sc, v) stopSpring(sc); TS:Create(sc, TweenInfo.new(0.075, Enum.EasingStyle.Quad), { Scale = v }):Play() end
-local function animateButton(b)
-    local bs = b:FindFirstChildWhichIsA("UIScale") or new("UIScale", { Scale = 1 }, b)
-    b.MouseEnter:Connect(function() tweenTo(bs, 1.05) end)
-    b.MouseButton1Down:Connect(function() stopSpring(bs); bs.Scale = 1; tweenTo(bs, 0.85) end)
-    b.MouseLeave:Connect(function() springTo(bs, 0.45, 3.8, 1) end)
-    b.MouseButton1Click:Connect(function() springTo(bs, 0.3, 5, 1) end)
-    return bs
-end
-animateButton(close)
-
 -- Everything inside the window is drawn in "content" units (880x580 at scale 1); content is scaled with the screen height, so the text is as
 -- big as the game's own on a large monitor. Popups and the tooltip live in content too (they may reach outside the window).
 local content = new("Frame", { Name = "Content", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, inner)
 local scale = new("UIScale", { Scale = 1 }, content)
+local boxes = {} -- every groupbox and tabbox page: their height depends on the scale
+local conns = {} -- on services and the camera, so they outlive the window: disconnected in Library:Unload
+local fitLauncher -- the hand-drawn launcher's own scale, while there is one
 local function fitWindow()
     local v = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
     local s = math.clamp(v.Y / 800, 0.8, 2)
-    scale.Scale = s
-    content.Size = UDim2.fromScale(1, 1) -- inner is a fraction of the shell: the shell itself is sized in screen pixels
+    if s ~= scale.Scale then
+        scale.Scale = s
+        task.delay(0.1, function() for _, b in boxes do b:_fit() end end) -- once the lists are laid out at the new scale
+    end
     local w, h = math.min(SIZE.X * s, v.X - 40), math.min(SIZE.Y * s, v.Y - 60)
     shell.Size = UDim2.fromOffset(w, h)
     if glowHolder then glowHolder.Size = shell.Size end
     content.Size = UDim2.fromOffset(w * inner.Size.X.Scale / s, h * inner.Size.Y.Scale / s)
 end
 fitWindow()
-if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fitWindow) end
+if workspace.CurrentCamera then
+    table.insert(conns, workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+        fitWindow()
+        if fitLauncher then fitLauncher() end
+    end))
+end
 -- screen pixels -> content units (for popups and the tooltip)
 local function toContent(p) return (p - content.AbsolutePosition) / scale.Scale end
 
@@ -305,18 +345,40 @@ corner(tip, 6) stroke(tip, C.grey)
 new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) }, tip)
 new("UISizeConstraint", { MaxSize = Vector2.new(320, 400) }, tip)
 local tipFor
+-- Right of the pointer, or left of it where the screen ends, and never below the screen. All in content units.
+local function tipSpot(p, size, low, high)
+    local x = p.X + 14
+    if x + size.X > high.X - 4 then x = math.max(low.X + 4, p.X - size.X - 14) end
+    return x, math.max(low.Y + 4, math.min(p.Y + 6, high.Y - 24 - size.Y))
+end
+local pointer
+local function placeTip()
+    if not (tip.Visible and pointer) then return end
+    tip.Position = UDim2.fromOffset(tipSpot(toContent(pointer), tip.AbsoluteSize / scale.Scale, toContent(gui.AbsolutePosition), toContent(gui.AbsolutePosition + gui.AbsoluteSize)))
+end
+tip:GetPropertyChangedSignal("AbsoluteSize"):Connect(placeTip) -- a new text is measured a moment after it is shown
 local function hint(o, text)
     if not text or text == "" then return end
     o.MouseEnter:Connect(function() tipFor = o tip.Text = text tip.Visible = true end)
     o.MouseLeave:Connect(function() if tipFor == o then tip.Visible = false end end)
 end
-local uisConns = {} -- on UserInputService, so they outlive the window: disconnected in Library:Unload
-local function onUIS(signal, fn) table.insert(uisConns, UIS[signal]:Connect(fn)) end
+local function onUIS(signal, fn) table.insert(conns, UIS[signal]:Connect(fn)) end
+-- One drag at a time for every slider and the on-screen button: { move = fn(input), stop = fn() }.
+local drag
 onUIS("InputChanged", function(i)
-    if tip.Visible and i.UserInputType == Enum.UserInputType.MouseMovement then
-        local p = toContent(Vector2.new(i.Position.X, i.Position.Y))
-        tip.Position = UDim2.fromOffset(p.X + 14, p.Y + 6)
+    local mouse = i.UserInputType == Enum.UserInputType.MouseMovement
+    if mouse and tip.Visible then
+        pointer = Vector2.new(i.Position.X, i.Position.Y)
+        placeTip()
     end
+    if drag and (mouse or i.UserInputType == Enum.UserInputType.Touch) then drag.move(i) end
+end)
+local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
+onUIS("InputEnded", function(i)
+    if not (drag and isPress(i)) then return end
+    local d = drag
+    drag = nil
+    d.stop()
 end)
 
 -- ---- widget base: a row cloned from the game's templates --------------------------------------------------------------------------------------------
@@ -399,7 +461,6 @@ local function addToggle(box, id, o)
     btn.MouseButton1Click:Connect(click)
     if knob:IsA("GuiButton") then knob.MouseButton1Click:Connect(click) end
     hint(row, o.Tooltip)
-    if o.Disabled then btn.Active = false end
     return attach(box, obj, id, o.Tooltip)
 end
 
@@ -418,12 +479,13 @@ local function addSlider(box, id, o)
     local val = new("TextBox", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0), Size = UDim2.new(0, 56, 1, -6), BackgroundTransparency = 1, TextColor3 = C.text, FontFace = FONT,
         TextSize = 13, TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 3, ClearTextOnFocus = false, BorderSizePixel = 0, Text = "" }, sb)
     local min, max, dec = o.Min or 0, o.Max or 100, o.Rounding or 0
+    -- Room for about 9 characters: a slider whose largest value is longer shows the plain number, or its unit would cover the knob.
+    local suffix = o.Suffix or ""
+    if #tostring(max) + #suffix > 9 then suffix = "" end
     local obj = common({ Type = "Slider", Value = o.Default or min, Min = min, Max = max, Text = o.Text, _cb = o.Callback }, row)
     local function fmt(v)
         local s = dec > 0 and string.format("%." .. dec .. "f", v) or tostring(math.floor(v + 0.5))
-        local sfx = o.Suffix or ""
-        if o.Compact then return s end
-        return s .. sfx
+        return o.Compact and s or s .. suffix
     end
     local function draw()
         local f = max > min and math.clamp((obj.Value - min) / (max - min), 0, 1) or 0
@@ -443,12 +505,9 @@ local function addSlider(box, id, o)
         draw()
         if not quiet then obj:_fire() end
     end
-    function obj:SetMax(m) obj.Max = m max = m obj.Value = clampRound(obj.Value) draw() end
-    function obj:SetMin(m) obj.Min = m min = m obj.Value = clampRound(obj.Value) draw() end
     function obj:SetText(t) obj.Text = t row.Title.Text = t end
     obj.Value = clampRound(obj.Value)
     draw()
-    local dragging, dragFrom
     local function setFromX(x)
         local w = bar.AbsoluteSize.X
         if w <= 0 then return end
@@ -456,22 +515,16 @@ local function addSlider(box, id, o)
     end
     sb.InputBegan:Connect(function(i)
         if i.Position.X >= val.AbsolutePosition.X then return end -- a click on the value box is for typing
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging, dragFrom = true, obj.Value setFromX(i.Position.X) end
+        if not isPress(i) then return end
+        local from = obj.Value
+        drag = { move = function(io) setFromX(io.Position.X) end, stop = function() if obj.Value ~= from then obj:_fire() end end } -- once, on release: each callback writes the whole config
+        setFromX(i.Position.X)
     end)
     val.Focused:Connect(function() val.Text = tostring(obj.Value) end)
     val.FocusLost:Connect(function()
         local n = tonumber((val.Text:gsub("[^%d%.%-]", "")))
         if n then obj:SetValue(n) end
         draw() -- back to the formatted value (also when the text was not a number)
-    end)
-    onUIS("InputChanged", function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setFromX(i.Position.X) end
-    end)
-    onUIS("InputEnded", function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-            dragging = false
-            if obj.Value ~= dragFrom then obj:_fire() end -- once, on release: each callback writes the whole config
-        end
     end)
     hint(row, o.Tooltip)
     return attach(box, obj, id, o.Tooltip)
@@ -627,7 +680,7 @@ local function addInput(box, id, o)
     local row = baseRow(T.extra, box, o.Text)
     strip(row, { "SettingButton" })
     local tb = new("TextBox", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.new(0.45, 0, 1, -8), BackgroundColor3 = C.bg, TextColor3 = C.text, FontFace = FONT_MED,
-        TextSize = 13, PlaceholderText = o.Placeholder or "", PlaceholderColor3 = C.dim, Text = tostring(o.Default or ""), ClearTextOnFocus = o.ClearTextOnFocus ~= false and false or false,
+        TextSize = 13, PlaceholderText = o.Placeholder or "", PlaceholderColor3 = C.dim, Text = tostring(o.Default or ""), ClearTextOnFocus = false,
         BorderSizePixel = 0, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, row)
     corner(tb, 6)
     new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, tb)
@@ -644,7 +697,15 @@ local function addInput(box, id, o)
     end
     function obj:SetText(t) obj.Text = t row.Title.Text = t end
     if o.Finished then
-        tb.FocusLost:Connect(function() obj.Value = accept(tb.Text) tb.Text = obj.Value obj:_fire() end)
+        -- A setting is also saved when you click away. A box that says "then Enter" does something with the text: only Enter may.
+        local enterOnly = (o.Placeholder or ""):find("then Enter", 1, true) ~= nil
+        tb.FocusLost:Connect(function(enter)
+            local v = accept(tb.Text)
+            if not enter and (enterOnly or v == obj.Value) then return end
+            obj.Value = v
+            tb.Text = v
+            obj:_fire()
+        end)
     else
         tb:GetPropertyChangedSignal("Text"):Connect(function() local v = accept(tb.Text) if v ~= tb.Text then tb.Text = v return end obj.Value = v obj:_fire() end)
     end
@@ -660,7 +721,6 @@ local function addButton(box, a, b)
     row.BackgroundTransparency = 1
     for _, st in row:GetChildren() do if st:IsA("UIStroke") then st:Destroy() end end
     row.AnchorPoint, row.Position, row.Size, row.LayoutOrder, row.Parent = Vector2.zero, UDim2.new(), UDim2.new(1, 0, 0, ROW_H), box:_order(), box.Body
-    local row2
     local holder = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, row)
     new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder, VerticalAlignment = Enum.VerticalAlignment.Center }, holder)
     new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, holder)
@@ -699,7 +759,7 @@ local function addButton(box, a, b)
     local bt0, lbl0 = make(o)
     obj.Button = bt0
     table.insert(Library.Items, { obj = obj, box = box, row = row, tip = o.Tooltip or "" })
-    function obj:SetText(t) lbl0.Text = t end
+    function obj:SetText(t) o.Text, obj.Text, lbl0.Text = t, t, t end
     function obj:SetVisible(v) row.Visible = v and true or false box:_fit() end
     function obj:AddButton(a2, b2)
         local s2 = type(a2) == "table" and a2 or { Text = a2, Func = b2 }
@@ -751,6 +811,7 @@ local function addLabel(box, text, wrap)
             end
         end)
         Library.Options[id] = picker
+        table.insert(Library.Items, { obj = { Text = o.Text or "" }, box = box, row = l, id = id, tip = "key keybind hotkey" })
         return picker
     end
     return obj
@@ -769,6 +830,7 @@ local function addPassthrough(box, id, o)
     function obj:SetHeight(h) holder.Size = UDim2.new(1, 0, 0, h) box:_fit() end
     function obj:SetVisible(v) holder.Visible = v and true or false box:_fit() end
     Library.Options[id] = obj
+    table.insert(Library.Items, { obj = { Text = box.Name }, box = box, row = holder, id = id, tip = "" }) -- an order list has no name of its own: its box title finds it
     return obj
 end
 
@@ -783,6 +845,14 @@ local function groupMethods(box)
     function box:AddLabel(a, b) return addLabel(self, a, b) end
     function box:AddDivider() return addDivider(self) end
     function box:AddUIPassthrough(id, o) return addPassthrough(self, id, o) end
+end
+
+-- The height of a box: its list, at most MaxHeight (then it scrolls). AbsoluteContentSize is in screen pixels, sizes are in content units.
+local function fitBody(box, scroll, list)
+    local full = list.AbsoluteContentSize.Y / scale.Scale + 4
+    local h = box.MaxHeight and math.min(full, box.MaxHeight) or full
+    scroll.Size = UDim2.new(1, 0, 0, h)
+    scroll.ScrollingEnabled = full > h
 end
 
 local function newGroupbox(side, name, tab)
@@ -806,14 +876,12 @@ local function newGroupbox(side, name, tab)
     function box:_fit()
         if self.Collapsed then scroll.Visible = false return end
         scroll.Visible = true
-        local h = list.AbsoluteContentSize.Y + 4
-        if self.MaxHeight then h = math.min(h, self.MaxHeight) end
-        scroll.Size = UDim2.new(1, 0, 0, h)
-        scroll.ScrollingEnabled = self.MaxHeight ~= nil and list.AbsoluteContentSize.Y + 4 > h
+        fitBody(self, scroll, list)
     end
+    table.insert(boxes, box)
     function box:Resize() self:_fit() end
     function box:SetCollapsed(v) self.Collapsed = v and true or false arrow.Text = self.Collapsed and ">" or "v" self:_fit() end
-    function box:SetVisible(v) holder.Visible = v and true or false end
+    function box:SetVisible(v) holder.Visible = v and true or false self.Hidden = not v end
     list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() box:_fit() end)
     head.MouseButton1Click:Connect(function() box:SetCollapsed(not box.Collapsed) end)
     return box
@@ -844,14 +912,11 @@ local function newTabbox(side, tab)
         new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 2) }, scroll)
         local box = { Name = name, BoxHolder = holder, Body = scroll, Tab = tab }
         groupMethods(box)
-        function box:_fit()
-            local h = list.AbsoluteContentSize.Y + 4
-            if self.MaxHeight then h = math.min(h, self.MaxHeight) end
-            scroll.Size = UDim2.new(1, 0, 0, h)
-        end
+        function box:_fit() fitBody(self, scroll, list) end
+        table.insert(boxes, box)
         function box:Resize() self:_fit() end
         function box:SetCollapsed() end
-        function box:SetVisible(v) holder.Visible = v and true or false end
+        function box:SetVisible(v) holder.Visible = v and true or false self.Hidden = not v end
         list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() if box.Body.Visible then box:_fit() end end)
         local btn = new("TextButton", { LayoutOrder = #tb.Tabs + 1, Text = name, AutoButtonColor = false, BackgroundTransparency = 1, FontFace = FONT, TextSize = 16, TextColor3 = C.dim,
             Size = UDim2.new(0, 10, 1, 0), AutomaticSize = Enum.AutomaticSize.X }, bar)
@@ -966,14 +1031,14 @@ local function openPanel(title, note, groups)
     end
 end
 
--- Settings by toggle / option id or by tab and box, as panel groups. Rows a module has hidden stay hidden, and no row is listed twice.
+-- Settings by toggle / option id or by tab and box, as panel groups. Rows and boxes a module has hidden stay hidden, and no row is listed twice.
 local function collect(spec)
     local groups, taken = {}, {}
     for _, want in spec do
         local byBox = {}
         for _, it in Library.Items do
             local box = it.box
-            local hit = want.ids and it.id and table.find(want.ids, it.id) or want.tab and box.Tab.Name == want.tab and (not want.box or box.Name == want.box)
+            local hit = want.ids and it.id and table.find(want.ids, it.id) or want.tab and not box.Hidden and box.Tab.Name == want.tab and (not want.box or box.Name == want.box)
             if hit and not taken[it] and it.row.Parent and it.row.Visible then
                 taken[it] = true
                 if not byBox[box] then
@@ -1135,11 +1200,11 @@ function Library:Show() setShown(true) end
 function Library:Hide() setShown(false) end
 close.MouseButton1Click:Connect(function() setShown(false) end)
 Library.ToggleKeybind = nil -- misc.lua sets this to its KeyPicker; the default key is RightControl until then
-local keyConn = UIS.InputBegan:Connect(function(i, gp)
+onUIS("InputBegan", function(i, gp)
     if gp or i.UserInputType ~= Enum.UserInputType.Keyboard then return end
     local kp = Library.ToggleKeybind
-    local want = (type(kp) == "table" and kp.Key) or Enum.KeyCode.RightControl
-    if i.KeyCode == want or i.KeyCode == Enum.KeyCode.H then Library:Toggle() end -- H = the badge on the HUD button (free in the game's own binds)
+    local key = (type(kp) == "table" and kp.Key) or Enum.KeyCode.RightControl
+    if i.KeyCode == key or i.KeyCode == Enum.KeyCode.H then Library:Toggle() end -- H = the badge on the HUD button (free in the game's own binds)
 end)
 
 -- Toasts: stacked at the top centre, FredokaOne like the game's own banners.
@@ -1151,7 +1216,7 @@ function Library:Notify(a, b)
     else text, secs = tostring(a), type(b) == "number" and b or 5 end
     -- shown even while the window is closed: the notice lives in its own always-enabled gui
     local f = new("TextLabel", { Text = text, TextWrapped = true, BackgroundColor3 = C.bg, TextColor3 = C.text, FontFace = FONT, TextSize = 15, AutomaticSize = Enum.AutomaticSize.Y,
-        Size = UDim2.new(1, 0, 0, 0), BorderSizePixel = 0, ZIndex = 301 }, Library._toastParent or toasts)
+        Size = UDim2.new(1, 0, 0, 0), BorderSizePixel = 0, ZIndex = 301 }, toasts)
     corner(f, 8) stroke(f, C.grey)
     new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, f)
     task.delay(secs, function() f:Destroy() end)
@@ -1163,31 +1228,23 @@ do
     Library._toastGui = tg
 end
 
--- Icons are Obsidian's Lucide set: not available here, callers handle a missing icon.
-function Library:GetIcon() return nil end
-function Library:CreateIcon() return new("ImageLabel", { BackgroundTransparency = 1 }) end
-function Library:ApplyIcon() end
+function Library:GetIcon() return nil end -- no icon set here; callers handle a missing icon
 
 -- Misc > "Display Toggle UI Button": a draggable button on screen.
 function Library:AddDraggableButton(text, fn)
     local b = new("TextButton", { Text = text, FontFace = FONT, TextSize = 14, TextColor3 = C.text, BackgroundColor3 = C.bg, Size = UDim2.fromOffset(70, 30), Position = UDim2.new(0, 10, 0.5, 0), BorderSizePixel = 0 }, Library._toastGui)
     corner(b, 8) stroke(b, C.grey)
-    local drag, start, origin, moved
     b.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, moved, start, origin = true, false, i.Position, b.Position end
-    end)
-    onUIS("InputChanged", function(i)
-        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local d = i.Position - start
-            if d.Magnitude > 4 then moved = true end
-            b.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
-        end
-    end)
-    onUIS("InputEnded", function(i)
-        if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-            drag = false
-            if not moved then task.spawn(fn) end
-        end
+        if not isPress(i) then return end
+        local start, origin, moved = i.Position, b.Position, false
+        drag = {
+            move = function(io)
+                local d = io.Position - start
+                if d.Magnitude > 4 then moved = true end
+                b.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+            end,
+            stop = function() if not moved then task.spawn(fn) end end,
+        }
     end)
     return { Button = b }
 end
@@ -1196,8 +1253,7 @@ function Library:Unload()
     if Library.Unloaded then return end
     Library.Unloaded = true
     for _, fn in unloadFns do pcall(fn) end
-    keyConn:Disconnect()
-    for _, c in uisConns do c:Disconnect() end
+    for _, c in conns do c:Disconnect() end
     if Library._launcher then pcall(function() Library._launcher:Destroy() end) end
     if Library._launcherGui then pcall(function() Library._launcherGui:Destroy() end) end
     pcall(function() gui:Destroy() end)
@@ -1210,12 +1266,12 @@ table.insert(Hub.connections, { Disconnect = function() Library:Unload() end })
 -- watcher because the game rebuilds its HUD on a place or mode change.
 -- animations: the game's setup_button_full on the button, plus connect_uiscale_hover_events (icon 1.1 on hover); click opens / closes the window
 local function finishLauncher(b, main)
-    animateButton(b)
+    bounce(b)
     local icon = main and main:FindFirstChild("Icon")
     local isc = icon and (icon:FindFirstChildWhichIsA("UIScale") or new("UIScale", { Scale = 1 }, icon))
     if isc then
-        b.MouseEnter:Connect(function() stopSpring(isc); if spring then springTo(isc, 0.5, 4, 1.1) else tweenTo(isc, 1.1) end end)
-        b.MouseLeave:Connect(function() stopSpring(isc); springTo(isc, 1, 4, 1) end)
+        b.MouseEnter:Connect(function() stopSpring(isc) springTo(isc, 0.5, 4, 1.1) end)
+        b.MouseLeave:Connect(function() stopSpring(isc) springTo(isc, 1, 4, 1) end)
     end
     b.MouseButton1Click:Connect(function() Library:Toggle() end)
     Library._launcher = b
@@ -1271,9 +1327,8 @@ local function buildStandalone()
     local P1, P2 = Color3.fromRGB(176, 96, 255), Color3.fromRGB(108, 36, 210)
     local cam = workspace.CurrentCamera
     local sc = new("UIScale", { Scale = 1 }, g)
-    local function fit() if cam then sc.Scale = math.clamp(cam.ViewportSize.Y / 951, 0.6, 2) end end
-    fit()
-    if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+    function fitLauncher() if cam then sc.Scale = math.clamp(cam.ViewportSize.Y / 951, 0.6, 2) end end
+    fitLauncher()
     local b = new("ImageButton", { Name = "ZenoHubButton", Size = UDim2.fromOffset(80, 80), Position = UDim2.new(0, 36, 0.3, 4), BackgroundTransparency = 1, AutoButtonColor = false }, g)
     new("UICorner", { CornerRadius = UDim.new(0.07, 0) }, b)
     new("UIStroke", { Color = Color3.fromRGB(214, 170, 255), Thickness = 3, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, b)
@@ -1300,14 +1355,12 @@ task.spawn(function()
         local ok, err = pcall(function()
             local lu = PG:FindFirstChild("LeftUI_test")
             local hasCol = lu and lu:FindFirstChild("Buttons") and true or false
-            -- the hand-drawn button gives way to the clone as soon as the game's column exists
-            if Library._launcherSolo and hasCol then
-                pcall(function() Library._launcherGui:Destroy() end)
-                Library._launcher, Library._launcherSolo = nil, false
-            end
-            if not (Library._launcher and Library._launcher.Parent) then
-                if not (hasCol and buildLauncher()) then buildStandalone() end
-            end
+            -- the hand-drawn button gives way to the clone as soon as the game's column has a button to copy
+            local gone = not (Library._launcher and Library._launcher.Parent)
+            if hasCol and (gone or Library._launcherSolo) and buildLauncher() then
+                if Library._launcherGui then Library._launcherGui:Destroy() end
+                Library._launcherGui, fitLauncher = nil, nil
+            elseif gone then buildStandalone() end
         end)
         if not ok then Core.log("native_ui: launcher", tostring(err)) end
         task.wait(1)

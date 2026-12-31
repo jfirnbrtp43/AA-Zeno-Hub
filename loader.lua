@@ -57,36 +57,8 @@ local Hub = {
     dev = DEV,
     mode = game.PlaceId == LOBBY_PLACE and "lobby" or "match",
     connections = {},
-    pilots = {}, -- mode-pilot registry: { { name = string, fn = function }, ... } in registration order
 }
 env.ZenoHub = Hub
-
--- Mode modules (summer, takedown, stadium, ...) register an autopilot predicate / override here.
--- Re-registering the same name replaces its handler in place.
-function Hub.registerPilot(name, fn)
-    assert(type(name) == "string" and name ~= "", "Hub.registerPilot: name must be a non-empty string")
-    assert(type(fn) == "function", "Hub.registerPilot: fn must be a function")
-    for _, entry in Hub.pilots do
-        if entry.name == name then
-            entry.fn = fn
-            return
-        end
-    end
-    table.insert(Hub.pilots, { name = name, fn = fn })
-end
-
--- Returns (name, result) for the first registered pilot whose handler returns truthy, or nil if none.
-function Hub.activePilot()
-    for _, entry in Hub.pilots do
-        local ok, res = pcall(entry.fn)
-        if ok and res then
-            return entry.name, res
-        elseif not ok and Hub.Core then
-            Hub.Core.log("ERROR pilot " .. entry.name .. ":", res)
-        end
-    end
-    return nil
-end
 
 -- One network blip must not cost a module (or the whole hub) for the visit.
 local function fetch(path)
@@ -109,10 +81,15 @@ function Hub.require(name)
 end
 
 function Hub.unload()
-    for _, c in Hub.connections do pcall(function() c:Disconnect() end) end
+    local conns = Hub.connections
+    Hub.connections = {} -- a second pass (replaced below) must not run a restore twice: it could undo the new hub's hook
+    for _, c in conns do pcall(function() c:Disconnect() end) end
     if Hub.Core then Hub.Core.save_config() end
-    if Hub.UI and Hub.UI.Library and not Hub.UI.Library.Unloaded then Hub.UI.Library:Unload() end
-    if env.ZenoHub == Hub then env.ZenoHub = nil end
+    if env.ZenoHub == Hub then env.ZenoHub = nil end -- before the window: every loop of this hub stops even when closing it fails
+    if Hub.UI and Hub.UI.Library and not Hub.UI.Library.Unloaded then
+        local ok, err = pcall(function() Hub.UI.Library:Unload() end)
+        if not ok then Hub.Core.log("ERROR unload window:", err) end
+    end
 end
 
 -- Re-run the loader (after a config reset) so every module reads the new hub.json.
@@ -138,22 +115,24 @@ local function restoreIdentity()
     if setthreadidentity then pcall(setthreadidentity, 8) end
 end
 
-local loaded = {
-    { name = "core", mod = Hub.Core },
-    { name = "game", mod = Hub.Game },
-}
+-- One broken module must not take the others down. Keep literal string calls to Hub.require in each wrapper so
+-- tools/build_bundle.py can check that every required module is bundled.
+-- A second start can replace this hub while it is still loading: what the running module made after the unload is cut here.
+local function replaced()
+    if env.ZenoHub == Hub then return false end
+    Hub.unload()
+    return true
+end
 
--- Loads a module in xpcall and records it for two-phase boot. Keep literal string calls to Hub.require
--- in each wrapper so tools/build_bundle.py can statically verify every required module is bundled.
 local function loadMod(field, name, fn)
+    if replaced() then return end
     local ok, mod = xpcall(fn, debug.traceback)
     if ok then
         Hub[field] = mod
-        table.insert(loaded, { name = name, mod = mod })
     else
         Hub.Core.log("ERROR " .. name .. ":", mod)
     end
-    return ok, mod
+    replaced()
 end
 
 -- No UI = safe mode: every module still starts its loops (each one checks Hub.UI). getgenv().ZenoNoUI = true before running tests that path.
@@ -161,11 +140,10 @@ local uiOk, uiErr = pcall(function()
     if env.ZenoNoUI then error("ZenoNoUI is set") end
     Hub.UI = Hub.require("ui")
 end)
-if uiOk then
-    table.insert(loaded, { name = "ui", mod = Hub.UI })
-else
+if not uiOk then
     Hub.Core.log("ERROR ui:", uiErr, "| running without a window (safe mode)")
 end
+if replaced() then return end
 
 loadMod("UIKit", "uikit", function() return Hub.require("uikit") end)
 
@@ -234,25 +212,6 @@ loadMod("Report", "report", function() return Hub.require("report") end)
 -- Last: puts every module's boxes in their column and order (docs/features/ui-layout.md).
 loadMod("Layout", "layout", function() return Hub.require("layout") end)
 
--- Two-phase boot: modules that opt in by defining mod.init (and optionally mod.start) run after all modules are loaded,
--- so cross-module lookups do not depend on require order. Requiring mod.init to exist avoids invoking imperative
--- action methods like Macro.start() / AutoPlay.start() on legacy modules.
-for _, entry in loaded do
-    local mod = entry.mod
-    if type(mod) == "table" and type(mod.init) == "function" then
-        local ok, err = xpcall(function() mod.init(Hub) end, debug.traceback)
-        if not ok then Hub.Core.log("ERROR init " .. entry.name .. ":", err) end
-        restoreIdentity()
-    end
-end
-
-for _, entry in loaded do
-    local mod = entry.mod
-    if type(mod) == "table" and type(mod.init) == "function" and type(mod.start) == "function" then
-        local ok, err = xpcall(function() mod.start(Hub) end, debug.traceback)
-        if not ok then Hub.Core.log("ERROR start " .. entry.name .. ":", err) end
-        restoreIdentity()
-    end
-end
+Hub.booted = true -- every module is there: what asks other modules at load waits for this (src/macro.lua)
 
 return Hub

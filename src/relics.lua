@@ -109,8 +109,11 @@ for _, kind in { "legend", "raid", "story" } do
 end
 
 -- Real yields from the run log (Data/runs/<user>.jsonl): items gained per run on each stage, losses included.
-local learned = {}
-do
+-- Read on first use (the log grows all the time): only when the farm plans or its report is opened.
+local learned
+local function history()
+    if learned then return learned end
+    learned = {}
     local f = Hub.mode == "lobby" and Hub.RunLog and Hub.RunLog.file
     if f and isfile(f) then
         for line in readfile(f):gmatch("[^\n]+") do
@@ -127,31 +130,26 @@ do
             end
         end
     end
+    return learned
 end
 local function yieldOf(s, id)
     local prior = (s.yield[id] or 0) * s.win
     if prior <= 0 then return 0 end
-    local L = learned[s.id]
+    local L = history()[s.id]
     if not L then return prior end
     return ((L.got[id] or 0) + prior * PRIOR_WEIGHT) / (L.runs + PRIOR_WEIGHT)
 end
 
 local function losing(s)
-    local L = learned[s.id]
+    local L = history()[s.id]
     return L ~= nil and L.losses >= MAX_LOSSES and L.last > iso(os.time() - LOSS_REST)
 end
 
 local blocked = {} -- stage id -> os.clock() until which the server refused it
-local function triesLeft(s)
-    if not s.limit then return math.huge end
-    local pd = Game.profile() -- the game's own count, as in the Raid joiner: clears made by other modes or by hand are in it
-    local used = pd and pd.raid_tries and pd.raid_tries.levels and pd.raid_tries.levels[s.id] or 0
-    return s.limit - used
-end
 local function eligible()
     local out = {}
     for _, s in stages do
-        if (blocked[s.id] or 0) < os.clock() and not losing(s) and triesLeft(s) > 0 and Hub.Joiner.unlocked(s.id) and Hub.Joiner.open(s.id) then table.insert(out, s) end
+        if (blocked[s.id] or 0) < os.clock() and not losing(s) and (not s.limit or Hub.Joiner.triesLeft(s.id)) and Hub.Joiner.unlocked(s.id) and Hub.Joiner.open(s.id) then table.insert(out, s) end
     end
     return out
 end
@@ -335,7 +333,7 @@ if Tabs then
         box:AddToggle("RelicFarm", { Text = "Auto Farm Relics", Tooltip = "Farms the materials for your selected relics and crafts them.", Default = jcfg.relics.enable, Callback = function(v)
             if v and not jcfg.relics.enable then -- switched on by hand: earlier losses no longer count
                 cfg.since = iso(os.time())
-                for _, L in learned do L.losses = 0 end
+                for _, L in learned or {} do L.losses = 0 end
             end
             jcfg.relics.enable = v
             Core.save_config()

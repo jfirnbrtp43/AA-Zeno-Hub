@@ -20,6 +20,14 @@ if cfg.last_report == 0 then cfg.last_report = os.time() end -- the first summar
 local Watchdog = {}
 local function alive() return env.ZenoHub == Hub end
 local function summerOn() return Core.config.summer and Core.config.summer.enable end
+-- a Summer member waits for the host and follows the host's pick
+local function member() return summerOn() and Hub.Summer and Hub.Summer.party_role and Hub.Summer.party_role() == "Member" end
+-- Why the lobby joins nothing on purpose: "user" (a choice, may take hours), "jobs" (summons, shops), nil = it should be joining.
+local function waitsFor()
+    local S, J, M = Hub.Summer, Hub.Joiner, Hub.Misc
+    if member() or S and S.waitingStarfall and S.waitingStarfall() or J and J.paused() or M and M.missing_players() then return "user" end
+    return Hub.Lobby and Hub.Lobby.waitsFor and "jobs" or nil
+end
 
 local function notify(title, text, color)
     Core.log("watchdog:", title, text)
@@ -70,13 +78,15 @@ if LOBBY and cfg.pending and type(cfg.pending) == "table" then
     end
 end
 
-local loadedAt = os.clock()
+local loadedAt, seenAt = os.clock(), os.clock()
 local stage = 0 -- lobby: 0 none, 1 retried, 2 rejoined
 local lastKey, lastChange, warned = nil, os.clock(), false
 
 local function lobbyCheck()
-    if not summerOn() or (Hub.Summer and Hub.Summer.party_role and Hub.Summer.party_role() == "Member") then loadedAt = os.clock() stage = 0 return end -- a member waits for the host by design
-    if Hub.Summer and Hub.Summer.waitingStarfall and Hub.Summer.waitingStarfall() then loadedAt = os.clock() stage = 0 return end -- waiting for Starfall by choice
+    local gap, why = os.clock() - seenAt, waitsFor()
+    seenAt = os.clock()
+    if not summerOn() or why == "user" then loadedAt = os.clock() stage = 0 return end
+    if why == "jobs" then loadedAt += gap return end -- the clock stands still: short jobs that keep coming must not hide a stall
     local idle = (os.clock() - loadedAt) / 60
     if stage == 0 and idle >= cfg.lobby_min then
         stage = 1
@@ -96,15 +106,11 @@ end
 -- alive means the finish chain did not get us out (every call tried once, an empty chain after a portal loss with Auto Return Lobby off, a dungeon room
 -- that would not open): the lobby remote first, the rejoin a minute later. A dungeon gets 10 min, its last room may still be opening chests
 -- (they are kept: the lobby opens them too). A seamless replay drops GameFinished and resets this.
-local function unattended()
-    -- a Summer member follows the host's pick; everyone else (follower, joiner, Auto Summer Hunt, none of them) gets the rescue
-    return not (summerOn() and Hub.Summer and Hub.Summer.party_role and Hub.Summer.party_role() == "Member")
-end
 local finAt, finStage = nil, 0
 local function endScreenCheck()
     local data = workspace:FindFirstChild("_DATA")
     local fin = data and data:FindFirstChild("GameFinished")
-    if not (fin and fin.Value and unattended()) then finAt, finStage = nil, 0 return end
+    if not (fin and fin.Value and not member()) then finAt, finStage = nil, 0 return end
     finAt = finAt or os.clock()
     local following = Core.config.party and Core.config.party.follow
     local limit = (Hub.Dungeon and Hub.Dungeon.owns_finish() and 10 or following and 2 or 3) * 60

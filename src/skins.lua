@@ -40,13 +40,12 @@ end
 local function score(o) return depth(o.unit_id) * 1e9 + #(o.traits or {}) * 1e7 + (o.xp or 0) end
 
 Skins.score = score
-Skins.fits = fits -- src/summer.lua (Auto Sell Skins)
+Skins.fits = fits -- src/summer.lua (a saved team's unit that has evolved)
 Skins.wearsSummer = function(o) local sk = o.skin and SkinData[o.skin._skin_id] return sk ~= nil and isSummer(sk) end
 
 -- A unit that still has an evolved form gets nothing from a skin (user, 2026-11-02): the skin only counts on evolved units and on units that never evolve.
 local evolvesTo = {}
 for _, d in Units do if d.evolved and d.evolved.from then evolvesTo[d.evolved.from] = true end end
-Skins.canEvolve = function(unitId) return evolvesTo[unitId] == true end
 
 -- Summer Pearl bonus of a worn summer skin by its rarity (user: Bulby's Epic skin +5%, Homura's Legendary +25%, Giselle's Mythic skin +40% (2026-11-04,
 -- was 50); Rare and Common are not known and count 0).
@@ -109,10 +108,8 @@ local function waitFor(pred, sec)
 end
 
 -- Auto Sell Skins (Summer and Halloween tabs). The game has no sell for skins, only "Confirm Delete" (delete_unique_items with a list of item uuids).
--- Only skins of one set and the ticked rarities; one copy of a skin is kept while an owned unit that can wear it (never one that can still evolve)
--- wears no skin of that set yet.
--- keepOne: always keep one copy of every skin (Halloween tab, user 2026-12-13).
-function Skins.toSell(set, rarity, keepOne)
+-- Only skins of one set and the ticked rarities; one copy of every skin always stays (user 2026-12-13).
+function Skins.toSell(set, rarity)
     local pd = profile()
     local by = {}
     for _, it in pd.inventory.unique_items do
@@ -125,21 +122,16 @@ function Skins.toSell(set, rarity, keepOne)
     end
     local list = {}
     for _, e in by do
-        local needed = keepOne == true
-        for _, o in needed and {} or pd.collection.owned_units do
-            local worn = o.skin and SkinData[o.skin._skin_id]
-            if fits(e.sk, o.unit_id) and not evolvesTo[o.unit_id] and not (worn and worn._skin_set == set) then needed = true break end
-        end
-        for i = needed and 2 or 1, #e.uuids do table.insert(list, e.uuids[i]) end
+        for i = 2, #e.uuids do table.insert(list, e.uuids[i]) end
     end
     return list
 end
 local selling = false -- a tab's loop and its banner summon both call it
-function Skins.sell(set, rarity, tag, keepOne)
+function Skins.sell(set, rarity, tag)
     if selling then return 0 end
     selling = true
     local ok, res = pcall(function()
-        local list = Skins.toSell(set, rarity, keepOne)
+        local list = Skins.toSell(set, rarity)
         local pd = profile()
         local function have() local n = 0 for _ in pd.inventory.unique_items do n += 1 end return n end
         for i = 1, #list, 50 do
@@ -184,6 +176,7 @@ local function apply(step)
     return done
 end
 
+function Skins.busy() return busy end -- a unit is off the hotbar while its skin is put on
 function Skins.run(match, keep, label)
     if busy or Hub.mode ~= "lobby" then return end
     busy = true
@@ -201,7 +194,7 @@ function Skins.run(match, keep, label)
                 Core.log("ERROR skins: could not put", step.skin, "on", name)
             end
         end
-        Hub.UI.Library:Notify(("%s skins: %d of %d applied"):format(label or "Summer", done, #plan), 6)
+        if Hub.UI then Hub.UI.Library:Notify(("%s skins: %d of %d applied"):format(label or "Summer", done, #plan), 6) end
     end)
     busy = false
     if not ok then Core.log("ERROR skins", err) end

@@ -143,7 +143,12 @@ if Hub.mode == "match" then
     task.spawn(function()
         local d = workspace:WaitForChild("_DATA", 60)
         local fin = d and d:WaitForChild("GameFinished", 60)
-        if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then isBanked = false end end)) end
+        if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v)
+            if v then return end
+            isBanked = false
+            -- Seamless replay: the match restarts in place and nothing reloads. Per-match state is reset on this event.
+            Hub.Core.emit("match_restarted")
+        end)) end
     end)
 end
 

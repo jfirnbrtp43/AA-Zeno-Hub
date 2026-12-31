@@ -14,11 +14,12 @@ Core.config.joiner = jcfg
 local cfg = jcfg.takedown or {}
 jcfg.takedown = cfg
 -- Fixed map, no dropdown (user 2026-12-25): Walled City (aot). Ruined City (mha) was faster with 3x Enel (Evolved), but a single Unique
--- unit held at upgrade 0 while farms + Griffin finish leaks early waves on mha. Only the timing test (test_maps) moves it.
+-- unit held at upgrade 0 while farms + Griffin finish leaks early waves on mha.
 local BEST_WORLD = "aot"
-local defaults = { enable = false, goal = "Takedowns", units = {}, world = BEST_WORLD }
+local defaults = { enable = false, goal = "Takedowns", units = {} }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
-if not cfg.test_maps then cfg.world = BEST_WORLD end
+-- cycle: this run was joined by a Cycle Farmer step, which ignores the farm's own switch; the lobby load clears it.
+if Hub.mode == "lobby" then cfg.cycle = nil end
 
 local Units = Game.data("Units")
 local Worlds = Game.data("Worlds")
@@ -44,10 +45,7 @@ end
 local function value(u, extra)
     extra = extra or 0
     if cfg.goal == "Worthiness" then return math.min(WORTH_CAP, (u.stat_luck or 0) + extra / 100), WORTH_CAP end
-    local v = (u.total_takedowns or 0) + extra
-    -- test only (no UI): cfg.gain = farm this many takedowns from where the run started (per-map timing test, feature note)
-    if cfg.gain then return v, (cfg.target and cfg.target.uuid == u.uuid and cfg.target.start or v) + cfg.gain end
-    return v, need(u)
+    return (u.total_takedowns or 0) + extra, need(u)
 end
 local function done(u, extra)
     local v, goal = value(u, extra)
@@ -78,8 +76,8 @@ local function nextTarget(owned)
             local pick, finished = nil, false
             for uuid, u in owned do
                 if u.unit_id == id then
-                    if done(u) and not (cfg.gain and cfg.target and cfg.target.uuid == uuid) then finished = true
-                    elseif not done(u) and (not pick or value(u) > value(owned[pick])) then pick = uuid end
+                    if done(u) then finished = true
+                    elseif not pick or value(u) > value(owned[pick]) then pick = uuid end
                 end
             end
             if cfg.target and owned[cfg.target.uuid] and owned[cfg.target.uuid].unit_id == id and not done(owned[cfg.target.uuid]) then pick = cfg.target.uuid end
@@ -98,17 +96,21 @@ function TD.plan()
             cfg.enable, cfg.target = false, nil
             Core.save_config()
             log("every selected unit reached its goal, farm stopped")
-            if Hub.UI then Hub.UI.Library:Notify("Takedown Farm: every selected unit is done", 8) end
+            if Hub.UI then
+                pcall(function() Hub.UI.Library.Toggles.TDEnable:SetValue(false) end) -- the switch in the window follows
+                Hub.UI.Library:Notify("Takedown Farm: every selected unit is done", 8)
+            end
+            if Hub.Summer then Hub.Summer.hotbarBack() end -- before the joiner tries the modes below
         end
         return nil, "nothing to farm"
     end
     local u = owned[uuid]
-    local lv = stageOf(cfg.world)
+    local lv = stageOf(BEST_WORLD)
     if not lv or not Hub.Joiner.unlocked(lv) then return nil, "infinite stage locked" end
     local kind = Units[u.unit_id]._base_damage_type == "magic" and "magic" or "physical"
     local team = { uuid, ownedId(owned, { BULBY }), ownedId(owned, { GRIFFIN }), idol(owned), ownedId(owned, { CEO }), ownedId(owned, BUFFER[kind]) }
     team.clear = true -- a unit we do not own leaves its slot empty (user)
-    if not (Hub.Summer and Hub.Summer.apply(team, "takedown farm")) then return nil, "team not equipped" end
+    if not (Hub.Summer and Hub.Summer.apply(team, "takedown farm", "takedown")) then return nil, "team not equipped" end
     return {
         folder = Hub.Joiner.folder("_LOBBIES", "Story"), level = lv, diff = "Hard",
         on_join = function()
@@ -119,35 +121,38 @@ function TD.plan()
             -- base = the lobby profile now (only the lobby copy is fresh); banked = takedowns of rounds finished since (see progress)
             cfg.target.base, cfg.target.banked = v, 0
             cfg.running = lv
+            cfg.cycle = Hub.Cycle ~= nil and Hub.Cycle.active() == "takedown" or nil
+            cfg.check = { uuid = uuid, base = u.total_takedowns or 0, rounds = {} }
             log("farming", u.unit_id, cfg.goal, v, "/", goal, "on", lv)
         end,
     }
 end
 
--- Test only: `after_team` = hotbar uuids by slot to put back once the farm is off (rubithhh's Misty team, user 2026-11-29: the pause and the
--- end of the per-map test went back to Misty with the farm team still equipped).
-if Hub.mode == "lobby" then
+-- After a replay the hub's count was 900 to 1,550 below the profile (cause unknown): the next lobby logs both, with the count of every round.
+if Hub.mode == "lobby" and cfg.check then
+    local c = cfg.check
+    cfg.check = nil
     task.spawn(function()
-        if cfg.enable or not cfg.after_team or not Hub.Summer then return end
-        TD.busy = true -- the joiner holds until the team is back (user: equip first, then queue; a queue started with the farm team, live)
-        for _ = 1, 40 do if Hub.Game.profile() then break end task.wait(0.5) end
-        local t = { clear = true }
-        for slot = 1, 6 do t[slot] = cfg.after_team[tostring(slot)] end
-        local ok = pcall(Hub.Summer.apply, t, "after takedown test")
-        if ok then cfg.after_team = nil Core.save_config() end
-        TD.busy = false
+        for _ = 1, 40 do if Game.profile() then break end task.wait(0.5) end
+        local pd = Game.profile()
+        local u = pd and pd.collection.owned_units[c.uuid]
+        if not u or #c.rounds == 0 then return end
+        local n = 0
+        for _, r in c.rounds do n += r end
+        log("count check: counted", n, "in rounds of", table.concat(c.rounds, " + "), "| profile gained", (u.total_takedowns or 0) - c.base)
     end)
 end
 
 ------------------------------------------------------------------ match
 local function level() local ok, ld = pcall(function() return Game.loader().LevelData end) return ok and ld or nil end
 function TD.piloting()
-    if Hub.mode ~= "match" or not (cfg.enable and cfg.target and cfg.running) then return false end
+    if Hub.mode ~= "match" or not ((cfg.enable or cfg.cycle) and cfg.target and cfg.running) then return false end
     local ld = level()
     return ld ~= nil and ld.id == cfg.running
 end
 
 -- Takedowns of the target's placed copies this round.
+local seen = 0 -- the highest count read this round, also after its end (for the log)
 local function roundTakedowns()
     local n = 0
     for _, m in workspace._UNITS:GetChildren() do
@@ -155,17 +160,17 @@ local function roundTakedowns()
         local id, td = st and st:FindFirstChild("uuid"), st and st:FindFirstChild("takedown_count")
         if id and td and id.Value == cfg.target.uuid then n += td.Value end
     end
+    seen = math.max(seen, n)
     return n
 end
--- The profile copy in a match may only change at the end of a round; while it has not moved since the round began, this round's
--- takedowns are added on top. UNVERIFIED which of the two happens (the feature note says what was seen).
 -- The profile copy in a match never changes, not even across seamless replays (live 2026-11-29: Flutter read 163 after four ~27 min rounds while
 -- one round alone gave 164), so progress is counted here: the lobby value at join + every finished round's takedowns (banked at game_finished,
 -- saved) + this round's. The lobby read on the next join resets it to the real profile.
 local roundBanked = false -- this round is in `banked` already (its units still stand until the next round starts)
 local function progress()
     local t = cfg.target
-    local n = (t.banked or 0) + (roundBanked and 0 or roundTakedowns())
+    local now = roundTakedowns()
+    local n = (t.banked or 0) + (roundBanked and 0 or now)
     local kind = t.kind or cfg.goal -- Farm changed during the match: this run keeps the goal it was started with
     local v = (t.base or t.start or 0) + (kind == "Worthiness" and n / 100 or n)
     if kind == "Worthiness" then v = math.min(WORTH_CAP, v) end
@@ -359,37 +364,35 @@ end
 local function finish()
     local v = progress()
     local t = cfg.target
+    if cfg.check and not roundBanked then table.insert(cfg.check.rounds, roundTakedowns()) end
     local line = ("%s %s %s: %s -> goal %s in %d s on %s"):format(os.date("%Y-%m-%d %H:%M"), t.id, cfg.goal, tostring(t.start), tostring(t.goal), os.time() - (t.startedAt or os.time()), tostring(cfg.running))
     local path = Core.paths.data .. "/takedown_runs.log"
     pcall(function() writefile(path, (isfile(path) and readfile(path) or "") .. line .. "\n") end)
     log("goal met", line, "profile now", v)
     cfg.target, cfg.running = nil, nil
-    -- test only: the per-map timing test walks a list of worlds, one run each
-    if cfg.test_maps then
-        cfg.world = table.remove(cfg.test_maps, 1)
-        if not cfg.world then
-            cfg.enable, cfg.test_maps, cfg.gain, cfg.world = false, nil, nil, BEST_WORLD
-            -- test only: test_then = a joiner mode to turn back on when the list is done (rubithhh goes back to Misty Village)
-            if cfg.test_then and jcfg[cfg.test_then] then jcfg[cfg.test_then].enable = true end
-            cfg.test_then = nil
-        end
-    end
     Core.save_config()
-    pcall(Game.invoke, "teleport_back_to_lobby")
+    while env.ZenoHub == Hub do -- refused once, the round used to run on to its loss
+        task.spawn(pcall, Game.invoke, "teleport_back_to_lobby")
+        task.wait(15)
+        if env.ZenoHub == Hub then log("still in the match, back to the lobby again") end
+    end
 end
 if Hub.mode == "match" then
     task.spawn(function()
-        local fin = workspace:WaitForChild("_DATA"):WaitForChild("GameFinished")
         -- bank the round's takedowns when it ends (the units are still standing at game_finished)
         table.insert(Hub.connections, game.ReplicatedStorage.endpoints.server_to_client.game_finished.OnClientEvent:Connect(function()
             if not TD.piloting() or roundBanked then return end
             local n = roundTakedowns()
             roundBanked = true
             cfg.target.banked = (cfg.target.banked or 0) + n
+            if cfg.check then table.insert(cfg.check.rounds, n) end
             Core.save_config()
-            log("round banked", n, "takedowns, total", progress(), "/", tostring(cfg.target.goal))
+            log("round banked", n, "takedowns, highest read", seen, ", total", progress(), "/", tostring(cfg.target.goal))
         end))
-        table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then roundBanked = false end end)) -- seamless replay: a new round
+        table.insert(Hub.connections, { Disconnect = Core.on("match_restarted", function()
+            if roundBanked then log("new round, highest read in the last one", seen) end -- above the banked number = kills after its end
+            roundBanked, seen = false, 0
+        end) })
         while env.ZenoHub == Hub and TD.piloting() do
             local ok, met = pcall(TD.goalMet)
             if ok and met then finish() break end

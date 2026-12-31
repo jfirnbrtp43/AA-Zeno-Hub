@@ -2,7 +2,7 @@
 -- (nothing is sent to the server, other players still see the real account): the name and @username become the placeholder (Zeno Hub), the level a placeholder, the title the
 -- Discord invite, the guild (name, rank, picture) disappears, avatar pictures of the account are blanked, currency numbers are scrambled, the character is stripped to one
 -- plain colour without clothing, and Roblox's own player list and chat are hidden. Every changed value is remembered and put back when the switch goes off.
--- Where the account shows up (read live 2026-11-23 on GamingBros_YT): the overhead tag (Head._overhead: Name_Text, Level_Frame.Level, TitleFrame.Title_Text, Guild_Frame),
+-- Where the account shows up (read live 2026-11-23): the overhead tag (Head._overhead: Name_Text, Level_Frame.Level, TitleFrame.Title_Text, Guild_Frame),
 -- PartyUI, TradeUI, ProfileGUI, GuildsUI, TournamentRankingUI, UnitInfo ("Original Owner: @name"), the tournament boards in the workspace, avatar pictures
 -- (rbxthumb://type=AvatarHeadShot&id=<UserId>), the guild picture (rbxthumb://type=Asset&id=<logo>) and the currency bar (spawn_units.Lives.Frame.Resource.<Currency>.Level).
 local Hub = ...
@@ -15,7 +15,6 @@ local env = getgenv()
 local cfg = Core.config.anon or {}
 Core.config.anon = cfg
 cfg.enable = false -- the mode starts off in every load (user: it is for recording): a hub reload while it was on made the new copy remember masked values as the originals
-if cfg.enable == nil then cfg.enable = false end
 cfg.name = (cfg.name and cfg.name ~= "") and cfg.name or "Zeno Hub"
 cfg.level = (cfg.level and tostring(cfg.level) ~= "") and tostring(cfg.level) or "100"
 cfg.invite = nil -- the title is fixed (user, 2026-11-23): the script server invite below, not changeable
@@ -43,11 +42,7 @@ end
 local who, whoAt = nil, 0
 local function identity()
     if who and os.clock() - whoAt < 4 then return who end
-    local pd = Game.profile()
-    if not pd then
-        local ok, svc = pcall(Game.loader().load_client_service, script, "UnitServiceClient")
-        pd = ok and svc and svc.session and svc.session.profile_data or nil
-    end
+    local pd = Hub.RunLog.profile()
     local w = { names = {}, numbers = {}, uid = tostring(LP.UserId) }
     local function addName(n) if n and n ~= "" then table.insert(w.names, n) end end
     addName("@" .. LP.Name) addName(LP.Name) addName("@" .. LP.DisplayName) addName(LP.DisplayName)
@@ -217,7 +212,27 @@ local function scanAll()
     scanning = false
 end
 
+-- The game often adds a label first and writes the name a moment later: a new label is followed for 2 s, after that the pass every second has it.
+local following = {} -- label -> connection
+local function unfollow(d)
+    if following[d] then following[d]:Disconnect() following[d] = nil end
+end
+local function unfollowAll() for d in following do unfollow(d) end end
+local function follow(d)
+    pcall(scrubText, d)
+    if following[d] then return end
+    local mine, busy = d.Text, false -- our own change fires the signal too
+    following[d] = d:GetPropertyChangedSignal("Text"):Connect(function()
+        if busy or not cfg.enable or d.Text == mine then return end
+        busy = true
+        pcall(scrubText, d)
+        mine, busy = d.Text, false
+    end)
+    task.delay(2, unfollow, d)
+end
+
 local function switchOff() -- waits for a running pass to stop, then puts everything back
+    unfollowAll()
     task.spawn(function()
         for _ = 1, 200 do if not scanning then break end task.wait(0.05) end
         if cfg.enable then return end -- switched on again in the meantime
@@ -241,7 +256,7 @@ if cfg.enable or Hub.UI then
     -- New interface pieces (a window being opened clones its rows) are scrubbed at once, before the next frame is drawn; a click triggers a full pass a moment later.
     local function added(d)
         if not cfg.enable then return end
-        if d:IsA("TextLabel") or d:IsA("TextButton") then pcall(scrubText, d)
+        if d:IsA("TextLabel") or d:IsA("TextButton") then follow(d)
         elseif d:IsA("ImageLabel") or d:IsA("ImageButton") then pcall(scrubImage, d) end
     end
     table.insert(Hub.connections, LP.PlayerGui.DescendantAdded:Connect(added))
@@ -263,7 +278,7 @@ if cfg.enable or Hub.UI then
         coreGui(false)
     end)
 end
-table.insert(Hub.connections, { Disconnect = function() restoreAll() coreGui(false) end })
+table.insert(Hub.connections, { Disconnect = function() unfollowAll() restoreAll() coreGui(false) end })
 
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs and Tabs.Misc then

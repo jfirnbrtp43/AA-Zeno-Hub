@@ -8,6 +8,7 @@ local Units = {}
 local UI = Hub.UI
 if not (UI and UI.Tabs.Units) then return Units end -- safe mode (no window): Units.box returns nil and callers use their old box
 
+local Kit = Hub.UIKit
 local defs = Game.data("Units")
 local lib = UI.Library
 local S = lib.Scheme
@@ -43,25 +44,13 @@ local tab = UI.Tabs.Units
 local gridBox = tab:AddLeftGroupbox("Units", "users")
 local picked = gridBox:AddLabel("Pick a unit.", true)
 
--- Identity: calls into the game's GUIService code lower this thread's identity (every Obsidian call after it failed with "lacking capability Plugin",
--- 2026-11-17), so every such call is wrapped.
-local function keepIdentity(fn, ...)
-    local ident = getthreadidentity and getthreadidentity() or 8
-    local res = table.pack(pcall(fn, ...))
-    if setthreadidentity then pcall(setthreadidentity, math.max(ident, 8)) end
-    return table.unpack(res, 1, res.n)
-end
-
-local GUI
-keepIdentity(function() GUI = Game.loader().load_client_service(script, "GUIService") end)
-
 -- Which unit ids the account owns (the game only has the models of those on the client).
 local owned = {}
 local function refreshOwned()
     local col
     local pd = Game.profile()
     col = pd and pd.collection
-    if not col then keepIdentity(function() col = GUI.session.collection.collection_profile_data end) end
+    if not col then Kit.keepIdentity(function() col = Kit.gui().session.collection.collection_profile_data end) end
     if not col then return end
     local out = {}
     for _, u in col.owned_units do out[u.unit_id] = true end
@@ -79,44 +68,11 @@ new("UIPadding", { PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 4), P
 
 local pages, cells, heroes, selected = {}, {}, {}, nil
 
--- The game's own unit picture widget (GUIService.make_unit_frame: ImageButton with a ViewportFrame and the rarity frame), stripped of its extras.
--- Returns the button and whether it is the game's gray "unselected_unit" placeholder (no model on the client).
-local function buildPicture(e)
-    if not GUI then -- in a match GUIService is not there yet right after the hub loads: look again
-        keepIdentity(function() GUI = Game.loader().load_client_service(script, "GUIService") end)
-        if not GUI then return nil, true end
-    end
-    local ok, f = keepIdentity(GUI.make_unit_frame, e.look or e.id, 0, nil, {}, true, { hide_extra_info = true, _from_moving_ui = true })
-    if not (ok and typeof(f) == "Instance") then return nil, true end
-    for _, k in f:GetChildren() do
-        if k:IsA("UIScale") or k:IsA("UIAspectRatioConstraint") then k:Destroy() end
-    end
-    for _, n in { "TradeIcon", "BlackedOut", "EquippedList", "LockIcon", "Cost", "SellIcon", "FuseIcon", "EvolveArrow", "NEW", "name" } do
-        local o = f:FindFirstChild(n)
-        if o then o.Visible = false end
-    end
-    f.AutoButtonColor = false
-    local view = f:FindFirstChild("View", true)
-    local wm = view and view:FindFirstChildWhichIsA("WorldModel")
-    local model = wm and wm:FindFirstChildWhichIsA("Model")
-    return f, not model or model.Name == "unselected_unit"
-end
-
--- Saved pictures (Data/unit_icons/<unit>.png, cropped from a screenshot on an account that owns the unit): shown where the game cannot draw the unit
--- (a unit this account does not own, or a match that has not loaded the model yet).
-local ICONS = Core.paths.data .. "/unit_icons/"
-local iconAssets = {}
+local function buildPicture(e) return Kit.unitPicture(e.look or e.id) end
 local function iconButton(e)
-    local id = e.look or e.id
-    if iconAssets[id] == nil then
-        iconAssets[id] = false
-        pcall(function()
-            local path = ICONS .. id .. ".png"
-            if isfile(path) then iconAssets[id] = getcustomasset(path) end
-        end)
-    end
-    if not iconAssets[id] then return nil end
-    local b = new("ImageButton", { Image = iconAssets[id], ScaleType = Enum.ScaleType.Fit, BackgroundColor3 = S.MainColor, AutoButtonColor = false })
+    local image = Kit.savedPicture(e.look or e.id)
+    if not image then return nil end
+    local b = new("ImageButton", { Image = image, ScaleType = Enum.ScaleType.Fit, BackgroundColor3 = S.MainColor, AutoButtonColor = false })
     new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
     return b
 end
@@ -143,10 +99,10 @@ local function makeCell(e, order, built, builtPlaceholder)
     end
     f.Name, f.LayoutOrder = e.id, order
     -- the game's evolved glow (the colored halo its own frames get): Mythic and Secret units, and whatever the game itself counts as evolved
-    local def = defs[e.look or e.id]
-    if GUI and def and (def.rarity == "Mythic" or def.rarity == "Secret" or select(2, keepIdentity(GUI._is_unit_evolved, def)) == true) then
+    local def, gui = defs[e.look or e.id], Kit.gui()
+    if gui and def and (def.rarity == "Mythic" or def.rarity == "Secret" or select(2, Kit.keepIdentity(gui._is_unit_evolved, def)) == true) then
         local old = f:FindFirstChild("EvolvedGlow")
-        if old then old.Visible = true else keepIdentity(GUI.add_glow_border, f, def.rarity) end
+        if old then old.Visible = true else Kit.keepIdentity(gui.add_glow_border, f, def.rarity) end
     end
     new("TextLabel", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.3,
         BorderSizePixel = 0, Text = shortName(e), TextWrapped = true, TextSize = 12, FontFace = S.Font, TextColor3 = Color3.new(1, 1, 1), ZIndex = 20 }, f)

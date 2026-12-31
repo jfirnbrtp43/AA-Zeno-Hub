@@ -13,12 +13,12 @@ for k, v in { on = false, mode = "Climb", highest = true, floor = 1, upgrade = t
     if cfg[k] == nil then cfg[k] = v end
 end
 
-if cfg.ring == 22 then cfg.ring = 0 end
+if cfg.ring == 22 then cfg.ring = 0 end -- 22 was the first default; 0 now means right alongside the base
 -- Place Order list: Script = hotbar order, Custom = the list's order (same as the Auto Play tab). Anyone who set an order with the old sliders starts on Custom.
 if cfg.place_custom == nil then
     cfg.place_custom = false
     for _, u in (Core.config.autoplay and Core.config.autoplay.unit_stadium) or {} do if u.order then cfg.place_custom = true end end
-end -- 22 was the first default; 0 now means right alongside the base
+end
 local Stadium = {}
 local Funnel = Hub.require("funnel")
 function Stadium.cfg() return cfg end -- read by src/autoplay.lua
@@ -78,7 +78,9 @@ local function axis(v) -- a direction rounded to the nearest of the four axes
     if math.abs(v.X) >= math.abs(v.Z) then return Vector3.new(v.X >= 0 and 1 or -1, 0, 0) end
     return Vector3.new(0, 0, v.Z >= 0 and 1 or -1)
 end
+local run = 0 -- +1 on every replay in place: work begun in the run before stops and writes nothing back (resetRun)
 local nextTry, never = {}, {}
+local refusedCells, refusedSig = {}, nil -- "kind x,z" -> true: the server said no, the next nearest cells are tried; forgotten when the arena or its walls change
 local defensesBusy, matchLoadedAt = false, os.clock()
 -- The game's own rules for a Defense spot (PlacementCore.grid_snap / decoy_spot_ok): the centre snaps to a 4 stud grid anchored on the base centre; the 4 stud
 -- square must not touch a cover or wall rectangle; at least _decoy_base_gap (the Crusader Decoy) or _defense_base_gap (the others) from the base; at least
@@ -90,8 +92,8 @@ local function legal(a, p, lure)
     local gap = tonumber(a:GetAttribute(lure and "_decoy_base_gap" or "_defense_base_gap")) or tonumber(a:GetAttribute("_decoy_base_gap"))
     if gap and typeof(base) == "Vector3" and (flat - Vector3.new(base.X, 0, base.Z)).Magnitude < gap then return false end
     for _, attr in { "_cover", "_walls" } do
-        for x0, z0, x1, z1 in (tostring(a:GetAttribute(attr) or "") .. ";"):gmatch("([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+);") do
-            x0, z0, x1, z1 = tonumber(x0), tonumber(z0), tonumber(x1), tonumber(z1)
+        for _, r in Funnel.rects(a:GetAttribute(attr)) do
+            local x0, z0, x1, z1 = table.unpack(r)
             if p.X - 2 < math.max(x0, x1) - 0.05 and p.X + 2 > math.min(x0, x1) + 0.05 and p.Z - 2 < math.max(z0, z1) - 0.05 and p.Z + 2 > math.min(z0, z1) + 0.05 then return false end
         end
     end
@@ -116,49 +118,46 @@ local function defenseSpots(a, d, count, keep)
     local want = q.pos + Vector3.new(-q.dir.Z, 0, q.dir.X) * kind[2]
     local y = tonumber(a:GetAttribute("_floor_y")) or q.pos.Y
     local look = kind[3] and axis(-q.dir) or axis(q.dir)
+    local sig = tostring(a:GetAttribute("_layout_seed")) .. "|" .. tostring(a:GetAttribute("_cover")) .. "|" .. tostring(a:GetAttribute("_walls"))
+    if sig ~= refusedSig then refusedSig, refusedCells = sig, {} end
     local cells = {}
     for i = -4, 4 do
         for j = -4, 4 do
             local x = base.X + (math.floor((want.X - base.X) / GRID) + 0.5 + i) * GRID
             local z = base.Z + (math.floor((want.Z - base.Z) / GRID) + 0.5 + j) * GRID
             local pos = Vector3.new(x, y, z)
-            if legal(a, pos, d.item_id == "arena_barricade") then table.insert(cells, { pos = pos, look = look, dist = (Vector3.new(x, 0, z) - Vector3.new(want.X, 0, want.Z)).Magnitude }) end
+            local key = ("%s %.1f,%.1f"):format(d.item_id, x, z)
+            if not refusedCells[key] and legal(a, pos, d.item_id == "arena_barricade") then table.insert(cells, { key = key, pos = pos, look = look, dist = (Vector3.new(x, 0, z) - Vector3.new(want.X, 0, want.Z)).Magnitude }) end
         end
     end
     table.sort(cells, function(u, v) return u.dist < v.dist end)
     return { table.unpack(cells, 1, 6) }
 end
-local function hasPendingDefenses()
-    local s = defenseSession()
-    if not (cfg.defenses and s and type(s.defense_units) == "table") then return false end
-    for _, d in s.defense_units do
-        if KINDS[d.item_id] and not never[d.item_id] and d.unit_uuid and (d.item_used or 0) < (d.item_cap or 1) and (d.d or 1) > 0 and (nextTry[d.unit_uuid] or 0) < os.clock() then
-            return true
-        end
+local function pendingDefenses()
+    local s, list = defenseSession(), {}
+    for _, d in s and type(s.defense_units) == "table" and s.defense_units or {} do
+        if KINDS[d.item_id] and not never[d.item_id] and d.unit_uuid and (d.item_used or 0) < (d.item_cap or 1) and (d.d or 1) > 0 and (nextTry[d.unit_uuid] or 0) < os.clock() then table.insert(list, d) end
     end
-    return false
+    return list
 end
 local function placeDefenses()
-    local a, s = workspace:FindFirstChild("_arena"), defenseSession()
-    local AP = Hub.AutoPlay
-    if not (a and s and type(s.defense_units) == "table" and AP and AP.entryPaths) then return end
+    local a, AP, mine = workspace:FindFirstChild("_arena"), Hub.AutoPlay, run
+    if not (a and AP and AP.entryPaths) then return end
     local keep = tonumber(a:GetAttribute("_base_keep_out")) or 9
     local paths = AP.entryPaths(KINDS.arena_mine[1] + keep)
     if #paths == 0 then return end
-    local list = {}
-    for _, d in s.defense_units do
-        if KINDS[d.item_id] and not never[d.item_id] and d.unit_uuid and (d.item_used or 0) < (d.item_cap or 1) and (d.d or 1) > 0 and (nextTry[d.unit_uuid] or 0) < os.clock() then table.insert(list, d) end
-    end
+    local list = pendingDefenses()
     if #list == 0 then return end
     table.sort(list, function(x, y) return RANK[x.item_id] < RANK[y.item_id] end)
     defensesBusy = true
     local okAll, errAll = xpcall(function()
         for _, d in list do
-            if not alive() or Stadium.knockedOut() then break end
+            if not alive() or run ~= mine or Stadium.knockedOut() then break end
             local done
             for _, c in defenseSpots(a, d, #paths, keep) do
                 lastMsg = nil
                 local ok, res = pcall(Game.invoke, "spawn_unit", d.unit_uuid, CFrame.lookAt(c.pos, c.pos + c.look))
+                if run ~= mine then break end
                 if ok and res == true then
                     log("defense placed", d.item_id, ("at (%.1f, %.1f) facing (%d, %d)"):format(c.pos.X, c.pos.Z, c.look.X, c.look.Z))
                     done = true
@@ -167,10 +166,11 @@ local function placeDefenses()
                 if lastMsg and os.clock() - lastMsgAt < 1 then
                     log("defense refused", d.item_id, lastMsg)
                     if lastMsg:find("can't be placed in") then never[d.item_id] = true break end
+                    if lastMsg:find("place unit here") then refusedCells[c.key] = true end -- other messages ("Wave Completed!") say nothing about the cell
                 end
                 task.wait(0.3)
             end
-            if not done then nextTry[d.unit_uuid] = os.clock() + 15 end
+            if not done and run == mine then nextTry[d.unit_uuid] = os.clock() + 15 end
             task.wait(1)
         end
     end, debug.traceback)
@@ -227,7 +227,7 @@ local function autoHeal()
     local okCore, core = pcall(Game.loader().load_core_service, script, "HeavensArenaCore")
     if not (okCore and core) then return false end
     local _, hp, _, maxHp = core.read(data)
-    if not (tonumber(hp) and tonumber(maxHp) and math.ceil(hp) < maxHp) then return false end
+    if not (tonumber(hp) and tonumber(maxHp) and maxHp - hp >= core.band_heal(data)) then return false end -- a gum that does not fit whole is wasted
     local okGs, gs = pcall(Game.data, "GameplaySettings")
     local healItem = (okGs and gs and gs.HEAVENS_ARENA and gs.HEAVENS_ARENA.heal_item) or "arena_stretchy_band"
     local inv = s and s.inventory
@@ -238,6 +238,16 @@ local function autoHeal()
     log("heal", ("%d/%d"):format(math.ceil(hp), maxHp), "gum", count, ok and tostring(res) or ("ERROR " .. tostring(res)))
     return ok and res ~= false
 end
+local function boostsToUse(cap)
+    local s = cfg.boosts and defenseSession()
+    local inv = s and s.inventory
+    if not inv then return 0, 0 end
+    return math.min(cap, inv:get_number_of_owned_item("arena_candy_bucket") or 0), math.min(cap, inv:get_number_of_owned_item("arena_fortune_teacup") or 0)
+end
+local function boostResult(ok, res)
+    if not ok then return "ERROR " .. tostring(res) end
+    return type(res) == "table" and ("used " .. tostring(res.used) .. " teacups " .. tostring(res.teacups) .. " candies " .. tostring(res.candies)) or tostring(res)
+end
 -- Results screen "Boost Your Rewards!": the game refuses Next Floor / Replay until Use Boosts or Don't Use is sent (seen live 2026-12-13: every replay
 -- vote fell through to the lobby). Same calls as the window's buttons: claim_arena_boosts(buckets, teacups) with up to max_boosts each (12), or (0, 0);
 -- Survival keeps them instead (keep_arena_boosts). Called by src/match.lua before the replay vote.
@@ -247,19 +257,10 @@ function Stadium.settleBoosts()
         local ok, err = pcall(Game.invoke, "keep_arena_boosts")
         return log("boosts kept (survival)", ok and "" or err)
     end
-    local b, t = 0, 0
-    if cfg.boosts then
-        local s = defenseSession()
-        local inv = s and s.inventory
-        local okc, gs = pcall(Game.data, "GameplaySettings")
-        local cap = okc and gs and gs.HEAVENS_ARENA and tonumber(gs.HEAVENS_ARENA.max_boosts) or 12
-        if inv then
-            b = math.min(cap, inv:get_number_of_owned_item("arena_candy_bucket") or 0)
-            t = math.min(cap, inv:get_number_of_owned_item("arena_fortune_teacup") or 0)
-        end
-    end
+    local okc, gs = pcall(Game.data, "GameplaySettings")
+    local b, t = boostsToUse(okc and gs and gs.HEAVENS_ARENA and tonumber(gs.HEAVENS_ARENA.max_boosts) or 12)
     local ok, res = pcall(Game.invoke, "claim_arena_boosts", b, t)
-    log("boosts", b, t, ok and (type(res) == "table" and ("used " .. tostring(res.used) .. " teacups " .. tostring(res.teacups) .. " candies " .. tostring(res.candies)) or tostring(res)) or ("ERROR " .. tostring(res)))
+    log("boosts", b, t, boostResult(ok, res))
 end
 -- Survival: a destroyed wall is put back on its own spot. Walls are terrain models with _box ("x0,z0,x1,z1") and an hp NumberValue (read live 2026-12-13);
 -- the spot is the game's grid (PlacementCore.arena_wall_snap(centre, along)), the call request_place_arena_wall(along, gx, gz) (returns ok, walls left).
@@ -269,7 +270,6 @@ local function placementCore()
     return ok and pc or nil
 end
 local function wallKey(m) return m:GetAttribute("_box") end
-function Stadium.wallSpots() return wallSpots end -- for checks from the executor
 -- A wall can go down while free walls are left, or (Buy Walls, user 2026-12-14) when they are gone and the game prices the next one: the same
 -- request_place_arena_wall then takes the price from the match money (wall_price in session.defense_units.arena_wall: 2,500, then x1.5 each;
 -- the game's own panel shows "expensive" when money < price).
@@ -284,6 +284,7 @@ local function canPlaceWall()
     return (cfg.buyMax <= 0 or price <= cfg.buyMax) and res ~= nil and res.Value >= price
 end
 local function replaceWalls()
+    local mine = run
     local a = workspace:FindFirstChild("_arena")
     local t = workspace:FindFirstChild("_terrain") and workspace._terrain:FindFirstChild("terrain")
     local PC = placementCore()
@@ -318,7 +319,7 @@ local function replaceWalls()
         end
     end
     for box, w in wallSpots do
-        if not alive() or Stadium.knockedOut() then return end
+        if not alive() or run ~= mine or Stadium.knockedOut() then return end
         if not canPlaceWall() then return end
         if cfg.walls and not aliveWalls[box] and (wallNext[box] or 0) < os.clock() then
             wallNext[box] = os.clock() + 10
@@ -334,12 +335,14 @@ local function replaceWalls()
             end
             local ok, placed, left = pcall(Game.invoke, "request_place_arena_wall", w.along, w.gx, w.gz)
             log("wall", w.along, w.gx, w.gz, ok and (tostring(placed) .. " left " .. tostring(left)) or ("ERROR " .. tostring(placed)))
+            if run ~= mine then return end
             if ok and type(left) == "number" and left <= 0 and not cfg.buyWalls then wallsOut = true log("walls: none left") return end
             task.wait(0.5)
         elseif cfg.repairWalls and aliveWalls[box] and (wallNext[box] or 0) < os.clock() and PC.arena_wall_repair_target(w.along, w.gx, w.gz) ~= nil then
             wallNext[box] = os.clock() + 10
             local ok, placed, left = pcall(Game.invoke, "request_place_arena_wall", w.along, w.gx, w.gz)
             log("wall repair", w.along, w.gx, w.gz, ok and (tostring(placed) .. " left " .. tostring(left)) or ("ERROR " .. tostring(placed)))
+            if run ~= mine then return end
             if ok and type(left) == "number" and left <= 0 and not cfg.buyWalls then wallsOut = true log("walls: none left") return end
             task.wait(0.5)
         end
@@ -351,7 +354,17 @@ end
 local funnelDoors, funnelBusy, refused = nil, false, false
 local funnelTurnDoors, funnelTurnAt = nil, 0
 local refusedSpots = {} -- "x,1,5" -> true: refused by the server, not tried again in this arena
-local wasStarted = false
+-- Everything that belongs to one run. A seamless replay restarts in place, and the votes to start wait for preStartBusy: this has to be done before the
+-- next vote, so it hangs on the event and not on a poll (seen live 2026-12-14: an old funnel wall took the new run's last free wall).
+local function resetRun()
+    run += 1
+    nextTry, never, refusedCells = {}, {}, {}
+    wallSpots, wallNext, wallsOut = {}, {}, false
+    funnelDoors, funnelBusy, refused, refusedSpots = nil, false, false, {}
+    funnelTurnDoors, funnelTurnAt = nil, 0
+    matchLoadedAt = os.clock()
+end
+table.insert(Hub.connections, { Disconnect = Core.on("match_restarted", resetRun) })
 local function wallStock()
     local s = defenseSession()
     local w = s and s.defense_units and s.defense_units.arena_wall
@@ -376,6 +389,7 @@ local function autoWalls()
         if os.clock() < funnelTurnAt then return end
     end
     funnelBusy = true
+    local mine = run
     task.spawn(function()
         local ok, err = pcall(function()
             local base = a:GetAttribute("_base_centre")
@@ -398,20 +412,22 @@ local function autoWalls()
                 end
             end
             -- one path solve per frame: a solve takes ~43 ms in game, 4 per frame dropped the game to ~6 fps while planning (measured 2026-12-14)
-            local chosen, first, last = Funnel.plan(m, spots, left, function() task.wait() end)
+            local chosen, first, last = Funnel.plan(m, spots, left, function() task.wait() if run ~= mine then error("the match restarted", 0) end end)
             log("funnel", #spots, "spots, entries", first.entries, "->", last.entries, "path", math.floor(first.length), "->", math.floor(last.length), "walls", #chosen, "of", left)
             for _, w in chosen do
-                if not alive() then break end
+                if not alive() or run ~= mine then break end
                 -- the live map right before each wall (other players' walls included): never cut a door off from the base
                 local live = Funnel.map({ _cover = a:GetAttribute("_cover"), _walls = a:GetAttribute("_walls"), _open_doors = a:GetAttribute("_open_doors"), base = { base.X, base.Z } })
                 Funnel.add(live, Funnel.wallRect(live, w.along, w.gx, w.gz), 1)
                 if Funnel.evaluate(live).unreachable > 0 then log("funnel wall", w.along, w.gx, w.gz, "skipped: would close the last way in") continue end
                 local okp, placed, l2 = pcall(Game.invoke, "request_place_arena_wall", w.along, w.gx, w.gz)
                 log("funnel wall", w.along, w.gx, w.gz, okp and (tostring(placed) .. " left " .. tostring(l2)) or ("ERROR " .. tostring(placed)))
+                if run ~= mine then break end
                 if not (okp and placed) then refused = true refusedSpots[w.along .. "," .. w.gx .. "," .. w.gz] = true end
                 task.wait(0.6)
             end
         end)
+        if run ~= mine then return end
         if not ok then log("ERROR funnel", err) end
         -- set also after an error, so a failing plan is not retried every 2 s; a refused wall = plan again with what is left (once per refusal)
         funnelDoors = not (refused and ok) and doors or nil
@@ -428,7 +444,7 @@ function Stadium.preStartBusy()
         return false
     end
     if os.clock() - matchLoadedAt >= 8 then return false end
-    if defensesBusy or funnelBusy or hasPendingDefenses() then return true end
+    if defensesBusy or funnelBusy or cfg.defenses and #pendingDefenses() > 0 then return true end
     local level = Game.loader().LevelData
     local a = workspace:FindFirstChild("_arena")
     if cfg.funnel and level and level._heavens_arena_mode == "survival" and a then
@@ -497,9 +513,17 @@ local function lobbyFloor()
     return nil
 end
 local function survivalJoin() return cfg.mode == "Join Survival" end
+-- Nothing to enter for a while: blocked() gives the lobby to the modes below. Saved, because those teleport and reload the hub.
+local function rest(sec, why)
+    cfg.rest = { till = os.time() + sec, why = why, mode = cfg.mode }
+    Core.save_config()
+    log("resting", sec, "s:", why)
+    say(why)
+end
 
 -- Join Survival: someone else's lobby from the game's Browse list (get_survival_lobbies -> { id, host, host_name, players, max, kicked }),
--- request_join_lobby(id) (n_d7cb22c3a090 _join). Joining is free; we never host, so no Host Key is spent. No open lobby for 2 minutes = a new public server.
+-- request_join_lobby(id) (n_d7cb22c3a090 _join). Joining is free; we never host, so no Host Key is spent. No open lobby for 2 minutes = a new public server;
+-- none there either = the modes below play for 15 minutes.
 local noneSince
 local function inLobby()
     local ok, m = pcall(function() return Game.loader().load_client_service(script, "LobbyServiceClient").current_lobby_model end)
@@ -515,6 +539,7 @@ local function joinSurvival()
     end
     if best then
         noneSince = nil
+        if cfg.joinEmpty then cfg.joinEmpty = nil Core.save_config() end
         say(("joining %s's Survival lobby (%d/%d)"):format(tostring(best.host_name), tonumber(best.players) or 0, tonumber(best.max) or 4))
         local ok2, res = pcall(Game.invoke, "request_join_lobby", best.id)
         log("survival join", best.host_name, best.id, ok2, res)
@@ -523,6 +548,12 @@ local function joinSurvival()
     noneSince = noneSince or os.clock()
     if os.clock() - noneSince < 120 then say("no open Survival lobby yet, looking again") return end
     noneSince = nil
+    cfg.joinEmpty = (cfg.joinEmpty or 0) + 1
+    if cfg.joinEmpty >= 2 then
+        cfg.joinEmpty = nil
+        return rest(900, "no open Survival lobby, trying again later")
+    end
+    Core.save_config() -- the move reloads the hub
     say("no Survival lobby here: moving to another server")
     local ok3, err = pcall(Game.invoke, "arena_lobby_switch", lobbyFloor() or 1, false)
     log("survival: no lobby for 2 min, arena_lobby_switch", ok3, err)
@@ -549,6 +580,20 @@ local function hostKeys()
     local pd = Game.profile()
     local core = Game.loader().load_core_service(script, "HeavensArenaCore")
     return pd and core.survival_keys_left(pd._heavens_arena, workspace:GetServerTimeNow()) or 0
+end
+-- No Host Keys here and nobody else formed a party: after 10 minutes the modes below play, until there are keys or an invite (blocked).
+local noHostSince
+local function noHost(text)
+    noHostSince = noHostSince or os.clock()
+    if os.clock() - noHostSince < 600 then return say(text) end
+    noHostSince = nil
+    rest(3600, "nobody in the group has Host Keys")
+end
+local function groupInvite()
+    local svc = guiService()
+    local names, invites = groupNames(), svc and svc.party_ui and svc.party_ui.incoming_invites
+    for p in type(invites) == "table" and invites or {} do if table.find(names, p.Name:lower()) then return true end end
+    return false
 end
 local function groupPad(set)
     local f = workspace:FindFirstChild("_PORTALS") and workspace._PORTALS:FindFirstChild("Lobbies")
@@ -595,6 +640,7 @@ local function groupStep()
     -- lobby pulls the party). A host with no Host Keys leaves the party; the party passes on or ends, and the first one with keys (15 s apart in name
     -- order) forms a new one. Everyone else only accepts the invites of group members.
     local keys = hostKeys()
+    if keys > 0 then noHostSince = nil end
     local iOwn, follower = false, false
     if Hub.Party and #others > 0 then
         local ownerId = Hub.Party.owner()
@@ -602,8 +648,8 @@ local function groupStep()
         if ownerId then for _, p in here do if p.UserId == ownerId then ownerIn = true end end end
         iOwn = ownerId == LP.UserId
         if iOwn and keys <= 0 then
-            say("no Host Keys: stepping down as host")
             if os.clock() - leftAt > 10 then leftAt = os.clock() log("group: out of Host Keys, party_leave", pcall(Game.invoke, "party_leave")) end
+            noHost("no Host Keys: stepping down as host")
             return
         end
         if ownerId and not ownerIn then
@@ -618,11 +664,11 @@ local function groupStep()
                 say("forming the party")
                 Hub.Party.invite(others)
             else
-                say("waiting for a host with Host Keys to form the party")
+                (keys > 0 and say or noHost)("waiting for a host with Host Keys to form the party")
             end
             return
         end
-        partySince = nil
+        partySince, noHostSince = nil, nil
         if iOwn then Hub.Party.invite(others) else Hub.Party.accept(others) follower = true end
     end
     -- regroup: someone is missing. Right after a regroup leave (cfg.regroupAt) no waiting; while a missing one is online the group waits up to
@@ -705,7 +751,7 @@ local function groupStep()
         return
     end
     if follower then say("waiting for the host to open Survival") return end
-    if keys <= 0 then say("no Host Keys") return end
+    if keys <= 0 then return noHost("no Host Keys") end
     say(("hosting Survival for the group (%d Host Keys left)"):format(keys))
     log("group: open survival", keys, "keys", pcall(Game.invoke, "open_arena_portal", { difficulty = "Hard", mode = "survival" }))
 end
@@ -746,7 +792,7 @@ task.spawn(function()
     end
 end)
 
-local busyUntil = 0
+local busyUntil, openTries = 0, 0
 local function enter()
     if Stadium.group() then return groupStep() end
     if not Game.loader().IsArenaLobby then
@@ -771,13 +817,21 @@ local function enter()
         say(("entering %s floor %d"):format(cfg.mode, floor))
         args = { difficulty = "Hard", floor = floor, mode = cfg.mode:lower() }
     end
-    local ok, err = pcall(Game.invoke, "open_arena_portal", args)
-    if not ok then log("ERROR open_arena_portal", err) say("could not open: " .. tostring(err)) return end
+    if openTries >= 3 then -- still in this lobby after three tries
+        openTries = 0
+        local left = ownPad()
+        if left then log("leaving our pad", pcall(Game.invoke, "request_leave_lobby", left.Name)) end -- the modes below need their own
+        return rest(300, "the Stadium did not open, trying again later")
+    end
+    openTries += 1
+    local ok, res = pcall(Game.invoke, "open_arena_portal", args)
+    log("open_arena_portal", cfg.mode, "try", openTries, ok, tostring(res))
+    if not ok then say("could not open: " .. tostring(res)) return end
     task.wait(1.5)
     local pad = ownPad()
     if pad then
         local ok2, err2 = pcall(Game.invoke, "request_start_game", pad.Name)
-        if not ok2 then log("ERROR request_start_game", err2) end
+        log("request_start_game", ok2, tostring(err2))
     end
 end
 
@@ -790,21 +844,12 @@ local function settleSavedBoosts()
     savedDone = true
     local ok, r = pcall(Game.invoke, "get_arena_saved_boost")
     if not (ok and type(r) == "table" and tonumber(r.pay) and r.pay > 0 and tonumber(r.cap) and r.cap >= 1) then return end
-    local b, t = 0, 0
-    if cfg.boosts then
-        local s = defenseSession()
-        local inv = s and s.inventory
-        if inv then
-            b = math.min(math.floor(r.cap), inv:get_number_of_owned_item("arena_candy_bucket") or 0)
-            t = math.min(math.floor(r.cap), inv:get_number_of_owned_item("arena_fortune_teacup") or 0)
-        end
-    end
+    local b, t = boostsToUse(math.floor(r.cap))
     local ok2, res = pcall(Game.invoke, "claim_arena_saved_boosts", b, t)
-    log("saved survival boosts", b, t, ok2 and (type(res) == "table" and ("used " .. tostring(res.used) .. " teacups " .. tostring(res.teacups) .. " candies " .. tostring(res.candies)) or tostring(res)) or ("ERROR " .. tostring(res)))
+    log("saved survival boosts", b, t, boostResult(ok2, res))
     local w = LP.PlayerGui:FindFirstChild("ArenaBoostWindow", true)
     if w and w:IsA("GuiObject") then w.Visible = false end
 end
-Stadium.settleSavedBoosts = settleSavedBoosts
 
 -- Why the Stadium cannot be entered at all right now (nil = it can): the joiner then gives the lobby to the modes below it.
 function Stadium.blocked()
@@ -816,6 +861,8 @@ function Stadium.blocked()
     elseif cfg.mode == "Host Survival" and Game.profile() and hostKeys() <= 0 then
         why = "no Host Keys left"
     end
+    local r = cfg.rest
+    if not why and r and r.mode == cfg.mode and os.time() < r.till and not (Stadium.group() and (hostKeys() > 0 or groupInvite())) then why = r.why end
     if why then say(why) end
     return why
 end
@@ -881,8 +928,8 @@ if T then
         if floor then floor:SetVisible(not surv) end
         if gd then gd:SetVisible(cfg.mode == "Group Survival") end
     end
-    g:AddToggle("StadiumOn", { Text = "Auto Play", Tooltip = "In the lobby it enters the mode below. In a Stadium match it places and upgrades your units around the enemy paths, starts the match, skips waves and replays. Only works in Heaven's Stadium.", Default = cfg.on, Callback = set("on") })
-    g:AddDropdown("StadiumMode", { Text = "Mode", Tooltip = "Fight replays a floor you cleared and loses no HP. Climb plays your next floor: a win moves you up, a loss costs HP and a floor. Host Survival starts a Survival run alone (1 Host Key each). Join Survival joins other players' Survival lobbies (free, never spends a Host Key). Group Survival plays Survival with the Group names below, one host at a time.", Values = { "Fight", "Climb", "Host Survival", "Join Survival", "Group Survival" }, Default = cfg.mode, Callback = function(v) set("mode")(v) showMode() end })
+    g:AddToggle("StadiumOn", { Text = "Auto Play", Tooltip = "In the lobby it enters the mode below. In a Stadium match it places and upgrades your units around the enemy paths, starts the match, skips waves and replays. Only works in Heaven's Stadium.", Default = cfg.on, Callback = function(v) cfg.rest = nil set("on")(v) end })
+    g:AddDropdown("StadiumMode", { Text = "Mode", Tooltip = "Fight replays a cleared floor and can cost HP, Climb plays your next floor without costing HP, and the Survival modes host, join or share a Survival run.", Values = { "Fight", "Climb", "Host Survival", "Join Survival", "Group Survival" }, Default = cfg.mode, Callback = function(v) set("mode")(v) showMode() end })
     highest = g:AddToggle("StadiumHighest", { Text = "Highest Floor", Tooltip = "Fight: your best cleared floor. Climb: your next floor. Off uses the floor below.", Default = cfg.highest, Callback = set("highest") })
     floor = g:AddSlider("StadiumFloor", { Text = "Floor", Suffix = " floor", Default = cfg.floor, Min = 1, Max = 200, Rounding = 0, Callback = set("floor") })
     -- players in this server plus the ones already picked (a friend may be loading in)
@@ -915,7 +962,7 @@ if T then
     local m = T:AddLeftGroupbox("In the Match", "swords")
     m:AddToggle("StadiumDefenses", { Text = "Auto Place Defenses", Tooltip = "Places your Defenses: mines and the Crusader Decoy on the enemy path at each entry, cannons a little behind them facing the enemies.", Default = cfg.defenses, Callback = set("defenses") })
     m:AddToggle("StadiumCharm", { Text = "Auto Use Active Charm", Tooltip = "Automatically casts equipped active charms (e.g. Clockwork Round) when off cooldown during a Stadium match.", Default = cfg.charm, Callback = set("charm") })
-    m:AddToggle("StadiumHeal", { Text = "Auto Heal (Texture Gum)", Tooltip = "Uses Texture Gum automatically in the lobby (before entering) or before Wave 1 / after a match when your Stadium HP is below max.", Default = cfg.heal, Callback = set("heal") })
+    m:AddToggle("StadiumHeal", { Text = "Auto Heal (Texture Gum)", Tooltip = "Uses Texture Gum between matches when the whole heal fits.", Default = cfg.heal, Callback = set("heal") })
     m:AddToggle("StadiumMoves", { Text = "Use Moves", Tooltip = "Moves a unit that reaches much less of the enemy path than it would at the busiest entry (after walls or new doors change the paths).", Default = cfg.moves, Callback = set("moves") })
     m:AddToggle("StadiumBoosts", { Text = "Use Boosts", Tooltip = "At the results screen: on uses your Candy Buckets and Fortune Teacups (up to the game's limit each), off picks Don't Use. One of the two has to be picked before the next floor.", Default = cfg.boosts, Callback = set("boosts") })
     m:AddSlider("StadiumHordeWave", { Text = "Stop Auto Hordes", Tooltip = "Switches Auto Hordes to the choice below from this wave on. 0 = off, leaves the game's setting alone.", Default = cfg.hordeWave, Min = 0, Max = 100, Rounding = 0, Suffix = " wave", Callback = function(v) set("hordeWave")(v) if hordeThen then hordeThen:SetVisible(v > 0) end end })
@@ -984,6 +1031,7 @@ if T then
         end })
     end
     local per = T:AddRightTabbox()
+    per.Name = "Unit Limits" -- layout.lua puts it right under the Team box
     local t1 = per:AddTab("Caps")
     t1:AddLabel("Place Cap: copies to place. 0 = as many as allowed, -1 = leave this unit out.", true)
     perUnit(t1, "limit")
@@ -1034,12 +1082,16 @@ if T then
     end)
 end
 
+local function flag(name)
+    local data = workspace:FindFirstChild("_DATA")
+    local v = data and data:FindFirstChild(name)
+    return v ~= nil and v.Value == true
+end
 task.spawn(function()
     while alive() do
         task.wait(2)
-        local data = workspace:FindFirstChild("_DATA")
-        local started = data and data.GameStarted.Value
-        local finished = data and data.GameFinished.Value
+        local mine = run
+        local started, finished = flag("GameStarted"), flag("GameFinished")
         local active = Stadium.piloting() and not finished
         local playing = active and started
         if cfg.heal and cfg.on and inArena() and (not started or finished) then
@@ -1056,19 +1108,15 @@ task.spawn(function()
         end
         local level = Game.loader().LevelData
         local survival = level and level._heavens_arena_mode == "survival"
-        -- Before a run starts (also a replay "restarted in place"): forget the last run's walls, or Replace Broken Walls rebuilds them (seen live
-        -- 2026-12-14: an old funnel wall took the new run's last free wall).
-        if not started and wasStarted then wallSpots, wallNext, wallsOut, funnelDoors, refusedSpots, matchLoadedAt = {}, {}, false, nil, {}, os.clock() end
-        wasStarted = started
         if active then
             local ok, err = pcall(autoHordes)
             if not ok then log("ERROR auto hordes", err) end
         end
-        if cfg.funnel and survival and active then
+        if cfg.funnel and survival and active and run == mine then
             local ok, err = xpcall(autoWalls, debug.traceback)
             if not ok then log("ERROR funnel", err) end
         end
-        if (cfg.walls or cfg.repairWalls) and playing and survival and not funnelBusy then
+        if (cfg.walls or cfg.repairWalls) and playing and survival and not funnelBusy and run == mine then -- a restart during this pass: the old walls may still be listed
             local ok, err = xpcall(replaceWalls, debug.traceback)
             if not ok then log("ERROR walls", err) end
         end

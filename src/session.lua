@@ -24,17 +24,8 @@ do
     if os.time() - (st.last or 0) > IDLE then st = fresh() end
 end
 
-local function readable(id)
-    id = tostring(id):gsub("^_+", ""):gsub("__.*$", ""):gsub("_", " ")
-    return (id:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
-end
-local function itemName(id)
-    local ok, d = pcall(Game.data, "Items")
-    local it = ok and type(d) == "table" and d[id]
-    return (it and it.name) or readable(id)
-end
 local NAMED = { gems = "Gems", gold = "Gold", xp = "XP" }
-local function label(id) return NAMED[id] or itemName(id) end
+local function label(id) return NAMED[id] or Hub.RunLog.itemName(id) end
 
 -- What one run log record gave: { id = amount } (gems, gold, xp, currencies, items).
 local function gainsOf(rec)
@@ -54,11 +45,7 @@ local function gainsOf(rec)
     for k, v in items do add(k, v) end
     return out
 end
-local function unitName(id)
-    local ok, d = pcall(Game.data, "Units")
-    return ok and d[id] and d[id].name or readable(id)
-end
-Session.gainsOf, Session.label, Session.unitName = gainsOf, label, unitName
+Session.gainsOf, Session.label = gainsOf, label
 
 local unsub = Core.on("run_finished", function(rec)
     local began = os.time() - (tonumber(rec.time) or 0) -- the gap is measured to the start of the match, not to its end
@@ -74,7 +61,7 @@ local unsub = Core.on("run_finished", function(rec)
     st.modes[key] = m
     for k, v in gainsOf(rec) do st.gains[k] = (st.gains[k] or 0) + v end
     for i, id in type(rec.new_unit_ids) == "table" and rec.new_unit_ids or {} do
-        if id then table.insert(st.units, unitName(id)) end
+        if id then table.insert(st.units, Hub.RunLog.unitName(id)) end
     end
     save()
 end)
@@ -84,11 +71,7 @@ local function clock(secs)
     secs = math.max(math.floor(secs), 0)
     return ("%dh %02dm"):format(secs // 3600, (secs % 3600) // 60)
 end
-local function short(n)
-    if n >= 1e6 then return ("%.1fM"):format(n / 1e6) elseif n >= 1e4 then return ("%.1fK"):format(n / 1e3) end
-    return tostring(math.floor(n + 0.5))
-end
-Session.short = short
+local short = Core.short
 
 -- Gains sorted biggest first, as "Name total (per hour)".
 local function gainLines(limit)

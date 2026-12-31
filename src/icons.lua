@@ -1,6 +1,6 @@
 -- Icons: export the game's flat currency images as small transparent PNGs (Data/icons/zh_<name>.png) to upload to
 -- Discord as custom emoji. Roblox serves these assets to nobody but the game (thumbnail API: private image, download: 403),
--- so the pixels are read from the client with EditableImage. Loaded only by the Webhook tab's export button.
+-- so the pixels are read from the client with EditableImage. Loaded by hand from the console: getgenv().ZenoHub.require("icons").export().
 local Hub = ...
 local Game = Hub.Game
 local Icons = {}

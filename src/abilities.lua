@@ -60,11 +60,13 @@ if not cfg.ritual_v1 then
     cfg.smart_units.megumi2_evolved, cfg.ritual_v1 = true, true
     Core.save_config()
 end
--- Summer Hunt started by Auto Summer Hunt: its own settings (src/summer.lua), the saved ones are not read or written.
+-- Hunt and Takedown Farm matches: their own smart units (the saved list is not read or written), the player's settings for how a unit is cast.
+local saved = cfg
+local function setBoth(key, v) cfg[key], saved[key] = v, v Core.save_config() end
 do
     local ok, ov = pcall(function() return (Hub.Takedown and Hub.Takedown.pilotAbility(SMART_ORDER)) or (Hub.Summer and Hub.Summer.pilotAbility(SMART_ORDER)) end)
     if ok and ov then
-        ov.gap = cfg.gap
+        for _, k in { "gap", "buddha_form", "warlord_mode", "nuke_aim" } do ov[k] = saved[k] end
         cfg = ov
     end
 end
@@ -85,19 +87,6 @@ local function equipped()
     end
     return out
 end
-
--- In a match the hotbar (GUIService) is ready a few seconds after the hub loads and profile_data is nil
--- there, so a single read at load saw nothing and the unit rows never appeared (user, 2026-10-25): wait.
-local function equippedWait()
-    local tries = Hub.mode == "match" and 30 or 1
-    for i = 1, tries do
-        local ok, ids = pcall(equipped)
-        if ok and #ids > 0 then return ids end
-        if i < tries then task.wait(1) end
-    end
-    return {}
-end
-local equippedIds = equippedWait()
 
 -- Smart handles a unit when Smart is on and the unit is selected (the macro skips its ability steps then).
 function Abilities.handles(u)
@@ -121,13 +110,13 @@ if Tabs then
         end
     end
     local boom = Hub.Units and Hub.Units.box("megumin_evolved")
-    ;(boom or box):AddToggle("AbilityNukeAim", { Text = "Explosion Aim", Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.", Default = cfg.nuke_aim ~= false, Callback = function(v) cfg.nuke_aim = v Core.save_config() end })
+    ;(boom or box):AddToggle("AbilityNukeAim", { Text = "Explosion Aim", Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.", Default = cfg.nuke_aim ~= false, Callback = function(v) setBoth("nuke_aim", v) end })
     local bud = Hub.Units and Hub.Units.box("buddha_evolved")
-    ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) cfg.buddha_form = v Core.save_config() end })
+    ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) setBoth("buddha_form", v) end })
     local meg = Hub.Units and Hub.Units.box("megumi2_evolved")
-    ;(meg or box):AddDropdown("AbilityWarlordMode", { Text = "Holy Warlord Mode", Tooltip = "How the Holy Warlord fights. Auto switches between Boss and Attack.", Values = WARLORD_MODES, Default = cfg.warlord_mode, Callback = function(v) cfg.warlord_mode = v Core.save_config() end })
+    ;(meg or box):AddDropdown("AbilityWarlordMode", { Text = "Holy Warlord Mode", Tooltip = "How the Holy Warlord fights. Auto switches between Boss and Attack.", Values = WARLORD_MODES, Default = cfg.warlord_mode, Callback = function(v) setBoth("warlord_mode", v) end })
     local shadow = Hub.Units and Hub.Units.box("homura_evolved")
-    ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap", Suffix = " s", Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) cfg.gap = v Core.save_config() end })
+    ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap", Suffix = " s", Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) setBoth("gap", v) end })
 end
 
 if Hub.mode ~= "match" then return Abilities end
@@ -136,9 +125,8 @@ if Hub.mode ~= "match" then return Abilities end
 -- Only hotbar units: summons (Erwin's aot_generic scouts) also carry an active_attack stat, and casting
 -- them failed twice a second (406 failed calls in one match, 2026-10-23).
 local hotbarIds = {}
-for _, id in equippedIds do hotbarIds[id] = true end
-task.spawn(function()
-    for _ = 1, 30 do
+task.spawn(function() -- the hotbar can be readable only some seconds after the match loads
+    while alive() do
         local ok, ids = pcall(equipped)
         if ok and #ids > 0 then for _, id in ids do hotbarIds[id] = true end return end
         task.wait(1)
@@ -617,12 +605,6 @@ local function allMine()
 end
 local sacPlan, sacAt, sacHeld, sacMax, sacCount, sacSince = nil, 0, nil, 6, 0, 0
 local function sacReset() Abilities.sacrificed, Abilities.sacReady, Abilities.sacNeed, sacPlan, sacHeld, sacMax, sacCount = nil, nil, nil, nil, nil, 6, 0 end
--- a seamless replay starts a new round in the same match: Griffin is placed and sacrificed again
-task.spawn(function()
-    local fin = workspace:WaitForChild("_DATA", 30)
-    fin = fin and fin:WaitForChild("GameFinished", 10)
-    if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v) if not v then sacReset() end end)) end
-end)
 Abilities.SAC_IDS, Abilities.smart = SAC_IDS, smartOn
 -- He has his final form (buff or damage) this round: no second one is placed or fed.
 local function finalForm()
@@ -717,7 +699,7 @@ local function runForm(units)
     end
 end
 
--- Storm Ark (Enel (Rumble), `enel:ship`, 60 s cooldown, castable from upgrade 0; live on rubithhh 2026-12-06): a cast spawns one Storm Ark for the whole player
+-- Storm Ark (Enel (Rumble), `enel:ship`, 60 s cooldown, castable from upgrade 0; seen live 2026-12-06): a cast spawns one Storm Ark for the whole player
 -- and it stays out for minutes. A cast while one is out still returns true, spawns nothing and uses up the 60 s cooldown, so only cast when none of ours is out.
 local function arkOut()
     for _, e in workspace._UNITS:GetChildren() do
@@ -834,6 +816,8 @@ local function pass()
         if not ok then Core.log("ERROR ability", id, err) end
     end
 end
+-- a seamless replay starts a new round in the same match: Griffin is placed and sacrificed again
+table.insert(Hub.connections, { Disconnect = Core.on("match_restarted", sacReset) })
 local lastErr
 task.spawn(function()
     while alive() do

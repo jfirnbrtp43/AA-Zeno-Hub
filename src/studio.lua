@@ -1,6 +1,6 @@
--- Macro Studio (docs/features/macro-studio-research.md): a second window for macros, in Zeno Hub's own look (Obsidian's scheme: soft dark panels, pink accent,
--- flat outlined cards). Own ScreenGui, not an Obsidian tab. Pages: Run (now playing, activity), Macros (local library with unit pictures).
--- It only drives what the Macro tab already has (Core.config.macro, Library.Options / Toggles), so the Obsidian tab stays the fallback.
+-- Macro Studio (docs/features/macro-studio-research.md): a second window for macros, in Zeno Hub's own look (soft dark panels, pink accent,
+-- flat outlined cards). Own ScreenGui, not a tab. Pages: Run (now playing, activity), Macros (local library with unit pictures).
+-- It only drives what the Macro tab already has (Core.config.macro, Library.Options / Toggles), so the Macro tab stays the fallback.
 -- Cut on purpose (2026-11-21): Catalog (no backend), Team page, play settings, favorites / filters / search. See docs/features/macro-studio-research.md.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
@@ -15,7 +15,7 @@ local mcfg = Core.config.macro or {}
 Core.config.macro = mcfg
 local lib = Hub.UI and Hub.UI.Library
 
------------------------------------------------------------------- style kit (Zeno Hub's Obsidian scheme)
+------------------------------------------------------------------ style kit (Zeno Hub's scheme)
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local Scheme = lib and lib.Scheme
 local function scheme(key, default) return Scheme and Scheme[key] or default end
@@ -46,14 +46,8 @@ local function label(parent, props)
 end
 local function lift(c, k) return c:Lerp(Color3.new(1, 1, 1), k) end
 
--- Icons from Obsidian's Lucide set when it is loaded; a text glyph otherwise. Returns the object and the property that colors it.
-local function icon(name, size, parent, color, glyph)
-    local ic = lib and pcall(lib.GetIcon, lib, name) and lib:GetIcon(name)
-    if ic then
-        local ok, o = pcall(lib.CreateIcon, lib, ic, { Size = UDim2.fromOffset(size, size), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), ImageColor3 = color or C.text, BackgroundTransparency = 1 })
-        if ok and o then o.Parent = parent return o, (o:IsA("ImageLabel") or o:IsA("ImageButton")) and "ImageColor3" or "TextColor3" end
-    end
-    return label(parent, { Size = UDim2.fromScale(1, 1), Text = glyph or "?", TextSize = size, FontFace = F.bold, TextColor3 = color or C.text }), "TextColor3"
+local function icon(size, parent, color, glyph)
+    return label(parent, { Size = UDim2.fromScale(1, 1), Text = glyph, TextSize = size, FontFace = F.bold, TextColor3 = color })
 end
 
 -- Flat button: accent fill (primary), outlined (ghost), or green. Hover lightens it.
@@ -76,7 +70,7 @@ local function restyle(b, t, line, kind) -- change a button's kind (Start <-> St
     line.Color = kind == "primary" and C.accent or (kind == "good" and C.green or C.line)
 end
 
--- Flat outlined panel (Obsidian groupbox look). `accent` true = accent outline.
+-- Flat outlined panel (groupbox look). `accent` true = accent outline.
 local function card(parent, size, accent, class)
     local f = new(class or "Frame", { Size = size, BackgroundColor3 = C.main, AutoButtonColor = class and false or nil, Text = class and "" or nil }, parent)
     corner(f, 8)
@@ -138,17 +132,13 @@ local function assignments(name) -- { mode, map } this macro is assigned to
     return out
 end
 
-local function viaOption(opt, value) -- through Obsidian's own control so its callback (save, start) runs and the Macro tab stays in step
+local function viaOption(opt, value) -- through the tab's own control so its callback (save, start) runs and the Macro tab stays in step
     local o = lib and (lib.Toggles[opt] or lib.Options[opt])
     if o and o.SetValue then o:SetValue(value) return true end
     return false
 end
-local function syncDropdowns()
-    if not lib then return end
-    local names = macroNames()
-    local a, b = lib.Options.MacroRecordFile, lib.Options.MacroStageMacro
-    if a and a.SetValues then pcall(a.SetValues, a, names) end
-    if b and b.SetValues then local n = table.clone(names) table.insert(n, 1, "None") pcall(b.SetValues, b, n) end
+local function syncDropdowns() -- the Macro tab's lists, after a file or an assignment changed here
+    if Hub.Macro and Hub.Macro.refreshUI then pcall(Hub.Macro.refreshUI) end
 end
 local function selectMacro(name)
     if not viaOption("MacroRecordFile", name) then mcfg.file = name Core.save_config() end
@@ -156,45 +146,25 @@ end
 local function notify(text) if lib then lib:Notify(text, 4) end end
 
 -- Unit pictures: the game's own unit frame (as the Units tab), a saved PNG, or letters.
-local GUI
-local pics = {} -- id -> template frame | false
-local function keepIdentity(fn, ...)
-    local ident = getthreadidentity and getthreadidentity() or 8
-    local res = table.pack(pcall(fn, ...))
-    if setthreadidentity then pcall(setthreadidentity, math.max(ident, 8)) end
-    return table.unpack(res, 1, res.n)
-end
+local pics = {} -- id -> the game's own picture, cloned per use
+local missed = {} -- id -> when the game last had no picture of it: the model can arrive later, so it is asked again, but not on every redraw
 local function picture(id)
-    if pics[id] ~= nil then return pics[id] and pics[id]:Clone() end
-    pics[id] = false
-    if not GUI then keepIdentity(function() GUI = Game.loader().load_client_service(script, "GUIService") end) end
-    if GUI then
-        local ok, f = keepIdentity(GUI.make_unit_frame, id, 0, nil, {}, true, { hide_extra_info = true, _from_moving_ui = true })
-        if ok and typeof(f) == "Instance" then
-            for _, k in f:GetChildren() do if k:IsA("UIScale") or k:IsA("UIAspectRatioConstraint") then k:Destroy() end end
-            for _, n in { "TradeIcon", "BlackedOut", "EquippedList", "LockIcon", "Cost", "SellIcon", "FuseIcon", "EvolveArrow", "NEW", "name" } do
-                local o = f:FindFirstChild(n)
-                if o then o.Visible = false end
-            end
+    local at = missed[id]
+    if not pics[id] and not (at and os.clock() - at < 10) then
+        local f, placeholder = Hub.UIKit.unitPicture(id)
+        if f and not placeholder then
             for _, c in f:GetChildren() do if c:IsA("TextLabel") then c.Visible = false end end
-            f.AutoButtonColor, f.Active = false, false
-            local view = f:FindFirstChild("View", true)
-            local wm = view and view:FindFirstChildWhichIsA("WorldModel")
-            local model = wm and wm:FindFirstChildWhichIsA("Model")
-            if model and model.Name ~= "unselected_unit" then pics[id] = f return f:Clone() end
-            f:Destroy()
+            f.Active = false
+            pics[id] = f
+            if at then Core.log("studio: unit picture arrived late", id) end
+        else
+            if f then f:Destroy() end
+            missed[id] = os.clock()
         end
     end
-    local ok, p = pcall(function()
-        local file = Core.paths.data .. "/unit_icons/" .. id .. ".png"
-        return isfile(file) and getcustomasset(file)
-    end)
-    if ok and p then
-        local img = new("ImageLabel", { Image = p, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit })
-        pics[id] = img
-        return img:Clone()
-    end
-    return nil
+    if pics[id] then return pics[id]:Clone() end
+    local image = Hub.UIKit.savedPicture(id)
+    return image and new("ImageLabel", { Image = image, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit })
 end
 local function unitIcon(parent, id, size, props)
     local slot = new("Frame", { Size = UDim2.fromOffset(size, size), BackgroundColor3 = C.bg, ClipsDescendants = true }, parent)
@@ -292,7 +262,7 @@ local pickerName = label(picker, { Size = UDim2.new(1, -40, 0, 17), Position = U
 label(picker, { Size = UDim2.new(1, -40, 0, 13), Position = UDim2.fromOffset(12, 19), Text = "Select Macro", TextSize = 10, TextColor3 = C.dim, TextXAlignment = Enum.TextXAlignment.Left })
 do
     local arrow = new("Frame", { Size = UDim2.fromOffset(20, 20), AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), BackgroundTransparency = 1 }, picker)
-    icon("chevron-down", 16, arrow, C.sub, "v")
+    icon(16, arrow, C.sub, "v")
 end
 picker.MouseButton1Click:Connect(function()
     local names = macroNames()
@@ -315,7 +285,7 @@ local close = button(top, "", UDim2.fromOffset(36, 36), "ghost")
 close.AnchorPoint, close.Position = Vector2.new(1, 0), UDim2.new(1, -12, 0, 8)
 do
     local holder = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, close)
-    icon("x", 16, holder, C.sub, "x")
+    icon(16, holder, C.sub, "x")
 end
 close.MouseButton1Click:Connect(function() Studio.close() end)
 
@@ -335,11 +305,11 @@ local function showPage(name)
         tw(r.bg, 0.12, { BackgroundTransparency = on and 0 or 1 })
         r.bar.Visible = on
         r.label.TextColor3 = on and C.text or C.sub
-        r.icon[r.prop] = on and C.accent or C.dim
+        r.icon.TextColor3 = on and C.accent or C.dim
     end
     if pages[name].refresh then pages[name].refresh() end
 end
-local function addPage(name, iconName, glyph, build)
+local function addPage(name, glyph, build)
     local frame = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, pagesHolder)
     local page = { frame = frame }
     pages[name] = page
@@ -350,9 +320,9 @@ local function addPage(name, iconName, glyph, build)
     local bar = new("Frame", { Size = UDim2.fromOffset(3, 18), Position = UDim2.new(0, 0, 0.5, -9), BackgroundColor3 = C.accent, Visible = false }, bg)
     corner(bar, 2)
     local holder = new("Frame", { Size = UDim2.fromOffset(20, 20), Position = UDim2.new(0, 14, 0.5, -10), BackgroundTransparency = 1 }, b)
-    local ic, prop = icon(iconName, 17, holder, C.dim, glyph)
+    local ic = icon(17, holder, C.dim, glyph)
     local lb = label(b, { Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(42, 0), Text = name, TextSize = 14, TextColor3 = C.sub, TextXAlignment = Enum.TextXAlignment.Left })
-    railBtns[name] = { bg = bg, bar = bar, label = lb, icon = ic, prop = prop }
+    railBtns[name] = { bg = bg, bar = bar, label = lb, icon = ic }
     b.MouseEnter:Connect(function() if current ~= name then tw(bg, 0.1, { BackgroundTransparency = 0.6 }) end end)
     b.MouseLeave:Connect(function() if current ~= name then tw(bg, 0.1, { BackgroundTransparency = 1 }) end end)
     b.MouseButton1Click:Connect(function() showPage(name) end)
@@ -403,14 +373,14 @@ local function cardFor(grid, it, order)
         corner(del, 6)
         local ds = stroke(del, 1, C.line)
         local di = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1 }, del)
-        local ic, prop = icon("trash-2", 14, di, C.dim, "x")
+        local ic = icon(14, di, C.dim, "x")
         local armed
         del.MouseButton1Click:Connect(function()
             if armed then it.onDelete() return end
             armed = true
             ds.Color = C.red
-            ic[prop] = C.red
-            task.delay(2.5, function() if del.Parent then armed = false ds.Color = C.line ic[prop] = C.dim end end)
+            ic.TextColor3 = C.red
+            task.delay(2.5, function() if del.Parent then armed = false ds.Color = C.line ic.TextColor3 = C.dim end end)
         end)
     end
     c.MouseButton1Click:Connect(function() if it.onClick then it.onClick() end end)
@@ -425,14 +395,13 @@ end
 
 ------------------------------------------------------------------ page: Run
 local runRefresh
-local current_ -- (page name is `current`, declared above)
 local activity = {} -- newest first: { win, text, at }
 table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function(rec)
     table.insert(activity, 1, { win = rec.victory and true or false, text = ("%s · wave %s"):format(tostring(rec.level or "?"), tostring(rec.waves or "?")), at = os.date("%H:%M") })
     if #activity > 6 then table.remove(activity) end
-    if current == "Run" and runRefresh then pcall(runRefresh) end
+    if gui.Enabled and current == "Run" then pcall(runRefresh) end
 end) })
-addPage("Run", "play", ">", function(page, f)
+addPage("Run", ">", function(page, f)
     pageTitle(f, "Run")
     local now = card(f, UDim2.fromOffset(PW, 196), true)
     now.Position = UDim2.fromOffset(0, 40)
@@ -549,7 +518,7 @@ local function newMacroModal(onDone)
     box:CaptureFocus()
 end
 
-addPage("Macros", "scroll-text", "M", function(page, f)
+addPage("Macros", "M", function(page, f)
     pageTitle(f, "Macros")
     local grid = makeGrid(f, UDim2.fromOffset(PW, 456), UDim2.fromOffset(0, 44))
     local count = label(f, { Size = UDim2.fromOffset(500, 18), Position = UDim2.fromOffset(2, 512), Text = "", TextSize = 12, TextColor3 = C.dim, TextXAlignment = Enum.TextXAlignment.Left })
@@ -612,7 +581,7 @@ function Studio.open(page)
     gui.Enabled = true
     win.Position = UDim2.fromScale(0.5, 0.5)
     showPage(page or current or "Run")
-    Studio.refresh()
+    pcall(paintState)
 end
 function Studio.close() gui.Enabled = false end
 function Studio.toggle() if gui.Enabled then Studio.close() else Studio.open() end end
@@ -626,5 +595,4 @@ if Hub.UI and Hub.UI.Tabs and Hub.UI.Tabs.Macro and not Hub.StudioBox then
     box:AddLabel("Your macros with unit pictures.", true)
 end
 
-showPage("Run")
 return Studio

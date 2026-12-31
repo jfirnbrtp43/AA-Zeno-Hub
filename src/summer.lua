@@ -295,17 +295,54 @@ local function best(unitId, owned, taken)
     return pick
 end
 
--- Puts a team on the hotbar. Slots left empty are not touched. Returns true when the hotbar matches.
-function Summer.apply(t, label)
+-- A saved id nobody owns any more: the best owned unit that evolved from it (Units[x].evolved.from, over every step).
+local function bestEvolved(unitId, owned, taken)
+    local pick
+    for uuid, o in owned do
+        if not taken[uuid] and Hub.Skins.fits({ for_unit = unitId }, o.unit_id) and (not pick or Hub.Skins.score(o) > Hub.Skins.score(owned[pick])) then pick = uuid end
+    end
+    return pick
+end
+
+-- The user's own hotbar, kept while a farm or a Hunt plays with its team: cfg.hotbar = { slots = theirs, left = as the farm left it (nil = a swap is
+-- under way), owner = joiner mode key }. Saved, so it survives the teleports. A hotbar that no longer matches `left` was changed since: it is theirs.
+local function hotbar()
+    local eq, out = profile().collection.equipped_units, {}
+    for slot = 1, 6 do out[tostring(slot)] = eq[tostring(slot)] or eq[slot] end
+    return out
+end
+local function sameHotbar(a)
+    local b = hotbar()
+    for slot = 1, 6 do if a[tostring(slot)] ~= b[tostring(slot)] then return false end end
+    return true
+end
+
+-- Puts a team on the hotbar. Slots left empty are not touched. Returns true when every unit still owned is on its slot (a missing one does not
+-- stop the Hunt). owner = the joiner mode that borrows the hotbar: hotbarBack puts the user's own one back.
+local swapUntil, toldMissing = 0, false
+function Summer.apply(t, label, owner)
     if not (LOBBY and t) then return false end
     local col = profile().collection
     local owned = col.owned_units
-    local want, taken = {}, {}
+    local want, taken, missing = {}, {}, {}
     for slot = 1, 6 do
         local id = t[slot]
         if id and id ~= "" then
             want[slot] = owned[id] and id or best(id, owned, taken) -- a uuid picks that exact copy (src/takedown.lua)
-            if want[slot] then taken[want[slot]] = true else Core.log("summer: no copy of", id, "for slot", slot) end
+            if want[slot] then taken[want[slot]] = true else missing[slot] = id end
+        end
+    end
+    for slot, id in missing do -- after every exact match, so it never takes a copy another slot names
+        local uuid = bestEvolved(id, owned, taken)
+        if uuid then
+            want[slot], taken[uuid] = uuid, true
+            Core.log("summer:", id, "has evolved, using", owned[uuid].unit_id, "for slot", slot)
+        else
+            Core.log("summer: no copy of", id, "for slot", slot)
+            if Hub.UI and not toldMissing then
+                toldMissing = true
+                Hub.UI.Library:Notify(("%s in your saved team is gone, pick another unit"):format(Units[id] and Units[id].name or id), 8)
+            end
         end
     end
     local function at(slot) return col.equipped_units[tostring(slot)] or col.equipped_units[slot] end
@@ -330,6 +367,16 @@ function Summer.apply(t, label)
             if cur then out[cur] = true end
         end
     end
+    local swap = next(out) ~= nil
+    for slot, uuid in want do if at(slot) ~= uuid then swap = true end end
+    swapUntil = os.clock() + 60
+    local h = owner and swap and cfg.hotbar
+    if owner and swap then
+        if not h or h.left and not sameHotbar(h.left) then h = { slots = hotbar() } end
+        h.owner, h.left = owner, nil
+        cfg.hotbar = h
+        Core.save_config()
+    end
     for uuid in out do
         step(function() call("unequip_unit", uuid) end, function() return not owned[uuid].equipped_slot end)
     end
@@ -338,12 +385,57 @@ function Summer.apply(t, label)
     end
     local ok = true
     for slot, uuid in want do if at(slot) ~= uuid then ok = false end end
+    if h and ok then h.left = hotbar() Core.save_config() end
+    swapUntil = 0
     Core.log("summer: team", label or "", ok and "equipped" or "NOT fully equipped")
     return ok
 end
 
+-- The user's own hotbar back on. mode = the joiner mode about to join (its owner keeps the team); nil = the farm or Hunt is over.
+local restoring = false
+function Summer.hotbarBack(mode)
+    if restoring then wait(function() return not restoring end, 60) return end
+    local h = cfg.hotbar
+    if not (LOBBY and h) or h.owner == mode then return end
+    restoring = true
+    local ok, err = pcall(function()
+        local t, n, owned = { clear = true }, 0, profile().collection.owned_units
+        for slot = 1, 6 do
+            local uuid = h.slots[tostring(slot)]
+            if uuid and owned[uuid] then t[slot] = uuid n += 1 end
+        end
+        if h.left and not wait(function() return sameHotbar(h.left) end, 3) then
+            Core.log("summer: the hotbar was changed since, it stays")
+        elseif n > 0 then
+            h.left = nil
+            Core.save_config() -- a teleport half way through: the next lobby goes on
+            if not Summer.apply(t, "(your own hotbar)") then Summer.apply(t, "(your own hotbar, second try)") end
+        end
+    end)
+    cfg.hotbar = nil
+    Core.save_config()
+    restoring = false
+    if not ok then Core.log("ERROR summer hotbar", err) end
+end
+local function hotbarOver() -- the farm or Hunt that borrowed the hotbar is switched off and is not the Cycle Farmer's step
+    local h = cfg.hotbar
+    if not h then return false end
+    local farm = Core.config.joiner and Core.config.joiner.takedown
+    if h.owner == "summer" and cfg.enable or h.owner == "takedown" and farm and farm.enable then return false end
+    return not (Hub.Cycle and Hub.Cycle.active() == h.owner)
+end
+if LOBBY then
+    task.spawn(function()
+        while alive() do
+            task.wait(1)
+            if Hub.booted and hotbarOver() and ready() and os.clock() > swapUntil and not Hub.Skins.busy() then Summer.hotbarBack() end
+        end
+    end)
+end
+
 -- Hunt loop (lobby). One join per 40 s so a slow teleport is not repeated.
 local busyUntil, memberKey = 0, nil
+local queued = false -- in the matchmaking queue
 local joining = false -- a Hunt join / queue was sent and busyUntil has not run out: the joiner keeps the modes below it waiting
 -- Portals first, then the Hunt (user, 2026-11-20). The Portal joiner on the host account knows when its portals are out; a Member cannot read that, so the
 -- host writes the phase to Data/party_phase.json (the Data folder is shared by the accounts on this PC) and the Member follows it: it keeps its portal team
@@ -373,6 +465,10 @@ function Summer.nudge() busyUntil, memberKey = 0, nil end -- src/watchdog.lua: t
 local function hunt()
     if os.clock() < busyUntil then return joining end
     joining = false
+    if queued then -- still here: no match was found, and no pad takes a queued player
+        queued = false
+        Core.log("summer: no match found, leaving matchmaking", tostring(call("leave_matchmaking")))
+    end
     -- Right after a teleport the game's lobby services are not built yet (2026-11-03: the first pass 2 s after load failed on profile_data and the popup UI
     -- and a 120 s wait was already set), so nothing starts until the profile is readable.
     -- A lobby that sits idle says why every 60 s (reported 2026-11-03: matchmaking left the match but never queued again, cause not visible in the log).
@@ -400,7 +496,7 @@ local function hunt()
         pcall(Hub.Skins.run)
         local t, text = teamFor(w)
         Core.log("summer: party member, team for", text or "-")
-        if t and Summer.apply(t, weatherName(w)) then memberKey = key setReady(key) end
+        if t and Summer.apply(t, weatherName(w), "summer") then memberKey = key setReady(key) end
         return
     end
     busyUntil = os.clock() + 40
@@ -413,7 +509,7 @@ local function hunt()
     pcall(Hub.Skins.run) -- summer skins on the best evolved copies first: they carry pearl bonus and damage (nothing to do = silent)
     local t, text = teamFor(w)
     Core.log("summer: team for", text or "-")
-    if t and not Summer.apply(t, weatherName(w)) then
+    if t and not Summer.apply(t, weatherName(w), "summer") then
         Core.log("ERROR summer: team not equipped, not joining")
         return
     end
@@ -427,13 +523,14 @@ local function hunt()
     local mm = cfg.matchmaking and Hub.Joiner ~= nil
     if mm and (cfg.mmFails or 0) >= 2 then
         mm, cfg.mmFails = false, 0
-        Core.log("summer: matchmaking found no match twice in a row, this Hunt goes through the pad (solo)")
+        Core.log("summer: matchmaking found no match twice in a row, this Hunt goes through the pad (solo), leaving matchmaking", tostring(call("leave_matchmaking")))
+        task.wait(1.5) -- the server drops a call sent right after another one
     end
     Core.log("summer: joining the Hunt,", weatherName(w), mm and "(matchmaking)" or "")
     if mm then
         cfg.mmFails = (cfg.mmFails or 0) + 1
         Core.save_config()
-        -- MiniTipex's log (2026-11-03): a join 6 s after the lobby loaded died on the popup UI not existing yet ("show_matchmaking_popup" on nil) and the 120 s
+        -- A friend's log (2026-11-03): a join 6 s after the lobby loaded died on the popup UI not existing yet ("show_matchmaking_popup" on nil) and the 120 s
         -- wait set below was already running, so that Hunt was lost for two minutes. Wait for the UI, and retry a failed call soon.
         local function uiReady()
             for _ = 1, 60 do
@@ -451,12 +548,12 @@ local function hunt()
             return
         end
         Core.log("summer: matchmaking queue entered, try", cfg.mmFails)
-        joining = true
+        joining, queued = true, true
         return true
     end
-    call("request_join_lobby", PAD)
+    local joined = call("request_join_lobby", PAD)
     task.wait(1.5)
-    call("request_start_game", PAD)
+    Core.log("summer: pad join", tostring(joined), "start", tostring(call("request_start_game", PAD)))
     joining = true
     return true
 end
@@ -525,6 +622,7 @@ local lobbyJobs = {
     bingo = { enabled = function() return cfg.bingo.enable end },
 }
 function Summer.busy()
+    if hotbarOver() then return "the hotbar" end
     for name, j in lobbyJobs do
         if j.enabled() and (j.running or not j.passed) then return "summer " .. name end
     end
@@ -642,7 +740,7 @@ end
 
 local ITEMS = Game.data("Items")
 -- Auto Sell Skins (user, 2026-11-02): the shared code in src/skins.lua, this event's set summer2.
-function Summer.sellSkins() return Hub.Skins.sell("summer2", cfg.sellSkins.rarity, "summer", true) end
+function Summer.sellSkins() return Hub.Skins.sell("summer2", cfg.sellSkins.rarity, "summer") end
 if LOBBY then
     task.spawn(function()
         while alive() do
@@ -957,6 +1055,7 @@ function Summer.pilot(defaults, methods)
     -- The order is made for the planner's team (support unit in slot 2); a saved team keeps the hotbar order, farms first.
     o.place_custom = not cfg.manual
     o.kind, o.mid, o.slotpos, o.mode_preset = {}, {}, {}, {}
+    o.follow = { enable = false, units = 0, wave = 0 } -- Auto Play's own copy of the rule below would apply on top of it
     -- Follow Teammates (user, 2026-11-03, for Use Matchmaking runs with strangers; not for parties): the farms are placed at once, the other units wait until
     -- cfg.follow.units damage units of the others stand or wave cfg.follow.wave is reached (Bulby is upgraded meanwhile, no cap on farms), then stand
     -- where the others' damage units are (median distance along the lane). Alone in the match nothing is held.

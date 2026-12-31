@@ -27,19 +27,20 @@ LRM_INIT_SCRIPT(function()
         return ok and type(status) == "table" and status.code or "ERROR"
     end
 
-    local key = clean(env.script_key or script_key)
-    if key == "" and isfile(FILE) then key = clean(readfile(FILE)) end
+    local given, saved = clean(env.script_key or script_key), isfile(FILE) and clean(readfile(FILE)) or ""
     local note
-    if key ~= "" then
-        local code = check(key)
-        -- shortcut: any code that is not a plain key fault (valid, network error, wrong script id) lets Luarmor decide.
-        if not MSG[code] then
-            if code == "KEY_VALID" then save(key) end
-            use(key)
-            return
+    for i, key in { given, saved } do -- an old key in the loader line must not cost the newer saved one
+        if key ~= "" and not (i == 2 and key == given) then
+            local code = check(key)
+            -- shortcut: any code that is not a plain key fault (valid, network error, wrong script id) lets Luarmor decide.
+            if not MSG[code] then
+                if code == "KEY_VALID" then save(key) end
+                use(key)
+                return
+            end
+            note = MSG[code]
+            if key == saved and code ~= "KEY_HWID_LOCKED" then pcall(delfile, FILE) end
         end
-        note = MSG[code]
-        if code ~= "KEY_HWID_LOCKED" then pcall(delfile, FILE) end
     end
 
     local done, busy = false, false

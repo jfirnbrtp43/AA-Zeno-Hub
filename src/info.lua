@@ -57,16 +57,7 @@ local function keepIdentity(fn, ...)
     return table.unpack(res, 1, res.n)
 end
 
-local function commas(n)
-    n = tonumber(n) or 0
-    local neg = n < 0
-    local s = tostring(math.floor(math.abs(n) + 0.5)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
-    return neg and ("-" .. s) or s
-end
-local function readable(id)
-    id = tostring(id):gsub("^capsule_", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
-    return (id:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
-end
+local commas = Hub.Core.commas
 
 -- ---- Safe game data readers --------------------------------------------------------------------------------------------------------------------
 local GUI, HAC
@@ -86,12 +77,7 @@ local function getHAC()
     return HAC
 end
 
-local function profile()
-    local ok, pd = pcall(Game.profile)
-    if ok and type(pd) == "table" then return pd end
-    local ok2, svc = pcall(function() return Game.loader().load_client_service(script, "UnitServiceClient") end)
-    return ok2 and svc and svc.session and svc.session.profile_data or nil
-end
+local profile = Hub.RunLog.profile
 
 local function collection()
     local col
@@ -199,7 +185,7 @@ curBox:AddUIPassthrough("InfoCurrencies", { Instance = curGrid, Height = 6 * 38 
 local function refreshCurrencies()
     local pd = profile()
     for i, c in CURRENCIES do
-        local v = c.kind == "stat" and statVal(c.key) or itemVal(pd, c.key)
+        local v = c.kind == "stat" and statVal(c.key) or Hub.Webhook and Hub.Webhook.total(c.key) or itemVal(pd, c.key)
         curVals[i].Text = commas(v)
     end
 end
@@ -510,7 +496,7 @@ local function refreshUnits()
             r.name.Text = name
             r.name.TextColor3 = WHITE
             r.worthPill.Visible = true
-            r.worth.Text = ("%.0f%%"):format(worth)
+            r.worth.Text = ("%d%%"):format(math.floor(worth)) -- floored like the game
 
             if need and need > 0 then
                 local pct = math.clamp(total / need, 0, 1)
@@ -564,10 +550,10 @@ local function refreshLife()
     }
     local rows = {}
     for id, p in type(pd.pity_data) == "table" and pd.pity_data or {} do
-        if (tonumber(p.opens) or 0) > 0 then rows[#rows + 1] = { readable(id), tonumber(p.opens) } end
+        if (tonumber(p.opens) or 0) > 0 then rows[#rows + 1] = { Hub.RunLog.readable(id), tonumber(p.opens) } end
     end
     for id, p in type(pd.capsule_pity_data) == "table" and pd.capsule_pity_data or {} do
-        if (tonumber(p.total_opens) or 0) > 0 then rows[#rows + 1] = { readable(id), tonumber(p.total_opens) } end
+        if (tonumber(p.total_opens) or 0) > 0 then rows[#rows + 1] = { Hub.RunLog.readable((tostring(id):gsub("^capsule_", ""))), tonumber(p.total_opens) } end
     end
     table.sort(rows, function(a, b) return a[2] > b[2] end)
     if #rows > 0 then lines[#lines + 1] = "Opens per banner:" end

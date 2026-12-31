@@ -10,20 +10,21 @@ local LP = game:GetService("Players").LocalPlayer
 local cfg = Core.config.lobby or {}
 Core.config.lobby = cfg
 local defaults = {
-    claim = { quest = false, mission = false, level = false, battlepass = false, npc = false },
     shop = { enable = false, items = {}, known = {} },
     -- Gambler's Shop (the game's "MadokaShop"): items are keyed "<id>" or "<id>_<n>"; known = key -> item id.
     gambler = { enable = false, items = {}, known = {} },
     stars = { enable = false, items = {} },
     -- done[banner] = the featured set already handled, so a rotation is summoned once (and a match is not
     -- sent back to the lobby for it again).
-    summon = { sell = {}, unselect = false, teleport = false, reserve = 5000, done = {} },
+    -- empty[banner] = { key, n }: pulls without a result in a row for that rotation (saved: every teleport reloads the hub).
+    summon = { sell = {}, unselect = false, teleport = false, reserve = 5000, done = {}, empty = {} },
     special = { enable = false, units = {} },
     legacy = { enable = false, units = {}, exchange = 0 },
     event = { enable = false, banner = nil },
     codes = { enable = false, tried = {} },
 }
 for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
+if cfg.summon.empty == nil then cfg.summon.empty = {} end
 
 local Lobby = {}
 local function alive() return env.ZenoHub == Hub end
@@ -58,7 +59,7 @@ local function featured(banner)
 end
 
 -- A selected target is featured and its rotation was not handled yet.
-local noResult, retryAt = {}, {} -- banner -> passes in a row without a pull result; key -> os.clock() before which it is not tried again
+local retryAt = {} -- key -> os.clock() before which it is not tried again
 local function pending(key)
     local c = cfg[key]
     if not c.enable or (retryAt[key] or 0) > os.clock() then return nil end
@@ -130,7 +131,6 @@ end
 -- Claimers ------------------------------------------------------------------------------------------------
 local npcWait = {} -- event NPC quest id -> os.clock() before which it is not tried again
 local function claim()
-    local c = { quest = true, mission = true, level = true, battlepass = true, npc = true } -- always on (Settings > Advanced > claimers)
     local session = svc().session
     local pd = session.profile_data
     local complete = {} -- quest info id -> done, from the game's own check
@@ -140,47 +140,41 @@ local function claim()
         complete[uuid] = ok and done or false
         if q.quest_info and q.quest_info.id then complete[q.quest_info.id] = complete[uuid] end
     end
-    if c.quest then
-        for uuid, done in complete do
-            if done and uuid:sub(1, 1) == "{" then
-                Core.log("lobby claim quest", uuid)
-                call("redeem_quest", uuid)
-                task.wait(1)
-            end
+    for uuid, done in complete do
+        if done and uuid:sub(1, 1) == "{" then
+            Core.log("lobby claim quest", uuid)
+            call("redeem_quest", uuid)
+            task.wait(1)
         end
     end
-    if c.mission then
-        local cur, interval = Game.invoke("request_current_dailymissions")
-        local md = pd.dailymissions_data
-        for _, id in cur or {} do
-            local claimed = md.highest_claimed_interval and md.highest_claimed_interval >= interval and md.claimed_missions[id]
-            -- A mission's quest is "<id>__quest"; no such quest in the profile = let the server decide.
-            local done = complete[id .. "__quest"]
-            if not claimed and done ~= false then
-                Core.log("lobby claim mission", id)
-                call("request_claim_dailymission", id)
-                task.wait(1)
-            end
+    local cur, interval = Game.invoke("request_current_dailymissions")
+    local md = pd.dailymissions_data
+    for _, id in cur or {} do
+        local claimed = md.highest_claimed_interval and md.highest_claimed_interval >= interval and md.claimed_missions[id]
+        -- A mission's quest is "<id>__quest"; no such quest in the profile = let the server decide.
+        local done = complete[id .. "__quest"]
+        if not claimed and done ~= false then
+            Core.log("lobby claim mission", id)
+            call("request_claim_dailymission", id)
+            task.wait(1)
         end
     end
-    if c.level then
-        local lvl = core("LevelServiceCore").calculate_level(LP, stats.player_xp.Value)
-        for _, r in Game.data("PlayerLevelRewards") do
-            if tonumber(r.level) <= lvl and not pd.level_rewards_claimed[r.level] then
-                Core.log("lobby claim level", r.level)
-                call("claim_player_level_rewards", r.level)
-                task.wait(1)
-            end
+    local lvl = core("LevelServiceCore").calculate_level(LP, stats.player_xp.Value)
+    for _, r in Game.data("PlayerLevelRewards") do
+        if tonumber(r.level) <= lvl and not pd.level_rewards_claimed[r.level] then
+            Core.log("lobby claim level", r.level)
+            call("claim_player_level_rewards", r.level)
+            task.wait(1)
         end
     end
-    if c.battlepass then call("claim_battlepass_rewards") end
+    call("claim_battlepass_rewards")
     -- Event NPC quests (update 21.5: Village Watch, Lovey, Misty; QuestsEvent entries with _AVAILABLE_NPC_QUEST). The NPC dialogue calls accept_npc_quest(id) and,
     -- when the quest is done, redeem_quest(uuid) (read from the NPC client code). UNVERIFIED: whether the server wants the player at the NPC; a refusal waits 10 min.
     -- Every quest the game lets a player accept (user, 2026-11-22: "auto accept every quest in the game"): QuestsEvent entries with _AVAILABLE_NPC_QUEST go through
     -- accept_npc_quest, Quests / QuestsEvent entries with client_requestable through request_add_unique_quest (the NPC dialogue's accept_new_quest). Read live:
     -- 5 NPC quests are open (shibuya_daily, summer2_aqua_party, summer2_nami_weather, swordsmith_lovey_hatred, swordsmith_misty_pot), none is client_requestable.
     -- The update quests (swordsmith_update_*, Village Watch) are added by the game itself and claimed by Auto Claim Quest.
-    if c.npc and session.quest_handler and session.quest_handler.completed_unique_quest then -- not ready the first moments after a load (log 2026-11-22)
+    if session.quest_handler and session.quest_handler.completed_unique_quest then -- not ready the first moments after a load (log 2026-11-22)
         local qh = session.quest_handler
         local now = os.time()
         for _, set in { "QuestsEvent", "Quests" } do
@@ -318,13 +312,13 @@ local function rewardText(items, uuids)
 end
 
 -- Opens every owned copy of one star; the popup lists what the star gave (show_unit_and_item_rewards payload).
-local opening, pulling = false, false -- units from a star must not land in a summon's list: Auto Sell sells from it
+local opening, claiming, pulling = false, false, false -- units from a star or a claim must not land in a summon's list: Auto Sell sells from it
 local function openStar(id)
     while pulling do task.wait(0.2) end
     opening = true
     local last
     local c = s2c.show_unit_and_item_rewards.OnClientEvent:Connect(function(items, uuids) last = { items, uuids } end)
-    while alive() and cfg.stars.enable and count(id) > (cfg.stars.keep or 0) do
+    local ok, err = pcall(function() while alive() and cfg.stars.enable and count(id) > (cfg.stars.keep or 0) do
         local n = count(id)
         last = nil
         Core.log("lobby open star", id, n)
@@ -335,9 +329,10 @@ local function openStar(id)
         t = os.clock()
         while not last and os.clock() - t < 1.5 do task.wait(0.05) end
         notify((Items[id] and Items[id].name) or id, last and rewardText(last[1], last[2]) or "opened")
-    end
+    end end)
     c:Disconnect()
     opening = false
+    if not ok then error(err, 0) end
 end
 local function stars()
     for id, on in cfg.stars.items do
@@ -372,12 +367,14 @@ local function pull0(banner, opt)
         local w = os.clock()
         while #got < want and os.clock() - w < 3 do task.wait(0.05) end
     end
-    return got
+    local res = got
+    got = {} -- a unit that comes in while this pull is being reported is not part of it
+    return res
 end
 
 local function pull(banner, opt)
     local t = os.clock()
-    while opening and os.clock() - t < 60 do task.wait(0.2) end
+    while (opening or claiming) and os.clock() - t < 60 do task.wait(0.2) end
     pulling = true
     local ok, res = pcall(pull0, banner, opt)
     pulling = false
@@ -480,6 +477,14 @@ local function deselect(key, id)
     pcall(o.SetValue, o, v)
 end
 
+local function claimApart() -- never during a pull
+    while pulling do task.wait(0.2) end
+    claiming = true
+    local ok, err = xpcall(claim, debug.traceback)
+    claiming = false
+    if not ok then error(err, 0) end
+end
+
 local function targetLoop(key, hit, fkey)
     local banner = BANNER[key]
     Core.log("lobby summon", banner, "targets", table.concat(Core.keys(hit), ","))
@@ -489,14 +494,18 @@ local function targetLoop(key, hit, fkey)
         local res = pull(banner, opt)
         if #res == 0 then
             Core.log("lobby summon", banner, "no result")
-            -- A pull that brought nothing used to mark the whole rotation as handled (rubithhh: one timeout at 23:01 and no summon since). Now it is tried again
-            -- in 10 s and only given up after three passes in a row.
-            noResult[banner] = (noResult[banner] or 0) + 1
-            if noResult[banner] < 3 then retryAt[key] = os.clock() + 10 return end
-            noResult[banner] = nil
+            -- One pull that brings nothing must not mark the whole rotation as handled (seen live): given up only after three in a row.
+            local e = cfg.summon.empty[banner]
+            local n = e and e.key == fkey and e.n + 1 or 1
+            if n < 3 then
+                cfg.summon.empty[banner] = { key = fkey, n = n }
+                Core.save_config()
+                retryAt[key] = os.clock() + 10
+                return
+            end
             break
         end
-        noResult[banner] = nil
+        cfg.summon.empty[banner] = nil
         report(key == "special" and "Summon (Special)" or "Summon (Legacy)", res)
         for _, u in res do
             if hit[u.unit_id] then
@@ -508,7 +517,7 @@ local function targetLoop(key, hit, fkey)
     end
     if next(hit) and not (alive() and cfg[key].enable) then return end -- switched off or reloaded half way: not handled
     -- Handled either way (done or gave up), so a match is not sent back for the same rotation again.
-    cfg.summon.done[banner] = fkey
+    cfg.summon.done[banner], cfg.summon.empty[banner] = fkey, nil
     Core.save_config()
 end
 
@@ -521,7 +530,7 @@ end
 local function runEvent()
     local c = cfg.event
     local b = c.banner and Banners[c.banner]
-    if not b then return end
+    if not (b and b.active) or (retryAt.event or 0) > os.clock() then return end -- active: the only ones the dropdown offers
     local function have()
         if b.resource_cost then return stats["_resource" .. b.resource_cost.id].Value, b.resource_cost.amount end
         if b.item_cost then return count(b.item_cost.item_id), b.item_cost.amount end
@@ -533,7 +542,7 @@ local function runEvent()
         local opt = n >= 10 and "gems10" or n >= 1 and "gems"
         if not opt then return end
         local res = pull(c.banner, opt)
-        if #res == 0 then Core.log("lobby summon", c.banner, "no result") return end
+        if #res == 0 then Core.log("lobby summon", c.banner, "no result") retryAt.event = os.clock() + 60 return end
         report("Summon (" .. c.banner .. ")", res)
     end
 end
@@ -627,7 +636,7 @@ local function every(name, sec, enabled, fn, noProfile)
     end)
 end
 if LOBBY then
-    every("claim", 60, function() return advanced("claimers") end, claim)
+    every("claim", 60, function() return advanced("claimers") end, claimApart)
     every("shop", 30, function() return cfg.shop.enable end, function() shop() Core.save_config() end)
     every("gambler", 30, function() return cfg.gambler.enable end, function() gambler() Core.save_config() end)
     every("stars", 15, function() return cfg.stars.enable end, stars)

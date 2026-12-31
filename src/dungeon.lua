@@ -58,6 +58,10 @@ for _, p in ROOM_PRESETS do table.insert(ROOM_PRESET_NAMES, p.name) end
 
 local Dungeon = {}
 
+-- cfg.cycle: this run was entered by a Cycle Farmer step, which ignores the mode's own switch; the lobby load clears it.
+if Hub.mode == "lobby" then cfg.cycle = nil end
+local function running() return cfg.enable or cfg.cycle == true end
+
 local S
 do
     local keep, drop = {}, false
@@ -422,6 +426,7 @@ function Dungeon.next_room(noStart)
             local c, desc = pick(d)
             if not c then return nil, "no rooms" end
             cfg.depth = d.next[c]._d
+            if Hub.mode == "lobby" then cfg.cycle = Hub.Cycle ~= nil and Hub.Cycle.active() == "dungeon" or nil end
             trace("pick " .. c, d)
             Core.log("dungeon pick", desc)
             if lastPick then lastPick:SetText("Last pick: " .. desc) end
@@ -464,7 +469,7 @@ if Hub.mode == "match" then
     local ld = Game.loader().LevelData
     isDungeon = ld ~= nil and ld._dungeon ~= nil
 end
-function Dungeon.owns_finish() return isDungeon and cfg.enable end
+function Dungeon.owns_finish() return isDungeon and running() end
 
 if isDungeon then
     -- The room we are in decides whether the server hands us a shop / shrine / chest after the win.
@@ -484,7 +489,7 @@ if isDungeon then
     roomExpect()
     local s2c = game:GetService("ReplicatedStorage"):WaitForChild("endpoints"):WaitForChild("server_to_client")
     table.insert(Hub.connections, s2c:WaitForChild("game_finished").OnClientEvent:Connect(function(result)
-        if not cfg.enable then return end
+        if not running() then return end
         local victory = type(result) == "table" and result.victory
         if type(result) == "table" and result.victory == false then cfg.run_lost = true Core.save_config() end -- Loot preset: buy power items from now on
         task.wait((Core.config.auto and Core.config.auto.finish_delay) or 3)
@@ -550,7 +555,7 @@ if isDungeon then
     task.spawn(function()
         while alive() do
             task.wait(60)
-            if cfg.enable then pcall(trace, "heartbeat wave " .. tostring(workspace:FindFirstChild("_wave_num") and workspace._wave_num.Value)) end
+            if running() then pcall(trace, "heartbeat wave " .. tostring(workspace:FindFirstChild("_wave_num") and workspace._wave_num.Value)) end
         end
     end)
 end

@@ -3,6 +3,7 @@
 -- Vegito fusion placement & prioritized arenaMove.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
+local Funnel = Hub.require("funnel")
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 
@@ -22,21 +23,27 @@ function StadiumPlay.arenaSig()
     return a and (tostring(a:GetAttribute("_layout_seed")) .. "|" .. tostring(a:GetAttribute("_routes")) .. "|" .. tostring(a:GetAttribute("_open_doors")))
 end
 
+local function routeSegs(a) -- { x1, z1, x2, z2, count } per segment
+    local out = {}
+    for seg in tostring(a:GetAttribute("_routes")):gmatch("[^;]+") do
+        local x1, z1, x2, z2, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
+        if x1 then table.insert(out, { tonumber(x1), tonumber(z1), tonumber(x2), tonumber(z2), tonumber(n) or 1 }) end
+    end
+    return out
+end
+
 function StadiumPlay.arenaLanes()
     local a = workspace:FindFirstChild("_arena")
     local routes, doors, base = a and a:GetAttribute("_routes"), a and a:GetAttribute("_open_doors"), a and a:GetAttribute("_base_centre")
     if type(routes) ~= "string" or type(doors) ~= "string" or typeof(base) ~= "Vector3" then return {} end
     local y = a:GetAttribute("_floor_y") or base.Y
     local segs, byFrom = {}, {}
-    for seg in routes:gmatch("[^;]+") do
-        local x1, z1, x2, z2, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
-        if x1 then
-            local s = { a = Vector2.new(tonumber(x1), tonumber(z1)), b = Vector2.new(tonumber(x2), tonumber(z2)), n = tonumber(n) or 1 }
-            table.insert(segs, s)
-            local key = ("%.0f,%.0f"):format(s.a.X, s.a.Y)
-            byFrom[key] = byFrom[key] or {}
-            table.insert(byFrom[key], s)
-        end
+    for _, g in routeSegs(a) do
+        local s = { a = Vector2.new(g[1], g[2]), b = Vector2.new(g[3], g[4]), n = g[5] }
+        table.insert(segs, s)
+        local key = ("%.0f,%.0f"):format(s.a.X, s.a.Y)
+        byFrom[key] = byFrom[key] or {}
+        table.insert(byFrom[key], s)
     end
     local function nextOf(pt, seen)
         local best, bestD
@@ -68,6 +75,16 @@ function StadiumPlay.arenaLanes()
             local lane = ctx.buildLane(pts)
             if lane then table.insert(out, lane) end
         end
+    end
+    return out
+end
+
+-- The middle of every route segment outside the base circle, as { x, z, count }.
+local function outerSegs(a, base, ring)
+    local out = {}
+    for _, g in routeSegs(a) do
+        local x, z = (g[1] + g[3]) / 2, (g[2] + g[4]) / 2
+        if (x - base.X) ^ 2 + (z - base.Z) ^ 2 >= ring * ring then table.insert(out, { x, z, g[5] }) end
     end
     return out
 end
@@ -173,14 +190,7 @@ local function arenaHills(R0)
     local sig = tostring(a:GetAttribute("_layout_seed")) .. "|" .. tostring(a:GetAttribute("_routes"))
     local hit = hillCache[R0]
     if hit and hit.sig == sig then return table.clone(hit.out) end
-    local segs = {}
-    for seg in tostring(a:GetAttribute("_routes")):gmatch("[^;]+") do
-        local x1, z1, x2, z2, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
-        if x1 then
-            local x, z = (tonumber(x1) + tonumber(x2)) / 2, (tonumber(z1) + tonumber(z2)) / 2
-            if (x - base.X) ^ 2 + (z - base.Z) ^ 2 >= ring * ring then table.insert(segs, { x, z, tonumber(n) or 1 }) end
-        end
-    end
+    local segs = outerSegs(a, base, ring)
     local out = {}
     local reach2 = (R0 * 0.95) ^ 2
     for _, h in allArenaHills() do
@@ -263,12 +273,8 @@ local function arenaBlocked(pos, r, hill)
     if sig ~= arenaGeoSig then
         arenaGeoSig, arenaGeo = sig, {}
         for _, attr in { "_cover", "_walls" } do
-            for rect in tostring(a:GetAttribute(attr) or ""):gmatch("[^;]+") do
-                local x0, z0, x1, z1 = rect:match("([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+)")
-                if x0 then
-                    x0, z0, x1, z1 = tonumber(x0), tonumber(z0), tonumber(x1), tonumber(z1)
-                    table.insert(arenaGeo, { math.min(x0, x1), math.min(z0, z1), math.max(x0, x1), math.max(z0, z1) })
-                end
+            for _, q in Funnel.rects(a:GetAttribute(attr)) do
+                table.insert(arenaGeo, { math.min(q[1], q[3]), math.min(q[2], q[4]), math.max(q[1], q[3]), math.max(q[2], q[4]) })
             end
         end
     end
@@ -290,16 +296,12 @@ StadiumPlay.arenaBlocked = arenaBlocked
 local function arenaEntries(a, base, ring)
     local w, sx, sz = {}, {}, {}
     for i = 0, 17 do w[i], sx[i], sz[i] = 0, 0, 0 end
-    for seg in tostring(a:GetAttribute("_routes")):gmatch("[^;]+") do
-        local x1, z1, _, _, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
-        if x1 then
-            n = tonumber(n) or 1
-            local dx, dz = tonumber(x1) - base.X, tonumber(z1) - base.Z
-            local d = math.sqrt(dx * dx + dz * dz)
-            if d >= ring - 4 and d <= ring + 26 and d > 0 then
-                local b = math.floor((math.deg(math.atan2(dz, dx)) % 360) / 20)
-                w[b] += n sx[b] += dx / d * n sz[b] += dz / d * n
-            end
+    for _, g in routeSegs(a) do
+        local n, dx, dz = g[5], g[1] - base.X, g[2] - base.Z
+        local d = math.sqrt(dx * dx + dz * dz)
+        if d >= ring - 4 and d <= ring + 26 and d > 0 then
+            local b = math.floor((math.deg(math.atan2(dz, dx)) % 360) / 20)
+            w[b] += n sx[b] += dx / d * n sz[b] += dz / d * n
         end
     end
     local top, totx, totz = 0, 0, 0
@@ -346,19 +348,16 @@ function StadiumPlay.entryPaths(dist)
     local a = workspace:FindFirstChild("_arena")
     local base = a and a:GetAttribute("_base_centre")
     if typeof(base) ~= "Vector3" then return {} end
-    local out = {}
+    local out, segs = {}, routeSegs(a)
     for _, e in arenaEntries(a, base, 13) do
         local best
-        for seg in tostring(a:GetAttribute("_routes")):gmatch("[^;]+") do
-            local x1, z1, x2, z2, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
-            if x1 then
-                x1, z1, x2, z2, n = tonumber(x1), tonumber(z1), tonumber(x2), tonumber(z2), tonumber(n) or 1
-                local dx, dz = x1 - base.X, z1 - base.Z
-                local d = math.sqrt(dx * dx + dz * dz)
-                if d > 0 and (dx * e.dir.X + dz * e.dir.Z) / d > 0.85 and (x2 ~= x1 or z2 ~= z1) then
-                    local score = n * 100 - math.abs(d - dist)
-                    if not best or score > best.score then best = { score = score, x1 = x1, z1 = z1, x2 = x2, z2 = z2 } end
-                end
+        for _, g in segs do
+            local x1, z1, x2, z2, n = table.unpack(g)
+            local dx, dz = x1 - base.X, z1 - base.Z
+            local d = math.sqrt(dx * dx + dz * dz)
+            if d > 0 and (dx * e.dir.X + dz * e.dir.Z) / d > 0.85 and (x2 ~= x1 or z2 ~= z1) then
+                local score = n * 100 - math.abs(d - dist)
+                if not best or score > best.score then best = { score = score, x1 = x1, z1 = z1, x2 = x2, z2 = z2 } end
             end
         end
         if best then
@@ -391,18 +390,7 @@ function StadiumPlay.arenaMove()
     local a = workspace:FindFirstChild("_arena")
     local base, ring = arenaRing()
     if not (a and base) then return end
-    local function readSegs()
-        local out = {}
-        for seg in tostring(a:GetAttribute("_routes")):gmatch("[^;]+") do
-            local x1, z1, x2, z2, n = seg:match("^%s*([%-%d.]+),([%-%d.]+),([%-%d.]+),([%-%d.]+),?([%-%d.]*)")
-            if x1 then
-                local x, z = (tonumber(x1) + tonumber(x2)) / 2, (tonumber(z1) + tonumber(z2)) / 2
-                if (x - base.X) ^ 2 + (z - base.Z) ^ 2 >= ring * ring then table.insert(out, { x, z, tonumber(n) or 1 }) end
-            end
-        end
-        return out
-    end
-    local segs = readSegs()
+    local segs = outerSegs(a, base, ring)
     if #segs == 0 then return end
     local function cover(x, z, r)
         local c = 0
@@ -469,7 +457,7 @@ function StadiumPlay.arenaMove()
     for k = 0, 40 do
         if not worst.Parent or (tonumber(LP:GetAttribute("_arena_moves")) or 0) < 1 then return end
         if tried > 0 then
-            segs = readSegs()
+            segs = outerSegs(a, base, ring)
             if #segs == 0 or (flat(worst:GetPivot().Position) - flat(pos)).Magnitude > 1 or (not worstUrgent and cover(pos.X, pos.Z, worstR) >= 0.6 * worstBc) then
                 Core.log("stadium move", h.id, "not needed any more after", tried, "tries")
                 return

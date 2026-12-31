@@ -19,7 +19,7 @@ local function folder(kids) -- a fake Instance: children by name
 end
 local json = { JSONEncode = function(_, v) return serde.encode("json", v) end, JSONDecode = function(_, s) return serde.decode("json", s) end }
 local function core(config) -- Core with a working event bus and an in-memory hub.json
-    local handlers, c = {}, { config = config or {}, saves = 0, log = noop, paths = { data = "Data" } }
+    local handlers, c = {}, { config = config or {}, saves = 0, log = noop, short = tostring, commas = tostring, paths = { data = "Data" } }
     function c.on(name, fn) handlers[name] = handlers[name] or {} table.insert(handlers[name], fn) return noop end
     function c.emit(name, ...) for _, fn in handlers[name] or {} do fn(...) end end
     function c.save_config() c.saves += 1 end
@@ -50,7 +50,7 @@ for name, key in { ["Summer Hunt"] = "summer", Stadium = "stadium" } do
         lobby.Summer, lobby.Stadium = { join = function() return true end }, { join = function() return true end, blocked = noop }
         local try = run(cut("src/joiner.lua", "local function try(mode)", "    local ok, plan, why = pcall(modes[mode])") .. "end\nreturn try",
             { Hub = lobby, Core = Core, cfg = { team = {} }, equipTeam = noop, Game = { loader = function() return {} end } })
-        assert(try(key) == true, "the join went out")
+        assert(try(key) == "joined", "the join went out")
         local saves = Core.saves
         try(key)
         assert(Core.saves == saves, "a retry every 3 s does not write hub.json again")
@@ -92,10 +92,10 @@ end)
 
 -- Lobby summon ------------------------------------------------------------------------------------------
 local function summon(during) -- one target, `during` runs inside the first pull; returns the config
-    local cfg = { special = { enable = true, units = {} }, summon = { done = {} } }
+    local cfg = { special = { enable = true, units = {} }, summon = { done = {}, empty = {} } }
     local state = { alive = true, cfg = cfg }
     run(cut("src/lobby.lua", "local function targetLoop(", "local function runTargets(") .. "targetLoop('special', { rukia = true }, 'rotation1')", {
-        BANNER = { special = "EventClover" }, Core = core(), alive = function() return state.alive end, cfg = cfg, noResult = {}, retryAt = {}, report = noop, deselect = noop,
+        BANNER = { special = "EventClover" }, Core = core(), alive = function() return state.alive end, cfg = cfg, retryAt = {}, report = noop, deselect = noop,
         plans = { special = function() return "gems" end }, pull = function() return { { unit_id = during(state) or "other" } } end })
     return cfg
 end
@@ -241,12 +241,12 @@ case("auto play: the stats line covers one match, not every round since the hub 
     local ev = { OnClientEvent = { Connect = function(_, fn) fire = fn return {} end } }
     local chain = { WaitForChild = function(self, n) return n == "game_finished" and ev or self end }
     local g = table.clone(io)
-    for k, v in { Hub = { connections = {} }, game = { ReplicatedStorage = chain }, cfg = { enable = true }, counts = counts, HttpService = json, stageKey = noop, mapKey = noop, workspace = { _wave_num = val(15) },
+    for k, v in { Hub = { connections = {} }, game = { ReplicatedStorage = chain }, cfg = { enable = true }, counts = counts, LP = { Name = "Someone" }, HttpService = json, stageKey = noop, mapKey = noop, workspace = { _wave_num = val(15) },
         t0 = 0, trailSeen = 5, trailOff = 1, trail = {}, Core = core(), os = setmetatable({ clock = function() return now end }, { __index = os }) } do g[k] = v end
     run(cut("src/autoplay.lua", "-- One stats line per match", "if cfg.enable then AutoPlay.start() end"), g)
     counts.placed = 10 fire({ victory = true })
     now = 160 counts.placed += 7 fire({ victory = true })
-    local lines = files["Data/autoplay_runs.log"]:split("\n")
+    local lines = files["Data/autoplay_runs_" .. os.date("%Y-%m") .. ".log"]:split("\n")
     local second = serde.decode("json", lines[2])
     assert(second.counts.placed == 7 and second.seconds == 60, ("round 2 logged %d placed, %d s"):format(second.counts.placed, second.seconds))
 end)
@@ -286,26 +286,35 @@ end)
 
 -- Review of 2026-12-29 --------------------------------------------------------------------------------------
 case("joiner: a mode with something to join leaves the Stadium lobby, one without stays", function()
-    local calls, now, plan = {}, 1000, { level = "x" }
+    local calls, now, plan, saved = {}, 1000, { level = "x" }, nil
     local modes = { raid = function() if plan then return plan end return nil, "no tries left" end }
     local arena, blocked, teams = true, nil, 0
     local Core = core()
     local cfg = { team = {}, raid = {} }
-    local try = run(cut("src/joiner.lua", "local function leaveArena(mode)", "    if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end -- Cycle Farmer: this match") .. "return 'main' end\nreturn try", {
-        Core = Core, cfg = cfg, modes = modes, os = { time = function() return now end }, task = { wait = noop }, workspace = { GetServerTimeNow = function() return now end },
+    function Core.save_config() saved = table.clone(cfg) end
+    local try = run(cut("src/joiner.lua", "local function leaveArena(", "    if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end -- Cycle Farmer: this match") .. "return 'main' end\nreturn try", {
+        Core = Core, cfg = cfg, modes = modes, os = { time = function() return now end }, task = { wait = function() error("teleport") end }, workspace = { GetServerTimeNow = function() return now end },
         Hub = { Summer = { join = function() return true end }, Stadium = { blocked = function() return blocked end, join = function() return true end } },
         equipTeam = function() teams += 1 end, Game = { loader = function() return { IsArenaLobby = arena } end, invoke = function(n, a) table.insert(calls, n .. " " .. tostring(a)) end } })
     Core.config.summer, Core.config.stadium = { enable = true }, { on = true, mode = "Host Survival" }
-    assert(try("raid") == true and calls[1] == "arena_lobby_leave public", "leaves")
-    assert(try("raid") == false and #calls == 1, "not again within a minute")
+    local function leaves(mode) -- the teleport ends the script in the wait: only what was saved before it is left
+        local ok, err = pcall(try, mode)
+        assert(not ok and tostring(err):find("teleport"), "no way out")
+        table.clear(cfg)
+        for k, v in saved do cfg[k] = v end
+    end
+    leaves("raid")
+    assert(calls[1] == "arena_lobby_leave public", "leaves")
+    assert(try("raid") == "skip" and #calls == 1, "not again within a minute")
     now += 100 plan = nil
-    assert(try("raid") == false and #calls == 1, "nothing to join: stays")
-    assert(try("summer") == true and #calls == 2, "the Hunt looks once")
+    assert(try("raid") == "skip" and #calls == 1, "nothing to join: stays")
+    leaves("summer")
+    assert(#calls == 2, "the Hunt looks once")
     now += 100
-    assert(try("summer") == false and #calls == 2, "and not twice in an hour")
+    assert(try("summer") == "skip" and #calls == 2, "and not twice in an hour")
     blocked = "no Host Keys left"
-    local ok, why = try("stadium")
-    assert(ok == false and why == blocked and teams == 0, "blocked Stadium lets the lower modes run and loads no team")
+    local result, why = try("stadium")
+    assert(result == "skip" and why == blocked and teams == 0, "blocked Stadium lets the lower modes run and loads no team")
     arena, plan = false, { level = "x" }
     assert(try("raid") == "main" and #calls == 2, "main lobby: joins as before")
 end)
@@ -373,9 +382,9 @@ case("game: Auto Leave stands back when Lose at Wave ends the match at that wave
     end
 end)
 case("macro: a stage's own macro first, then Select Macro, never a missing file or a hub farm", function()
-    local files, pilot, Macro = { ["M/own.json"] = true, ["M/any.json"] = true }, false, {}
+    local files, pilot, Macro = { ["M/own.json"] = true, ["M/any.json"] = true }, false, { load = function() return { "step" } end }
     local cfg = { file = "any", stage = { Story = { Namek = "own" } } }
-    run(cut("src/macro.lua", "local function exists(name)", "function Macro.start()"), { Macro = Macro, cfg = cfg, Core = { paths = { macro = "M" } }, isfile = function(p) return files[p] end,
+    run(cut("src/macro.lua", "local checked = {}", "function Macro.start()"), { Macro = Macro, cfg = cfg, Core = { paths = { macro = "M" } }, isfile = function(p) return files[p] end,
         stageOf = function(ld) return "Story", ld end, Hub = { Summer = { piloting = function() return pilot end } } })
     assert(Macro.resolve("Namek") == "own" and Macro.resolve("Shibuya") == "any")
     pilot = true assert(Macro.resolve("Shibuya") == nil and Macro.resolve("Namek") == "own") pilot = false

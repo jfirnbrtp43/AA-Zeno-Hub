@@ -59,8 +59,7 @@ end
 
 local function readyToSell()
     if not cfg.enable or blocked then return false end
-    local ap = Core.config.autoplay
-    if not (ap and ap.enable) or (Hub.AutoPlay and Hub.AutoPlay.macroOwns()) then return false end -- nobody would place him again
+    if not (Hub.AutoPlay and Hub.AutoPlay.running and Hub.AutoPlay.running()) then return false end -- nobody would place him again
     local finished = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameFinished")
     if finished and finished.Value then return false end
     local last = workspace:FindFirstChild("_is_last_wave")
