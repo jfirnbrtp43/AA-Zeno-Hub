@@ -846,6 +846,7 @@ local function check()
         and cfg.leave.wave > 0
         and not done.leave
         and waveVal.Value >= cfg.leave.wave
+        and not (Hub.Dungeon and Hub.Dungeon.inDepths()) -- it would cost a life
         and not (Hub.Match and Hub.Match.losesAt and cfg.leave.wave >= (Hub.Match.losesAt() or math.huge))
     then
         done.leave = true

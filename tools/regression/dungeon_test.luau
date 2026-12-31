@@ -23,7 +23,7 @@ local Data = {
 }
 -- o: view, config, keys, server (remote -> fn(view, ...) that changes the view), room (match)
 local function world(o)
-    local x = { calls = {}, logs = {}, records = {}, view = o.view }
+    local x = { calls = {}, logs = {}, records = {}, view = o.view, depths = o.depths }
     local env, handlers, clock = {}, {}, 1000
     local s2c = { WaitForChild = function(_, n) return { OnClientEvent = { Connect = function(_, fn)
         handlers[n] = handlers[n] or {}
@@ -43,9 +43,9 @@ local function world(o)
             data = function(n) return Data[n] end, profile = function()
                 return { inventory = { normal_items = { dungeon_key = o.keys or 1 } }, collection = { owned_units = o.owned or {}, equipped_units = o.equipped or {} } }
             end,
-            loader = function() return { LevelData = { _dungeon_run = o.room } } end,
+            loader = function() return { LevelData = { _dungeon_run = o.room }, load_core_service = function() return { run_item = function(id) return Data.DungeonRunItems[id] end } end } end,
             invoke = function(n, ...)
-                if n == "dungeon_run_get" then return x.view and table.clone(x.view) or nil end
+                if n == "dungeon_run_get" then return x.view and table.clone(x.view) or nil, nil, nil, nil, x.depths end
                 local t = { n, ... }
                 for i, v in t do t[i] = tostring(v) end
                 table.insert(x.calls, table.concat(t, " "))
@@ -56,7 +56,7 @@ local function world(o)
                 local fn = (o.server or {})[n]
                 if fn then
                     x.view = fn(x.view and table.clone(x.view), ...)
-                    x.fire("dungeon_run_changed", x.view)
+                    x.fire("dungeon_run_changed", x.view, nil, nil, nil, x.depths)
                 end
                 return true
             end,
@@ -172,6 +172,20 @@ case("shop: luck first, a key only while a locked room needs one, then it is lef
     x.view.coins = 50
     eq(x.next(), "dungeon_run_leave_shop")
 end)
+case("shop: two good treasures beat one dear one; the last floor's shop also sells what is hardly useful", function()
+    local function shop(items, floor, coins)
+        local s = room(9, "shop", { shop = { items = items, keys = {} } })
+        return world({ view = view({ START, s }, { coins = coins, floor = floor }) }).next()
+    end
+    Data.DungeonRunItems.big = { id = "big", rarity = "Mythic" }
+    Data.DungeonRunItems.leg = { id = "leg", rarity = "Legendary" }
+    Data.DungeonRunItems.axe = Data.DungeonRunItems.axe or { id = "axe", rarity = "Epic" }
+    local two = { { id = "big", price = 1000 }, { id = "leg", price = 500 }, { id = "leg", price = 500 } }
+    eq(shop(two, 1, 1000), "dungeon_run_buy 9 2")
+    eq(shop(two, 1, 1500), "dungeon_run_buy 9 1")
+    eq(shop({ { id = "axe", price = 300 } }, 1, 1400), "dungeon_run_leave_shop")
+    eq(shop({ { id = "axe", price = 300 } }, 3, 1400), "dungeon_run_buy 9 1")
+end)
 case("treasure picks follow the style; an owned single copy treasure is worth nothing", function()
     local r = { START, room(4, "vault", { cleared = true, pick = { "deathcap", "philospher_stone" } }) }
     local x = world({ view = view(r) })
@@ -220,6 +234,46 @@ case("a new run: only with Auto Start and a key; nothing in the Depths", functio
     eq(x.M.next_room(), 2) eq(x.did(), "dungeon_run_start")
     _, why = world({ view = view({ START }, { depths = true }) }).M.next_room()
     eq(why, "in the depths")
+end)
+local function deep(more)
+    local function boss(id, element) return fight(id, "boss", { weak_against = { { damage_type = element .. "_damage", amplification = 2 } } }) end
+    local v = view({ START, boss(2, "dark"), boss(3, "water"), boss(4, "air") }, { depths = true, floor = 4, lives = 3 })
+    for k, x in more or {} do v[k] = x end
+    return v
+end
+case("Depths: opened before the normal run, the next floor after a boss, closed again when switched off", function()
+    local normal = view({ START, fight(9, "fight") })
+    local server = {
+        dungeon_run_depths = function(_, what) return what == "enter" and deep() or normal end,
+        dungeon_run_next_floor = function() return deep({ floor = 5 }) end,
+    }
+    local x = world({ view = normal, depths = { step = 1, lives = 3 }, server = server })
+    eq(x.M.next_room(), 9) eq(x.did(), "") -- switched off: the saved run is left alone
+    x.cfg.depths = true
+    assert(x.M.next_room() ~= 9) eq(x.did(), "dungeon_run_depths enter")
+    x.view.boss_cleared = true
+    eq(x.next(), "dungeon_run_next_floor")
+    x.cfg.depths = false
+    eq(x.M.next_room(), 9)
+    -- no lives or no saved run: the normal run
+    for _, d in { { step = 1, lives = 0 }, { best = 0 } } do
+        x = world({ view = normal, depths = d, server = server, config = { depths = true } })
+        eq(x.M.next_room(), 9) eq(x.did(), "")
+    end
+    -- refused: the normal run goes on
+    x = world({ view = normal, depths = { step = 1, lives = 3 }, server = { dungeon_run_depths = function(v) return v end }, config = { depths = true } })
+    eq(x.M.next_room(), 9)
+end)
+case("Depths Run treasures: damage before luck, only curses that are not felt in a fight", function()
+    local I, C = Data.DungeonRunItems, Data.DungeonRunCurses
+    C._curse_shop = { name = "Curse of Shopping", kind = "meta" }
+    local s = room(2, "shrine", { pick = { "genie_lamp", "sword1", "deathcap" }, curses = { "_curse_shop", "_curse_shop", "_curse_speed" } })
+    local x = world({ view = view({ START, s }), config = { style = "Depths Run", avoid = {} } })
+    eq(x.next(), "dungeon_run_pick 2 2")
+    x.cfg.style = "Luck First"
+    eq(x.next(), "dungeon_run_pick 2 1")
+    C._curse_shop = nil
+    assert(I.deathcap)
 end)
 case("a refused step is not repeated for ever", function()
     local x = world({ view = view({ START, room(2, "star"), fight(3, "fight") }) })
@@ -295,7 +349,7 @@ local function autoTeam(o)
     local loader = x.Hub.Game.loader
     x.Hub.Game.loader = function()
         local l = loader()
-        l.load_core_service = function() return { calculate_static_stat_multiplier = function(u, _, stat) return stat == "damage" and (#(u.traits or {}) > 0 and 5 or 1) * (u.mult or 1) or 1 end } end
+        l.load_core_service = function() return { run_item = function(id) return Data.DungeonRunItems[id] end, calculate_static_stat_multiplier = function(u, _, stat) return stat == "damage" and (#(u.traits or {}) > 0 and 5 or 1) * (u.mult or 1) or 1 end } end
         return l
     end
     x.Hub.Dungeon = x.M
@@ -388,6 +442,15 @@ case("auto team: curses and bans", function()
     r = boost({}) r.type, r.curses = "cursed", { "_curse_mage" }
     eq(auto(r), "bulma speedwagon lphy fphy idol erwin physical")
 end)
+case("Curse of Exhaustion: resting farms are replaced by another farm, else by damage units", function()
+    local tired = { view = view({ START }, { resting = { "bulma", "speedwagon", "wmag" } }) }
+    local got = auto(boost({ "water" }), tired)
+    assert(not got:find("bulma") and not got:find("speedwagon") and not got:find("wmag ") and not got:find("%-"), got)
+    Data.Units.nami = { farm_amount = 100 }
+    tired.owned = with({ nami = { unit_id = "nami" } })
+    eq(auto(boost({ "water" }), tired):match("^%S+"), "nami")
+    Data.Units.nami = nil
+end)
 case("auto team: other damage units after every 2 losses in the room", function()
     local r = boost({ "water" }) r.id = 2
     local function lost(n) return auto(r, { view = view({ START }), losses = { ["1:2"] = n } }) end
@@ -442,6 +505,43 @@ case("auto team: treasures count for the units they help", function()
     local a = P.unit("dear", { unit_id = "dear", mult = 1 }, {}, {})
     P.teams({ a }, 1, {}, {}, {}, {})
     assert(a.alone > alone("dear", {}))
+end)
+case("treasure value: what it does for the user's own units, nothing past the game's limits", function()
+    local I = Data.DungeonRunItems
+    local function put(id, rarity, ...) I[id] = { id = id, rarity = rarity, effects = { ... } } end
+    put("phy150", "Mythic", { type = "stat_attr_add", stat = "_dmg_core_mul_physical", amount = 1.5 })
+    put("mag75", "Legendary", { type = "stat_attr_add", stat = "_dmg_core_mul_magic", amount = 0.75 })
+    put("cd30", "Mythic", { type = "stat_mul", stat = "attack_cooldown", amount = -0.3 })
+    put("atk8", "Rare", { type = "stat_mul", stat = "damage", amount = 0.08 })
+    put("burn", "Epic", { type = "stat_attr_add", stat = "_dmg_core_mul_burning", amount = 0.8 })
+    local mage = with({ wmag = { unit_id = "wmag", mult = 50 } })
+    local x = autoTeam({ owned = mage, view = view({ START, boost({ "water" }) }) })
+    local value = function(id, owned) return x.M.value(id, owned or {}) end
+    assert(value("mag75") > value("phy150"), value("mag75") .. " " .. value("phy150"))
+    assert(value("mag75", { "mag75" }) < value("mag75"))
+    assert(value("cd30", { "cd30" }) > value("cd30")) -- -60% is worth more than twice -30%
+    eq(value("cd30", { "cd30", "cd30" }), 0)
+    assert(math.abs(value("atk8") - 1.08) < 0.01)
+    eq(value("burn"), 2)
+    eq(#x.view.items, 0)
+    for _, id in { "phy150", "mag75", "cd30", "atk8", "burn" } do I[id] = nil end
+end)
+case("Depths: the boss our team is strongest in, another one after losses, the stronger of two saved runs", function()
+    local mage = with({ wmag = { unit_id = "wmag", mult = 50 } })
+    local x = autoTeam({ owned = mage, view = deep() })
+    x.cfg.depths = true
+    eq(x.next(), "enter 3")
+    x.cfg.losses["4:3"] = 9
+    assert(x.next() ~= "enter 3")
+    Data.DungeonRunItems.atk = { id = "atk", rarity = "Rare", effects = { { type = "stat_mul", stat = "damage", amount = 1 } } }
+    local weak, strong = { items = {}, curses = {}, lives = 3 }, { items = { "atk" }, curses = {}, lives = 3 }
+    for want, pair in { new = { weak, strong }, keep = { strong, weak } } do
+        x = autoTeam({ owned = mage, view = deep() })
+        x.cfg.depths, x.depths = true, { step = 1, lives = 3, old_run = pair[1], new_run = pair[2] }
+        x.M.next_room()
+        assert(x.did():find("^dungeon_run_depths " .. want), x.did())
+    end
+    Data.DungeonRunItems.atk = nil
 end)
 case("a trap unit counts half", function()
     local P, Units = power({})
