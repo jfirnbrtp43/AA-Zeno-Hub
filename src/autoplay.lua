@@ -1345,13 +1345,16 @@ local function packed()
     return cfg.pack and (Core.config.advanced or {}).placeanywhere ~= false
 end -- same switch as src/gameplay.lua
 -- Curse of Repulsion (dungeon): no unit within 9 studs of another, whatever its size (DungeonCurseCore.UNIT_SPACE; Place Anywhere does not lift it).
--- shortcut: units more than 3 studs higher or lower are exempt in the game, kept apart here too.
-local REPULSION = 9.1
--- Smallest distance between two units with these hitbox radii.
-local function spacing(a, b)
-    local gap = packed() and gapFor(a, b) or a + b
+-- Units more than 3 studs higher or lower do not count for it (SAME_HEIGHT).
+local REPULSION, HEIGHT = 9.1, 3.05
+local function apart()
     local run = (Game.loader().LevelData or {})._dungeon_run
-    return run and run.curses and run.curses._curse_repulsion and math.max(gap, REPULSION) or gap
+    return run ~= nil and run.curses ~= nil and run.curses._curse_repulsion == true
+end
+-- Smallest distance between two units with these hitbox radii; dy = the difference in height of the ground under them.
+local function spacing(a, b, dy)
+    local gap = packed() and gapFor(a, b) or a + b
+    return apart() and math.abs(dy or 0) <= HEIGHT and math.max(gap, REPULSION) or gap
 end
 local function setupGhost()
     local folder = Instance.new("Folder")
@@ -1715,14 +1718,30 @@ local function entry(slot, h, pos, r, hill)
         hill = hill,
     }
 end
+-- Where a unit was placed. Its model runs about while it attacks (Vego, Snow Reaper), the server measures from here.
+local function homeOf(u)
+    local goal = u._stats:FindFirstChild("formation_goal")
+    return goal and goal.Value and goal.Value.Position or u:GetPivot().Position
+end
+local ROOT = 1.296 -- a unit's root above the ground it stands on (the game's own number)
 local function placedList(units, virtual)
     local out = {}
+    local fuse, vegoSlot = fuseOn(), nil
+    for slot, h in hb do
+        vegoSlot = h.id == FUSE_VEGO and slot or vegoSlot
+    end
     for _, u in units do
-        local slot = slotOf(hb, u)
+        local slot = slotOf(hb, u) or u._stats.id.Value == "vegito" and vegoSlot
         local h = slot and hb[slot]
         if h then
             local hbx = u:FindFirstChild("_hitbox")
-            table.insert(out, entry(slot, h, u:GetPivot().Position, hbx and hbx.Size.Y / 2 or hitR(h.def), u:GetAttribute("_ap_hill")))
+            local pos = homeOf(u)
+            local e = entry(slot, h, pos, hbx and hbx.Size.Y / 2 or hitR(h.def), u:GetAttribute("_ap_hill"))
+            e.floor = pos.Y - ROOT
+            if fuse and h.id == FUSE_VEGO then -- Vegito appears on Vego's spot (seen live 2026-12-31): the buffers belong around him, not Carrot
+                e.power *= 10
+            end
+            table.insert(out, e)
         end
     end
     for _, v in virtual or {} do
@@ -1808,6 +1827,7 @@ local function scoreReach(out, me, placed)
     local function flatDist(a, b)
         return math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
     end
+    local first = apart() and 1e10 or 1e8 -- 9 studs between all units: reaching the damage unit counts more than reaching each other
     for _, c in out do
         if mate then -- 3D: Carrot stands on a hill, and height may count
             local d = math.sqrt(flatDist(c.pos, mate.pos) ^ 2 + (c.pos.Y - mate.pos.Y) ^ 2)
@@ -1829,7 +1849,7 @@ local function scoreReach(out, me, placed)
                 near += 1
             end
         end
-        c.score += (#chain > 0 and 1e9 * n / #chain or 0) + (total > 0 and 1e8 * power / total or 0) + (#buffers > 0 and 1e6 * near / #buffers or 0)
+        c.score += (#chain > 0 and 1e9 * n / #chain or 0) + (total > 0 and first * power / total or 0) + (#buffers > 0 and 1e6 * near / #buffers or 0)
     end
 end
 
@@ -1838,6 +1858,7 @@ end
 -- hills within Hill Percentage; `boost` widens both radii when nothing in the pass before passed the hitbox check. Candidates are
 -- ordered by the square spiral around the origin (the origin cell first), the same origin for every unit, so the first free cell
 -- in spiral order wins and the units grow outward in a packed square.
+local CLEAR = 19 -- just inside a Commander's range (21)
 local function rank(slot, h, placed, center, boost, picked)
     syncLayoutSeed()
     local def = h.def
@@ -1868,6 +1889,12 @@ local function rank(slot, h, placed, center, boost, picked)
     local gR, hR = radius(cfg.ground), radius(cfg.hill)
     -- A buffer, Carrot and Vego look further out: their spot depends on where the others stand, not only on the origin.
     if not stad() and not picked and not support and (BUFFS[h.id] or MATE[h.id]) then
+        gR, hR = cap, cap
+    end
+    -- Curse of Repulsion: the room around the main damage unit belongs to the buffers; money units go outside, a support keeps CLEAR studs away.
+    local outside = apart() and not picked and not stad()
+    local aside = outside and Hub.Dungeon ~= nil and Hub.Dungeon.isSupport ~= nil and Hub.Dungeon.isSupport(h.id)
+    if outside and (support or aside) then
         gR, hR = cap, cap
     end
     local cx, cz = math.floor(center.X / STEP + 0.5), math.floor(center.Z / STEP + 0.5)
@@ -1982,7 +2009,23 @@ local function rank(slot, h, placed, center, boost, picked)
             end
         end
     end
-    if hillFirst then
+    if outside and (support or aside) then
+        local main
+        for _, pl in placed do
+            if pl.attacks and not pl.buffer and (not main or pl.power > main.power) then
+                main = pl
+            end
+        end
+        local o = main and main.pos or center
+        for _, c in out do
+            local d = (Vector3.new(c.pos.X - o.X, 0, c.pos.Z - o.Z)).Magnitude
+            if aside then
+                c.score = d < CLEAR and d * 1e3 - 1e9 or -d
+            else
+                c.score = math.min(d, CLEAR + 12) * 1e3 - d
+            end
+        end
+    elseif hillFirst then
         for _, c in out do
             if c.cls == "H" then
                 c.score += 1e7
@@ -2037,7 +2080,7 @@ local function freeSpots(units)
     for _, u in units do
         local id = u._stats.id.Value
         if slotOf(hb, u) or id == "vegito" or id:find("^arena_") then
-            now[u] = u:GetPivot().Position
+            now[u] = homeOf(u)
         end
     end
     for u, p in stood do
@@ -2064,7 +2107,7 @@ local function spotFree(c, h, virtual)
         return false
     end
     for _, v in virtual or {} do
-        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < spacing(r, v.r) then
+        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < spacing(r, v.r, c.pos.Y - (v.floor or v.pos.Y)) then
             return false
         end
     end
@@ -2073,7 +2116,7 @@ local function spotFree(c, h, virtual)
             table.remove(recent, i)
         elseif
             (Vector3.new(recent[i].pos.X, 0, recent[i].pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude
-            < spacing(r, recent[i].r)
+            < spacing(r, recent[i].r, c.pos.Y - recent[i].pos.Y)
         then
             return false
         end

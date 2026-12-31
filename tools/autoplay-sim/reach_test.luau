@@ -5,7 +5,8 @@ local function cut(from, to)
     local a = assert(src:find(from, 1, true), from)
     return src:sub(a, assert(src:find(to, a, true), to) - 1)
 end
-local scoreReach = luau.load(cut("local function covers(", "local function dpsAt(") .. cut("local MATE = ", "-- Candidate spots for a slot") .. "\nreturn scoreReach")()
+local repulsion = false
+local scoreReach = luau.load(cut("local function covers(", "local function dpsAt(") .. cut("local MATE = ", "-- Candidate spots for a slot") .. "\nreturn scoreReach", { environment = { math = math, table = table, apart = function() return repulsion end } })()
 
 local function at(x, y) return { X = x, Y = y or 0, Z = 0 } end
 local function unit(id, x, kind, power, range, buffs, y) return { id = id, pos = at(x, y), kind = kind, power = power, range = range, buffs = buffs } end
@@ -37,4 +38,7 @@ x = best(vego, { unit("goku_ssj3_evolved", 25, "physical", 5, 22, nil, 8) })
 assert(math.sqrt((x - 25) ^ 2 + 64) <= 19 * 0.95 and x > 0 and x < 12, "Vego in Carrot's range, still nearest to the origin")
 x = best(vego, { unit("goku_ssj3_evolved", 12, "physical", 5, 22, nil, 8) })
 assert(x == 0, "Vego stays on the origin when Carrot is in range from there")
+repulsion = true
+x = best(commander, { unit("erwin", -20, "physical", 0, 15, "physical"), unit("a", 20, "physical", 5, 20) })
+assert(math.abs(x - 20) <= 14.25, "Curse of Repulsion: the damage unit comes before the other Commander")
 print("reach_test ok")

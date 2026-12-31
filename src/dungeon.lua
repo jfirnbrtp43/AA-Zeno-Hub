@@ -1039,6 +1039,10 @@ end
 function Dungeon.view()
     return view
 end
+-- A unit of the user's Support list (src/autoplay.lua keeps it off the buffers' spots under Curse of Repulsion).
+function Dungeon.isSupport(id)
+    return table.find(cfg.picks.support or {}, id) ~= nil
+end
 function Dungeon.refresh()
     return fetch()
 end

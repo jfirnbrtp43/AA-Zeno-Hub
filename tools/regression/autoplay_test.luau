@@ -37,6 +37,7 @@ local function placer(near, far, server)
         end,
         LP = { _stats = { resource = val(0) } }, workspace = { _wave_num = val(1) }, logLine = noop, Core = { log = noop }, pcall = pcall,
     }
+    G.homeOf = run(cut(AP, "local function homeOf(", "local ROOT") .. "return homeOf", {})
     G.Game = { invoke = function(_, id, cf)
         local x = math.round(cf.Position.X)
         table.insert(w.asked, x)
@@ -51,7 +52,7 @@ local function placer(near, far, server)
     return w
 end
 local BAD = "Cannot place unit here!"
-local function unit(id, x, summon) return { summon = summon, _stats = { id = val(id) }, GetPivot = function() return { Position = Vector3.new(x, 0, 0) } end } end
+local function unit(id, x, summon) return { summon = summon, _stats = { id = val(id), FindFirstChild = function(s, n) return rawget(s, n) end }, GetPivot = function() return { Position = Vector3.new(x, 0, 0) } end } end
 
 case("Curse of Repulsion keeps every unit 9 studs apart, packed or not", function()
     local run_, pack = nil, true
@@ -66,8 +67,50 @@ case("Curse of Repulsion keeps every unit 9 studs apart, packed or not", functio
     assert(spacing(1.87, 1.87) > 9 and spacing(5, 1.87) > 9, "packed with the curse")
     pack = false
     assert(spacing(1.87, 1.87) > 9 and spacing(5, 5) == 10, "not packed with the curse")
+    assert(spacing(1.87, 1.87, -2) > 9 and spacing(1.87, 1.87, 3.2) == 3.74, "a unit more than 3 studs higher does not count")
     run_ = nil
     assert(spacing(1.87, 1.87) == 3.74, "not packed without the curse")
+end)
+case("Curse of Repulsion: farms outside, Snow Reaper aside, all four Commanders reach Vego's spot", function()
+    local curse = true
+    local ranges = { farm = 6, vego = 22, rukia = 30, erwin = 21 }
+    local function place_(on)
+        curse = on
+        local G = {
+            math = math, table = table, Vector3 = Vector3, STEP = 2, ROOT = 1.296, syncLayoutSeed = noop, stad = function() return false end, packed = function() return true end,
+            cfg = { ground = 60, hill = 60 }, hb = {}, isFarm = function(d) return d.role == "farm" end, roleOf = function(d) return d.role end,
+            buffKind = function(h) return h.id == "erwin" and "physical" or nil end, plannedRange = function(_, h) return ranges[h.id] end, BUFFS = { erwin = "physical" }, MATE = {},
+            cell = function(ix, iz) return { pos = Vector3.new(ix * 2, 0, iz * 2), cls = "G", key = ix * 100003 + iz } end,
+            ray = function(x, z) return { pos = Vector3.new(x, 0, z), cls = "G", key = x .. "," .. z } end,
+            SPIRAL = setmetatable({}, { __index = function(_, k) local x = math.floor(k / 1000 + 0.5) local z = k - x * 1000 return math.max(math.abs(x), math.abs(z)) * 10 end }),
+            hitR = function() return 1.87 end, Sac = { zone = noop }, apart = function() return curse end, StadiumPlay = {},
+            spacing = function() return curse and 9.1 or 1 end,
+            Hub = { Dungeon = { isSupport = function(id) return id == "rukia" end } },
+        }
+        G.scoreReach = run(cut(AP, "local function covers(", "local function dpsAt(") .. cut(AP, "local MATE = ", "-- Candidate spots for a slot") .. "return scoreReach", G)
+        local rank = run(cut(AP, "local CLEAR = ", "-- Ghost check (road, bounds)") .. "return rank", G)
+        local placed = {}
+        for _, id in { "farm", "farm", "farm", "farm", "vego", "rukia", "rukia", "rukia", "erwin", "erwin", "erwin", "erwin" } do
+            local h = { id = id, def = { role = id == "farm" and "farm" or id == "erwin" and "buffer" or "dps", _base_damage_type = "physical" } }
+            G.hb[1] = { id = "vego", def = {} }
+            for _, c in rank(1, h, placed, Vector3.new(0, 0, 0), 1) do
+                local free = true
+                for _, p in placed do free = free and (p.pos - c.pos).Magnitude >= G.spacing() end
+                if free then
+                    table.insert(placed, { id = id, pos = c.pos, r = 1.87, range = ranges[id], attacks = id ~= "farm", buffer = id == "erwin", buffs = G.buffKind(h), kind = "physical", power = id == "vego" and 100 or id == "rukia" and 5 or 0 })
+                    break
+                end
+            end
+        end
+        assert(#placed == 12, "all placed")
+        local out = {}
+        for i = 9, 12 do table.insert(out, (placed[i].pos - placed[5].pos).Magnitude) end
+        return out, placed
+    end
+    local far, placed = place_(true)
+    for _, d in far do assert(d <= 21, "a Commander stands " .. d .. " studs away") end
+    assert((placed[1].pos - placed[5].pos).Magnitude > 21 and (placed[6].pos - placed[5].pos).Magnitude >= 19)
+    for _, d in place_(false) do assert(d <= 21) end
 end)
 case("a refused spot is not asked again this round, and the search widens", function()
     local near = {}
@@ -119,6 +162,9 @@ case("a unit that leaves or moves frees the spots around it, a walking summon do
     local u = unit("bulma", 0)
     w.free({ u }) w.free({ u }) w.place() assert(#w.asked == 3, "it still stands")
     u.GetPivot = function() return { Position = Vector3.new(100, 0, 0) } end
+    u._stats.formation_goal = val({ Position = Vector3.new(0, 0, 0) })
+    w.free({ u }) w.place() assert(#w.asked == 3, "only its model runs about, it still stands there")
+    u._stats.formation_goal = nil
     w.free({ u }) w.place() assert(#w.asked == 4, "moved")
 end)
 case("'Wave Completed!' during a placement is not its refusal", function()

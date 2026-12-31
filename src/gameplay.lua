@@ -158,6 +158,45 @@ local function mapDecor()
     end
     return list
 end
+-- Some maps (Lotus Garden) keep the real ground invisible under a floor that is only decor: without the decor the units float over nothing.
+local function showGround()
+    local terr = workspace:FindFirstChild("_terrain")
+    for _, name in { "ground", "hill" } do
+        local folder = terr and terr:FindFirstChild(name)
+        for _, d in folder and folder:GetDescendants() or {} do
+            if d:IsA("BasePart") and d.Transparency > 0.9 then
+                d.Transparency, d.Color = 0, name == "hill" and Color3.fromRGB(150, 150, 165) or Color3.fromRGB(95, 95, 110)
+            end
+        end
+    end
+end
+-- The player may have stood on decor that is gone now: back onto the nearest real ground instead of falling past it.
+local function standOnGround()
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    local terr = workspace:FindFirstChild("_terrain")
+    local ground = terr and terr:FindFirstChild("ground")
+    if not (hrp and ground) then
+        return
+    end
+    local rp = RaycastParams.new()
+    rp.FilterDescendantsInstances, rp.FilterType = { terr }, Enum.RaycastFilterType.Include
+    if workspace:Raycast(hrp.Position + Vector3.new(0, 2, 0), Vector3.new(0, -30, 0), rp) then
+        return
+    end
+    local near, best
+    for _, d in ground:GetDescendants() do
+        if d:IsA("BasePart") and d.CanCollide then
+            local gap = (d.Position - hrp.Position).Magnitude
+            if not near or gap < near then
+                near, best = gap, d
+            end
+        end
+    end
+    if best then
+        local top = best.Position + Vector3.new(0, best.ExtentsSize.Y / 2 + 4, 0)
+        LP.Character:PivotTo(CFrame.new(top) * hrp.CFrame.Rotation)
+    end
+end
 local MATCH = Hub.mode == "match" -- every Performance option is match-only: the lobby world holds the pads and NPCs
 -- Nothing here may touch the game while it loads (Performance Mode destroying things mid-load is the suspected
 -- cause of a stuck Loading screen, 2026-10-26): wait until PlayerGui.Loading is closed and the character exists
@@ -267,6 +306,8 @@ local function omega(on)
         for _, c in mapDecor() do
             c:Destroy()
         end
+        showGround()
+        pcall(standOnGround)
         omegaUnits = workspace:WaitForChild("_UNITS")
         local function track(m)
             if m:IsA("Model") then
