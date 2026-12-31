@@ -839,7 +839,7 @@ if Hub.mode == "lobby" then
                         else
                             Joiner.reasons[label] = why or mode == "summer" and Hub.Summer and Hub.Summer.idleWhy or "waiting"
                             status.now = label .. (why and (" (" .. tostring(why) .. ")") or " (waiting)")
-                            if why == "no world" or why == "no portal selected" then
+                            if why == "no world" or why == "no portal selected" or why == "no relic selected" then
                                 note(label, label .. " Joiner: " .. (why == "no world" and "no world selected" or why))
                             else
                                 note(label, nil)

@@ -20,6 +20,8 @@ local CRAFT_UI = "craft_relics_ui" -- second argument of craft_item: the game's 
 local PRIOR_KILLS = 150 -- enemies killed per run, for ingredients that drop from kills (a 15 wave raid had 196)
 local PRIOR_WIN = 0.5 -- win rate assumed for stages the game warns about, until runs say otherwise
 local PRIOR_WEIGHT = 2 -- the prior counts as this many runs when blended with the run log
+local MAX_LOSSES, LOSS_REST = 3, 6 * 3600 -- a stage lost this often in a row is left alone this long
+local function iso(t) return os.date("!%Y-%m-%dT%H:%M:%SZ", t) end -- the run log's date format; compares as text
 
 -- Recipes: everything the relic window crafts. Targets are relics no other recipe uses.
 local recipe, used = {}, {}
@@ -62,6 +64,9 @@ local function rewardYield(lv)
     local out, r = {}, lv.rewards
     if type(r) ~= "table" then return out end
     if r.item then groupYield(r, out) else for _, g in r do groupYield(g, out) end end
+    -- "3x drops for highest damage": the farm runs alone, so the bonus is ours (UNVERIFIED which drops it covers; real runs correct it).
+    local bonus = lv._additional_rewards_for_highest_damage
+    if bonus then for id, n in out do out[id] = n * (1 + bonus) end end
     return out
 end
 
@@ -111,9 +116,11 @@ do
         for line in readfile(f):gmatch("[^\n]+") do
             local ok, r = pcall(HttpService.JSONDecode, HttpService, line)
             if ok and type(r) == "table" and stages[r.level] then
-                local L = learned[r.level] or { runs = 0, got = {} }
+                local L = learned[r.level] or { runs = 0, got = {}, losses = 0, last = "" }
                 learned[r.level] = L
                 L.runs += 1
+                if r.victory then L.losses = 0
+                elseif r.date and r.date > (cfg.since or "") then L.losses += 1 L.last = r.date end
                 for _, it in r.new_items or {} do
                     if type(it) == "table" and it.item_id then L.got[it.item_id] = (L.got[it.item_id] or 0) + (it.amount or 1) end
                 end
@@ -129,6 +136,11 @@ local function yieldOf(s, id)
     return ((L.got[id] or 0) + prior * PRIOR_WEIGHT) / (L.runs + PRIOR_WEIGHT)
 end
 
+local function losing(s)
+    local L = learned[s.id]
+    return L ~= nil and L.losses >= MAX_LOSSES and L.last > iso(os.time() - LOSS_REST)
+end
+
 local blocked = {} -- stage id -> os.clock() until which the server refused it
 local function triesLeft(s)
     if not s.limit then return math.huge end
@@ -139,7 +151,7 @@ end
 local function eligible()
     local out = {}
     for _, s in stages do
-        if (blocked[s.id] or 0) < os.clock() and triesLeft(s) > 0 and Hub.Joiner.unlocked(s.id) and Hub.Joiner.open(s.id) then table.insert(out, s) end
+        if (blocked[s.id] or 0) < os.clock() and not losing(s) and triesLeft(s) > 0 and Hub.Joiner.unlocked(s.id) and Hub.Joiner.open(s.id) then table.insert(out, s) end
     end
     return out
 end
@@ -170,19 +182,34 @@ local function expand(id, qty, have, raw, steps)
     for _ = 1, miss do table.insert(steps, id) end
 end
 
+-- Runs to farm `raw`: items that drop on the same best stage come together, so that stage counts its slowest item only.
+-- nil + reason when an item has no open stage.
+local function runsFor(raw, open)
+    local per, total = {}, 0
+    for id, miss in raw do
+        local pick, best = nil, 0
+        for _, s in open do local y = yieldOf(s, id) if y > best then pick, best = s, y end end
+        if not pick then
+            for _, s in stages do
+                if (s.yield[id] or 0) > 0 and losing(s) then return nil, MAX_LOSSES .. " losses in a row on " .. (Levels[s.id].name or s.id) .. ", trying again later" end
+            end
+            return nil, "no open stage drops " .. name(id)
+        end
+        per[pick.id] = math.max(per[pick.id] or 0, miss / best)
+    end
+    for _, n in per do total += n end
+    return total
+end
+
 -- One entry per relic: steps / raw / runs (estimated runs to farm; nil = cannot be finished, see why), best first.
 local function evaluate(inv, open)
     local stock = setmetatable({}, { __index = function(t, id) local n = owned(inv, id) t[id] = n return n end })
-    local best = {}
-    for id in needed do
-        for _, s in open do best[id] = math.max(best[id] or 0, yieldOf(s, id)) end
-    end
     local g, out = gold(), {}
     for _, id in relics do
         local it = Items[id]
         local c = { id = id, name = it.name }
         table.insert(out, c)
-        if next(cfg.want) and not cfg.want[it.name] then c.why = "not selected"
+        if not cfg.want[it.name] then c.why = "not selected"
         elseif cfg.cap > 0 and owned(inv, id) >= cfg.cap then c.why = "owned " .. cfg.cap
         elseif isChain(id) and not cfg.chains then c.why = "relic chain, off"
         else
@@ -191,12 +218,9 @@ local function evaluate(inv, open)
             for ing, n in it.crafting_recipe do expand(ing, n, have, raw, steps) end
             table.insert(steps, id)
             c.steps, c.raw = steps, raw
-            local cost, runs = 0, 0
+            local cost, runs = 0, nil
             for _, sid in steps do cost += Items[sid].crafting_cost or 0 end
-            for rid, miss in raw do
-                if (best[rid] or 0) <= 0 then c.why = "no open stage drops " .. name(rid) break end
-                runs += miss / best[rid]
-            end
+            runs, c.why = runsFor(raw, open)
             if not c.why and cost > g then c.why = "needs " .. cost .. " gold" end
             if not c.why then c.runs = runs end
         end
@@ -204,6 +228,7 @@ local function evaluate(inv, open)
     table.sort(out, function(a, b)
         if (a.runs ~= nil) ~= (b.runs ~= nil) then return a.runs ~= nil end
         if a.runs and a.runs ~= b.runs then return a.runs < b.runs end
+        if (a.why == "not selected") ~= (b.why == "not selected") then return b.why == "not selected" end -- the status shows why a selected one waits
         return a.name < b.name
     end)
     return out
@@ -253,6 +278,7 @@ local hold = 0
 -- Lobby: craft every relic that is complete, then return a joiner plan for the stage to farm next (nil + reason if none).
 function Relics.plan()
     if os.clock() < hold then return nil, "craft failed, waiting" end
+    if not next(cfg.want) then setStatus("select a relic first") return nil, "no relic selected" end -- "all" spent the materials on the cheap relics first
     local inv = inventory()
     if not inv then return nil, "inventory not loaded" end
     local open = eligible()
@@ -271,7 +297,7 @@ function Relics.plan()
                 on_join = function()
                     cfg.running = s.id
                 end,
-                on_fail = function() blocked[s.id] = os.clock() + 3600 end,
+                on_fail = function() blocked[s.id] = os.clock() + 300 end,
             }
         end
         for _, sid in c.steps do
@@ -300,23 +326,33 @@ function Relics.report()
     return out
 end
 
--- UI
+-- UI. Its own pcall: without it a window error left the match without Relics.want_lobby.
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs then
-    local jcfg = Core.config.joiner
-    local box = Tabs.Joiner:AddRightGroupbox("Relic Farm", "gem")
-    box:AddToggle("RelicFarm", { Text = "Auto Farm Relics", Tooltip = "Crafts the relic that needs the fewest runs, farms its missing ingredients on the best open stage, crafts, repeats. Needs a macro or Auto Play for those stages and Priority set in Auto Join Setting.", Default = jcfg.relics.enable, Callback = function(v) jcfg.relics.enable = v Core.save_config() end })
-    box:AddSlider("RelicCap", { Text = "Max Owned Per Relic", Tooltip = "Stops crafting a relic once you own this many. 0 = off, no limit.", Default = cfg.cap, Min = 0, Max = 50, Rounding = 0, Suffix = " owned", Callback = function(v) cfg.cap = v Core.save_config() end })
-    box:AddToggle("RelicChains", { Text = "Allow Relic Chains", Tooltip = "Also craft relics made from other relics (Tear Crown). Off by default: the server decides which owned copies are used up.", Default = cfg.chains, Callback = function(v) cfg.chains = v Core.save_config() end })
-    local names = {}
-    for _, id in relics do table.insert(names, Items[id].name) end
-    box:AddDropdown("RelicWant", { Text = "Select Relics", Tooltip = "Relics to farm and craft. None selected = all of them.", Values = names, Multi = true, Default = Core.keys(cfg.want), Callback = function(v) cfg.want = v Core.save_config() end })
-    statusLabel = box:AddLabel(Relics.status, true)
-    box:AddButton("Show Plan", function()
-        local lines = Relics.report()
-        Core.log("relics plan:", table.concat(lines, " | "))
-        Hub.UI.Library:Notify(table.concat(lines, "\n", 1, math.min(#lines, 8)), 12)
-    end)
+    local ok, err = xpcall(function()
+        local jcfg = Core.config.joiner
+        local box = Tabs.Joiner:AddRightGroupbox("Relic Farm", "gem")
+        box:AddToggle("RelicFarm", { Text = "Auto Farm Relics", Tooltip = "Farms the materials for your selected relics and crafts them.", Default = jcfg.relics.enable, Callback = function(v)
+            if v and not jcfg.relics.enable then -- switched on by hand: earlier losses no longer count
+                cfg.since = iso(os.time())
+                for _, L in learned do L.losses = 0 end
+            end
+            jcfg.relics.enable = v
+            Core.save_config()
+        end })
+        box:AddSlider("RelicCap", { Text = "Max Owned Per Relic", Tooltip = "Stops crafting a relic once you own this many. 0 = off, no limit.", Default = cfg.cap, Min = 0, Max = 50, Rounding = 0, Suffix = " owned", Callback = function(v) cfg.cap = v Core.save_config() end })
+        box:AddToggle("RelicChains", { Text = "Allow Relic Chains", Tooltip = "Also craft relics made from other relics (Tear Crown). Off by default: the server decides which owned copies are used up.", Default = cfg.chains, Callback = function(v) cfg.chains = v Core.save_config() end })
+        local names = {}
+        for _, id in relics do table.insert(names, Items[id].name) end
+        box:AddDropdown("RelicWant", { Text = "Select Relics", Tooltip = "Relics to farm and craft.", Values = names, Multi = true, Default = Core.keys(cfg.want), Callback = function(v) cfg.want = v Core.save_config() end })
+        statusLabel = box:AddLabel(Relics.status, true)
+        box:AddButton("Show Plan", function()
+            local lines = Relics.report()
+            Core.log("relics plan:", table.concat(lines, " | "))
+            Hub.UI.Library:Notify(table.concat(lines, "\n", 1, math.min(#lines, 8)), 12)
+        end)
+    end, debug.traceback)
+    if not ok then Core.log("ERROR relics ui:", err) end
 end
 
 return Relics
