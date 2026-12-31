@@ -38,12 +38,13 @@ end
 
 -- The game's own unit picture widget (GUIService.make_unit_frame: ImageButton with a ViewportFrame and the rarity frame), stripped of its extras.
 -- Returns the button and whether it is the game's gray "unselected_unit" placeholder (no model on the client).
-function Kit.unitPicture(id)
+-- owned: the player's copy, for its skin (a skinned unit's plain model is not on the client in a match).
+function Kit.unitPicture(id, owned)
     local g = Kit.gui()
     if not g then
         return nil, true
     end
-    local ok, f = Kit.keepIdentity(g.make_unit_frame, id, 0, nil, {}, true, { hide_extra_info = true, _from_moving_ui = true })
+    local ok, f = Kit.keepIdentity(g.make_unit_frame, id, 0, nil, owned or {}, true, { hide_extra_info = true, _from_moving_ui = true })
     if not (ok and typeof(f) == "Instance") then
         return nil, true
     end

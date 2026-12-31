@@ -530,7 +530,7 @@ function Joiner.portal_info()
     return info
 end
 
--- Dungeon Run (src/dungeon.lua): resolves shop / shrine / chest / death, then the room to enter.
+-- Dungeon Run (src/dungeon.lua): does everything between fights, then names the room to enter.
 function modes.dungeon()
     if not Hub.Dungeon then
         return nil, "no dungeon module"
@@ -539,7 +539,8 @@ function modes.dungeon()
     if not room then
         return nil, why
     end
-    return { direct = { "dungeon_enter_room", room } }
+    Hub.Dungeon.equip(room)
+    return { direct = { "dungeon_run_enter", room } }
 end
 
 -- Relic Farm (src/relics.lua): crafts what is complete, then returns the stage that drops the missing ingredient.
@@ -839,7 +840,9 @@ local function ownHotbar(mode)
     end
 end -- no team for this mode: not with the farm's or the Hunt's team
 local function equipTeam0(mode, override)
-    local slot = override or mode ~= "takedown" and cfg.team[mode] -- Takedown Farm equips its own team (src/takedown.lua)
+    -- Takedown Farm and a dungeon room with its own team equip it themselves
+    local own = mode == "takedown" or mode == "dungeon" and Hub.Dungeon.swapped
+    local slot = override or not own and cfg.team[mode]
     if not slot then
         return ownHotbar(mode)
     end

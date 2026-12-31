@@ -1344,6 +1344,15 @@ end
 local function packed()
     return cfg.pack and (Core.config.advanced or {}).placeanywhere ~= false
 end -- same switch as src/gameplay.lua
+-- Curse of Repulsion (dungeon): no unit within 9 studs of another, whatever its size (DungeonCurseCore.UNIT_SPACE; Place Anywhere does not lift it).
+-- shortcut: units more than 3 studs higher or lower are exempt in the game, kept apart here too.
+local REPULSION = 9.1
+-- Smallest distance between two units with these hitbox radii.
+local function spacing(a, b)
+    local gap = packed() and gapFor(a, b) or a + b
+    local run = (Game.loader().LevelData or {})._dungeon_run
+    return run and run.curses and run.curses._curse_repulsion and math.max(gap, REPULSION) or gap
+end
 local function setupGhost()
     local folder = Instance.new("Folder")
     folder.Name = "ZenoGhost"
@@ -1936,7 +1945,7 @@ local function rank(slot, h, placed, center, boost, picked)
     for pass = 1, 3 do
         for _, pl in placed do
             if rankOf(pl) == pass then
-                local dist = packed() and gapFor(pl.r, r0) or (pl.r + r0 + 0.1)
+                local dist = spacing(pl.r, r0) + (packed() and 0 or 0.1)
                 local lift = stad() and 0 or (pass == 1 and 2000 or (pass == 2 and 1000 or 0)) -- Stadium: copies are spread over the entries, not stacked
                 for _, dir in DIRS do
                     touching(pl.pos.X + dir[1] * dist, pl.pos.Z + dir[2] * dist, dir[3], lift)
@@ -1966,7 +1975,7 @@ local function rank(slot, h, placed, center, boost, picked)
     end
     -- Money units and Idol do not need the path: they leave the middle to the units that attack (Bulma alone blocks 3.8 studs around her).
     if packed() and not stad() and not picked and support then
-        local keep = gapFor(r0, 1.87) + 5
+        local keep = spacing(r0, 1.87) + 5
         for _, c in out do
             if (Vector3.new(c.pos.X - center.X, 0, c.pos.Z - center.Z)).Magnitude < keep then
                 c.score -= 1e6
@@ -2055,7 +2064,7 @@ local function spotFree(c, h, virtual)
         return false
     end
     for _, v in virtual or {} do
-        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < (pk and gapFor(r, v.r) or r + v.r) then
+        if (Vector3.new(v.pos.X, 0, v.pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude < spacing(r, v.r) then
             return false
         end
     end
@@ -2064,7 +2073,7 @@ local function spotFree(c, h, virtual)
             table.remove(recent, i)
         elseif
             (Vector3.new(recent[i].pos.X, 0, recent[i].pos.Z) - Vector3.new(c.pos.X, 0, c.pos.Z)).Magnitude
-            < (pk and gapFor(r, recent[i].r) or r + recent[i].r)
+            < spacing(r, recent[i].r)
         then
             return false
         end
@@ -2709,6 +2718,39 @@ function Sac.over(units, u, cost)
     return sum > 100000
 end
 
+-- A dungeon room with Auto Team on: bought by damage per yen instead of the Method. farms and cheap buffer levels are `ahead`, the rest by value.
+local ROOM_YEN, AHEAD = 150000, 5000 -- what a room gives the damage units (measured in 25 rooms); a buffer's level up to this price comes first
+local function roomRates(units)
+    local rates = Hub.Dungeon and Hub.Dungeon.upgradeRates and Hub.Dungeon.upgradeRates(hb)
+    if not rates then
+        return nil
+    end
+    local spent = 0
+    for _, u in units do
+        local d = defs[u._stats.id.Value]
+        if d and not isFarm(d) then
+            spent += u._stats.total_spent.Value
+        end
+    end
+    local money = LP._stats.resource.Value
+    local whole = (spent + money) / math.max(workspace._wave_num.Value, 1) * (totalWaves or 15)
+    return rates, math.max(math.max(ROOM_YEN, whole) - spent, money)
+end
+-- Best value first; while it is saved for, only what is worth at least half as much is bought. In the last two waves everything is.
+local function pickRoom(list, money)
+    local top
+    local last = totalWaves ~= nil and totalWaves - workspace._wave_num.Value < 2
+    for _, e in list do
+        if money >= e.cost and (last or e.ahead or not top or e.value >= top / 2) then
+            return e
+        end
+        if not e.ahead then
+            top = top or e.value
+        end
+    end
+    return list[1]
+end
+
 -- Upgrade candidates by Upgrade Limit / Method, best first: { unit, slot, lvl, cost, value }.
 local function upgradeList(units)
     local list = {}
@@ -2716,6 +2758,7 @@ local function upgradeList(units)
         return list
     end -- the Sacrifice rule spends now
     local wave = workspace._wave_num.Value
+    local rates, yen = roomRates(units)
     for _, u in units do
         local slot = slotOf(hb, u)
         -- A unit that is not on the hotbar but has upgrade levels (Vegito, the fusion of Carrot and Vegeta) is upgraded to its maximum too.
@@ -2732,8 +2775,14 @@ local function upgradeList(units)
                 local def = extra or hb[slot].def
                 local cost = upCost(u, def, lvl)
                 local farm = isFarm(def)
-                local value
-                if farm then
+                local value, ahead, skip
+                local worth = rates and not farm and rates(st.id.Value, lvl, goal, yen)
+                if worth == "support" then
+                    value, ahead = 0, cost <= AHEAD
+                elseif rates and not farm then
+                    value, skip = worth or 0, not worth
+                elseif farm then
+                    ahead = true
                     local gain = farmAt(def, lvl + 1) - farmAt(def, lvl)
                     value = gain > 0 and gain / math.max(cost, 1) * 50 or 0 -- weighted so early farm payback beats most damage gains
                     if not paysBack(u, def, lvl) then
@@ -2744,7 +2793,7 @@ local function upgradeList(units)
                 end
                 -- only a farm upgrade that cannot pay back before the last wave is skipped; a level that slows a unit still counts (range, new attacks)
                 -- An unlisted unit (Vegito) needs a real upgrade price: Erwin's scouts (aot_generic) have levels but no cost data and every try is refused (2810 lines in one Hunt).
-                if (not extra or cost > 0) and not (farm and value < 0) and not Sac.over(units, u, cost) then
+                if (not extra or cost > 0) and not skip and not (farm and value < 0) and not Sac.over(units, u, cost) then
                     -- user, 2026-12-07: Auto Fuse only casts the fusion; Carrot, Vego and Vegito are upgraded like any other unit, by these limits and this method.
                     table.insert(
                         list,
@@ -2758,6 +2807,8 @@ local function upgradeList(units)
                             farm = cfg.focus_farm and farm,
                             isfarm = farm,
                             value = value,
+                            ahead = ahead == true,
+                            room = rates ~= nil,
                         }
                     )
                 end
@@ -2768,6 +2819,18 @@ local function upgradeList(units)
     table.sort(list, function(a, b)
         if a.late ~= b.late then
             return b.late
+        end
+        if rates then
+            if a.ahead ~= b.ahead then
+                return a.ahead == true
+            end
+            if not a.ahead and a.value ~= b.value then
+                return a.value > b.value
+            end
+            if a.cost ~= b.cost then
+                return a.cost < b.cost
+            end
+            return a.slot < b.slot
         end
         local ta = (a.farm or (method == METHODS[1] and a.isfarm)) and 0 or 1
         local tb = (b.farm or (method == METHODS[1] and b.isfarm)) and 0 or 1
@@ -2818,6 +2881,9 @@ local function pickUpgrade(list, money, rate)
     local first = list[1]
     if not first or money >= first.cost then
         return first
+    end
+    if first.room then
+        return pickRoom(list, money)
     end
     local methodNow = stad() and Hub.Stadium.cfg().method or cfg.method
     if methodNow == METHODS[4] then -- Custom order: One at a time waits for the first unit, otherwise the first affordable in the list's order

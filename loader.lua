@@ -218,6 +218,9 @@ end)
 loadMod("Macro", "macro", function()
     return Hub.require("macro")
 end)
+loadMod("RoomPower", "roompower", function()
+    return Hub.require("roompower")
+end)
 loadMod("Dungeon", "dungeon", function()
     return Hub.require("dungeon")
 end)
@@ -229,6 +232,12 @@ end)
 loadMod("Skins", "skins", function()
     return Hub.require("skins")
 end)
+
+-- After Skins: it ranks the units.
+loadMod("RoomTeams", "roomteams", function()
+    return Hub.require("roomteams")
+end)
+restoreIdentity()
 
 -- Before Abilities and AutoPlay: they ask Hub.Summer for the autopilot settings while they load.
 loadMod("Summer", "summer", function()

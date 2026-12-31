@@ -1,62 +1,12 @@
--- Dungeon Run (Joiner tab): start, pick rooms, shop, shrine, chests, death (docs/features/dungeon.md).
--- No pad: everything is remotes on profile_data.dungeon_data. Options live in Core.config.joiner.dungeon
--- (hub.json) so they survive teleports. Lobby: the joiner calls Dungeon.next_room(). Match: after
--- game_finished this module resolves the room's shop/shrine/chest and enters the next room itself.
+-- Dungeon Run after the 2026-12-31 rework (docs/features/dungeon-rework.md): 3 floors, each a map of rooms, a boss ends a floor.
+-- Everything is remotes on the "view" the server pushes. Dungeon.decide(view) says what to do next and touches nothing (tested offline);
+-- Dungeon.next_room() carries it out until a fight has to be entered. Lobby: the joiner calls it. Match: this module does, after game_finished.
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
 local env = getgenv()
-
 local function alive()
     return env.ZenoHub == Hub
 end
-
--- Room order is the user's (2026-10-25: chests and shrines first), best first; shop, shrine and curse lists are the friend's.
--- "Open Chest" (6) and "Final Boss" (5) are not choices: every room offered at depths 5, 10 and 15 carries Open Chest, and depth 20 is the boss room alone.
--- They stay in the dropdowns but are left out of the order, where they would only rank the same flag in every room.
-local ROOM_DEFAULT = { "3", "4", "7", "1", "2", "0" }
-local ROOM_LABEL = {
-    ["5"] = "Final Boss",
-    ["6"] = "Open Chest",
-    ["3"] = "Rare Chest",
-    ["1"] = "Shop",
-    ["7"] = "Shrine",
-    ["4"] = "Chest",
-    ["2"] = "Hoard",
-    ["0"] = "Curse",
-}
-local BUY_ORDER = {
-    "gold_branch",
-    "gold_mask",
-    "gold_shroom",
-    "genie_lamp",
-    "tome",
-    "belt",
-    "mage_coat",
-    "hook",
-    "hook2",
-    "icebane",
-    "hammer_legendary",
-    "moon_fragment",
-    "philospher_stone",
-    "scythe",
-    "stormbringer",
-    "sword1",
-    "sword2",
-    "sword3",
-    "boots",
-    "bow3",
-    "bow_legendary",
-    "celestial_blade",
-    "chest_mock_item",
-    "cloak",
-    "bow1",
-    "bow2",
-    "deathcap",
-    "fire_axe",
-    "frost_axe",
-}
-local DECLINE_DEFAULT =
-    { "_curse_super_health", "_curse_speed", "_curse_super_burst", "_curse_regen", "_curse_super_regen", "_curse_random", "_curse_fly" }
 local function set(list)
     local s = {}
     for _, v in list do
@@ -69,140 +19,62 @@ local joiner = Core.config.joiner or {}
 Core.config.joiner = joiner
 local cfg = joiner.dungeon or {}
 joiner.dungeon = cfg
+-- settings of the old dungeon (20 depths, room flags, shop presets): nothing reads them any more
+for _, k in
+    {
+        "rooms",
+        "room_preset",
+        "buy",
+        "buy_order",
+        "preset",
+        "decline",
+        "shrine",
+        "chest_depth",
+        "chest_end",
+        "depth",
+        "run_lost",
+        "run_spent",
+        "run_loot_spent",
+        "pending_chests",
+    }
+do
+    cfg[k] = nil
+end
+local STYLES = { "Luck First", "Power First" }
 local defaults = {
     enable = false,
     start = false,
-    shrine = false,
-    chest_depth = 20,
-    chest_end = true,
-    rooms = ROOM_DEFAULT,
-    buy = set(BUY_ORDER),
-    buy_order = BUY_ORDER,
-    decline = set(DECLINE_DEFAULT),
-    preset = "Balanced",
-    room_preset = "Chests & Shrines",
     need_key = true,
+    style = STYLES[1],
+    skip = {}, -- room type -> true
+    tries = 3, -- losses before an optional room is left out
+    -- curses that take units, traits or buffs away, or triple the enemies' health
+    avoid = set({
+        "_curse_adaptation",
+        "_curse_solitude",
+        "_curse_isolation",
+        "_curse_super_banishment",
+        "_curse_super_exhaustion",
+        "_curse_super_purity",
+        "_curse_super_warding",
+        "_curse_super_health",
+        "_curse_repulsion",
+    }),
+    losses = {}, -- "floor:room" -> losses of this run
+    swap = false, -- a team per room, from the ranked choices below
+    auto = true, -- the damage units and the buffer are worked out per room (src/roompower.lua); off = the element lists below
+    log = {}, -- finished rooms, newest first (Room Log page)
+    -- list -> { 1st, 2nd, 3rd unit id }, "" = none
+    picks = { physical = { "erwin", "", "" }, magic = { "leafa_evolved", "wendy", "" } },
 }
 for k, v in defaults do
     if cfg[k] == nil then
         cfg[k] = type(v) == "table" and table.clone(v) or v
     end
 end
-
--- Run presets: `focus` is bought first (in this order), then the friend's order; `ignore` is never bought.
--- Item effects are read from DungeonServiceCore.ITEMS (see the Dungeon Info tab).
-local PRESETS = {
-    {
-        name = "Magic + Big Items (only)",
-        only = true,
-        focus = {
-            "philospher_stone",
-            "deathcap",
-            "celestial_blade",
-            "stormbringer",
-            "tome",
-            "mage_coat",
-            "genie_lamp",
-            "moon_fragment",
-            "gold_mask",
-            "bow_legendary",
-        },
-        ignore = {},
-        note = "Buys only these, in this order: Philosopher's Stone (all chests rare), Archmage's Hat, Celestial Blade, Stormbringer, Magic Tome, Mage Coat, Genie Lamp, Moon Fragment, Mask of Riches, Sylvanthorn. Skips every small item and the physical-only ones.",
-    },
-    {
-        name = "Balanced",
-        focus = {},
-        ignore = { "axe", "axe_legendary" },
-        note = "The friend's order: cheaper units, chest luck, magic damage and attack speed first.",
-    },
-    {
-        name = "Damage - Physical",
-        focus = { "hammer_legendary", "celestial_blade", "fire_axe", "sword3", "sword2", "sword1", "axe_legendary", "axe", "scythe" },
-        ignore = { "tome", "deathcap", "mage_coat" },
-        note = "Physical and all-damage items first (Aureus Maul, Celestial Blade, Headsplitter, swords, crit axes, Reaper Scythe). Skips magic-only items.",
-    },
-    {
-        name = "Damage - Magic",
-        focus = { "deathcap", "celestial_blade", "tome", "mage_coat", "sword3", "sword2", "sword1", "scythe" },
-        ignore = { "fire_axe", "hammer_legendary", "axe", "axe_legendary" },
-        note = "Magic and all-damage items first (Archmage's Hat, Celestial Blade, Magic Tome, Mage Coat, swords). Skips physical-only items.",
-    },
-    {
-        name = "Attack Speed (-SPA)",
-        focus = { "stormbringer", "boots", "belt", "cloak" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Attack-cooldown items first (Stormbringer -50%, Speedy Boots -20%, Ninja Belt -12%, Nimble Cloak -7%).",
-    },
-    {
-        name = "Range",
-        focus = { "bow_legendary", "bow3", "bow2", "bow1" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Range items first (Sylvanthorn +150%, Elf Bow, Longbow, Bow).",
-    },
-    {
-        name = "Economy (unit cost)",
-        focus = { "gold_mask", "gold_shroom", "gold_branch" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Placement/upgrade cost cuts first (Mask of Riches -50%, Golden Mushroom -30%, Golden Branch -15%).",
-    },
-    {
-        name = "Control (slow enemies)",
-        focus = { "frost_axe", "icebane" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Enemy slows first (Glacial Axe -30%, Ice Dagger -20%).",
-    },
-    {
-        name = "Rewards (chest luck)",
-        focus = { "genie_lamp", "hook2", "hook", "moon_fragment", "philospher_stone", "chest_mock_item" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Chest luck and chest items first (Genie Lamp, Golden Fishhook, Fishhook, Shimmering Moon Fragment, Philosopher's Stone, Treasure Chest). Shop only: Auto Accept Shrine is a separate toggle.",
-    },
-    {
-        name = "Loot (save coins)",
-        loot = true,
-        focus = { "genie_lamp", "philospher_stone", "moon_fragment", "hook2", "hook", "chest_mock_item" },
-        ignore = { "axe", "axe_legendary" },
-        note = "Loot items always. Power items only with coins above 1000 (kept for a Genie Lamp, Philosopher's Stone or Moon Fragment), until depth 17 or a lost match.",
-    },
-}
-local LOOT = set(PRESETS[#PRESETS].focus)
-local LOOT_RESERVE, LOOT_LATE = 1000, 17 -- coins kept for a legendary loot item; from this depth on (or after a loss) coins are spent on power too
-local PRESET_NAMES = {}
-for _, p in PRESETS do
-    table.insert(PRESET_NAMES, p.name)
+if not cfg.repulsion then -- added to the avoided curses after it cost a run (2026-12-31); saved lists get it once
+    cfg.repulsion, cfg.avoid._curse_repulsion = true, true
 end
-
--- Room presets: type ids best first ("3" Rare Chest, "4" Chest, "7" Shrine, "1" Shop, "2" Hoard, "0" Curse).
-local ROOM_PRESETS = {
-    {
-        name = "Chests & Shrines",
-        order = ROOM_DEFAULT,
-        note = "Rare chest and chest rooms first (chests are opened after the last room), then shrines, shop, hoard (the default).",
-    },
-    {
-        name = "Power Up (items)",
-        order = { "1", "2", "7", "3", "4", "0" },
-        note = "Shop, Hoard and Shrine first to build the run, then chests.",
-    },
-    {
-        name = "Safe",
-        order = { "1", "2", "3", "4", "7", "0" },
-        note = "Shop and hoard first, then chests; shrines and cursed rooms last (curses make enemies harder).",
-    },
-    {
-        name = "Cursed (hard)",
-        order = { "7", "0", "3", "4", "1", "2" },
-        note = "Shrines and cursed rooms first, then chests: harder enemies for a chance at better rewards (the effect on rewards is unverified).",
-    },
-}
-local ROOM_PRESET_NAMES = {}
-for _, p in ROOM_PRESETS do
-    table.insert(ROOM_PRESET_NAMES, p.name)
-end
-
-local Dungeon = {}
-
 -- cfg.cycle: this run was entered by a Cycle Farmer step, which ignores the mode's own switch; the lobby load clears it.
 if Hub.mode == "lobby" then
     cfg.cycle = nil
@@ -211,585 +83,845 @@ local function running()
     return cfg.enable or cfg.cycle == true
 end
 
-local S
-do
-    local keep, drop = {}, false
-    for _, ty in cfg.rooms do
-        if ty == "6" or ty == "5" then
-            drop = true
-        elseif ty then
-            table.insert(keep, ty)
+local Dungeon = {}
+local MUST_TRIES = 10 -- losses in the same room before the run waits for the user (a boss or the way to it)
+
+-- ---- what a treasure is worth -----------------------------------------------------------------------------------------------------------------------------
+local RARITY = { Rare = 1, Epic = 2, Legendary = 4, Mythic = 7, Secret = 9 }
+local LUCK = { hook = 0.2, hook2 = 0.4, genie_lamp = 0.75 } -- the client data has the amounts only as text
+local LUCK_MAX = 2.3
+local LOOT = { genie_lamp = 20, philospher_stone = 18, hook2 = 16, moon_fragment = 14, hook = 12 }
+local SPECIAL = { golden_key = 19, extra_keys = 9, stolen_page = 9, soul_orb = 8, fortune_slips = 6, gold_branch = 0.5, periapt = 0.5 }
+-- only useful to a team that burns, bleeds, poisons, stuns, summons, stands on hills or crits
+local NICHE = set({
+    "oil_flask",
+    "salt_pouch",
+    "gas_canister",
+    "demon_horn",
+    "summon_scroll",
+    "binding_chains",
+    "war_banner",
+    "axe",
+    "axe_legendary",
+    "tango_bead",
+})
+
+local Items
+local function items()
+    Items = Items or Game.data("DungeonRunItems")
+    return Items
+end
+function Dungeon.value(id, owned)
+    local it = items()[id]
+    if not it then
+        return 1 -- "?": hidden by the Curse of Blindness
+    end
+    if it.no_copies and table.find(owned, id) then
+        return 0
+    end
+    local loot = LOOT[id]
+    if LUCK[id] then
+        local luck = 0
+        for _, o in owned do
+            luck += LUCK[o] or 0
+        end
+        if luck >= LUCK_MAX then
+            return 0
         end
     end
-    if drop then
-        while #keep < #ROOM_DEFAULT do
-            table.insert(keep, false)
+    if loot then
+        return cfg.style == "Power First" and loot / 4 or loot
+    end
+    return SPECIAL[id] or (RARITY[it.rarity] or 1) * (NICHE[id] and 0.4 or 1)
+end
+local function best(ids, owned, allowed)
+    local at, top
+    for i, id in ids do
+        if type(id) == "table" then
+            id = id.id or id.item
         end
-        cfg.rooms = keep
-        Core.save_config()
+        local v = (not allowed or allowed(i)) and Dungeon.value(id, owned)
+        if v and (not top or v > top) then
+            at, top = i, v
+        end
     end
-end
-local function core()
-    S = S or Game.loader().load_core_service(script, "DungeonServiceCore")
-    return S
-end
-local svc
-local function data()
-    if not svc then
-        local ok, res = pcall(Game.loader().load_client_service, script, "DungeonServiceClient")
-        svc = ok and res or nil
-    end
-    local pd = svc and svc.session and svc.session.profile_data
-    return pd and pd.dungeon_data
+    return at, top
 end
 
-local function dump(t, d)
-    if type(t) ~= "table" then
-        return tostring(t)
+-- ---- which room is next -----------------------------------------------------------------------------------------------------------------------------------
+-- Lower goes first. Rooms that make the team stronger come early, curses late, so fewer fights carry them. The shop closes for good when it is left
+-- (first live run: entered with 0 coins), so it waits until no other open room is left; then the locked rooms, whose keys it sells; then the boss.
+local RANK = {
+    crossroads = 1,
+    star = 2,
+    treasure = 10,
+    coin_room = 11,
+    key_room = 11,
+    fight = 12,
+    rare_chest_room = 13,
+    chest_room = 14,
+    lost = 15,
+    forge = 16,
+    secret = 18,
+    shop = 50,
+    vault = 21,
+    lotus = 22,
+    shrine = 40,
+    cursed = 45,
+    boss = 999,
+}
+local LOCKED = 50 -- added while a room needs keys: after the shop
+local ROOM_NAME = {
+    treasure = "Treasure Room",
+    coin_room = "Coin Room",
+    key_room = "Key Room",
+    fight = "Battle Room",
+    rare_chest_room = "Rare Chest Room",
+    chest_room = "Normal Chest Room",
+    forge = "Forge",
+    secret = "Secret Room",
+    shop = "Shop",
+    vault = "Vault",
+    lotus = "Lotus Garden",
+    shrine = "Shrine",
+    cursed = "Cursed Room",
+    star = "Star Room",
+    boss = "Floor Boss",
+    crossroads = "Crossroads",
+    lost = "Hidden Room",
+}
+local function lossKey(v, room)
+    return v.floor .. ":" .. tostring(room.id)
+end
+local function fights(room)
+    return room.difficulty ~= nil or room.type == "lost"
+end
+local function lootScore(room)
+    local l = room.loot or {}
+    return (l.rare or 0) * 5 + (l.treasure or 0) * 3 + (l.keys or 0) * 2 + (l.coins or 0) / 150 + ((l.item or l.items) and 4 or 0)
+end
+-- Crossroads: the side with the better loot. The other one locks, a Room Key opens it later.
+local function betterSides(v)
+    local sum, pickSide = {}, {}
+    for _, r in v.rooms do
+        if r.path == "open" and r.side and not r.cleared then
+            sum[r.crossroads] = sum[r.crossroads] or {}
+            local s = sum[r.crossroads]
+            s[r.side] = (s[r.side] or 0) + lootScore(r)
+        end
     end
-    if d == 0 then
-        return "{..}"
+    for c, sides in sum do
+        for side, n in sides do
+            local cur = pickSide[c]
+            if not cur or n > sides[cur] or n == sides[cur] and tostring(side) < tostring(cur) then
+                pickSide[c] = side
+            end
+        end
     end
+    return pickSide
+end
+local HALVES = { _curse_mage = "_curse_warrior", _curse_warrior = "_curse_mage" } -- both together: no attack type is left at full damage
+local function curseOk(id, active)
+    return id == nil or not cfg.avoid[id] and not (HALVES[id] and table.find(active or {}, HALVES[id]))
+end
+
+-- Next step for a view: { call = { remote, args... } } | { enter = room } | { stop = reason }. `blocked`: steps the server just refused.
+function Dungeon.decide(v, blocked)
+    blocked = blocked or {}
+    local owned, coins, keys = v.items or {}, v.coins or 0, v.keys or 0
+    local function step(...)
+        local key = table.concat({ tostring((...)), tostring((select(2, ...))), tostring((select(3, ...))) }, " ")
+        return not blocked[key] and { call = { ... }, key = key } or nil
+    end
+    if v.depths then
+        return { stop = "in the depths" }
+    end
+    if v.treasury then -- Key of Babylon: two of the Mythic treasures
+        local top, id
+        for _, r in v.rooms do
+            local it = r.type == "treasury" and not r.cleared and r.loot and r.loot.item
+            local n = it and Dungeon.value(it, owned)
+            if n and (not top or n > top) then
+                top, id = n, it
+            end
+        end
+        return id and step("dungeon_run_choose", id) or { stop = "treasury" }
+    end
+    if v.choose then
+        local i = v.choose.offers and best(v.choose.offers, owned)
+        return i and step("dungeon_run_choose", i) or { stop = "a treasure choice is open" }
+    end
+    for _, r in v.rooms do
+        if r.shop then
+            local n, list, top = #(r.shop.items or {}), {}, nil
+            for i, it in r.shop.items or {} do
+                table.insert(list, { row = i, price = it.price, bought = it.bought, value = Dungeon.value(it.id, owned) })
+            end
+            local need = 0
+            for _, o in v.rooms do
+                if o.locked and not o.free and not o.cleared and not cfg.skip[o.type] then
+                    need += o.keys or 1
+                end
+            end
+            for i, k in r.shop.keys or {} do
+                table.insert(list, { row = n + i, price = k.price, bought = k.bought, value = need > keys and 11 or 0 })
+            end
+            for _, o in list do
+                local s = not o.bought
+                    and o.price <= coins
+                    and o.value >= 1
+                    and (not top or o.value > top.value)
+                    and step("dungeon_run_buy", r.id, o.row)
+                if s then
+                    top = o
+                    o.step = s
+                end
+            end
+            return top and top.step or step("dungeon_run_leave_shop") or { stop = "shop" }
+        end
+    end
+    -- treasures won, still to be picked (a shrine's deal waits for its turn below)
+    for _, r in v.rooms do
+        if r.pick and r.type ~= "shrine" then
+            local s = step("dungeon_run_pick", r.id, (best(r.pick, owned)))
+            if s then
+                return s
+            end
+        end
+    end
+    if v.boss_cleared then
+        if v.floor < v.floors then
+            return step("dungeon_run_next_floor") or { stop = "next floor refused" }
+        end
+        local c = v.chests or {}
+        for _, rare in { true, false } do
+            if (rare and c.rare or not rare and c.treasure or 0) > 0 then
+                return { call = { "dungeon_run_open_chest", rare or nil }, key = "chest", chest = true }
+            end
+        end
+        return step("dungeon_run_leave") or { stop = "leave refused" }
+    end
+    -- treasures that are used by hand
+    if table.find(owned, "golden_key") then
+        local s = step("dungeon_run_use", "golden_key")
+        if s then
+            return s
+        end
+    end
+    if table.find(owned, "stolen_page") then
+        local copy = {}
+        for _, id in owned do
+            local it = items()[id]
+            if it and it.rarity ~= "Secret" and not it.no_copies then
+                table.insert(copy, id)
+            end
+        end
+        local i, top = best(copy, owned)
+        local s = i and top >= 4 and step("dungeon_run_use", "stolen_page", copy[i])
+        if s then
+            return s
+        end
+    end
+    if table.find(owned, "soul_orb") then -- below Mythic only; not while it would swallow luck treasures
+        local low, luck = 0, 0
+        for _, id in owned do
+            local it = items()[id]
+            if it and it.rarity ~= "Mythic" and it.rarity ~= "Secret" then
+                low += 1
+                luck += LOOT[id] and 1 or 0
+            end
+        end
+        local s = low >= 4 and (luck == 0 or cfg.style == "Power First") and step("dungeon_run_use", "soul_orb")
+        if s then
+            return s
+        end
+    end
+
+    local sides = betterSides(v)
+    local list = {}
+    for _, r in v.rooms do
+        local rank = RANK[r.type]
+        local lockedPath = r.type == "empty" and r.locked
+        if r.type == "unknown" or r.cleared and not lockedPath or not (rank or lockedPath) then
+            continue
+        end
+        if cfg.skip[r.type] and r.type ~= "boss" and r.type ~= "crossroads" then
+            -- a skipped shrine still has to be turned down: it can stand on the way to the boss
+            if r.type ~= "shrine" then
+                continue
+            end
+        end
+        if r.path == "open" and r.side ~= sides[r.crossroads] then
+            continue
+        end
+        if r.type == "forge" and r.loot and r.loot.upgrades == 0 then
+            continue
+        end
+        if r.type == "cursed" and not curseOk(r.curses and r.curses[1], v.curses) then
+            continue
+        end
+        if r.locked then
+            if not r.free and keys < (r.keys or 1) then
+                continue
+            end
+            rank = (rank or 15) + LOCKED
+        end
+        local lost = cfg.losses[lossKey(v, r)] or 0
+        table.insert(list, { room = r, rank = rank, score = lootScore(r), hard = r.difficulty or 0, lost = lost })
+    end
+    table.sort(list, function(a, b)
+        if a.rank ~= b.rank then
+            return a.rank < b.rank
+        end
+        if a.score ~= b.score then
+            return a.score > b.score
+        end
+        if a.hard ~= b.hard then
+            return a.hard < b.hard
+        end
+        return tostring(a.room.id) < tostring(b.room.id)
+    end)
+    -- rooms lost too often are left out; the way to the boss is tried on when nothing else is left
+    for _, limit in { cfg.tries, MUST_TRIES } do
+        for _, c in list do
+            local r = c.room
+            if c.lost >= (r.type == "boss" and MUST_TRIES or limit) then
+                continue
+            end
+            local s
+            if r.locked then
+                s = step("dungeon_run_unlock", r.id)
+            elseif r.type == "shrine" and r.pick then
+                local i = not cfg.skip.shrine
+                    and best(r.pick, owned, function(n)
+                        return curseOk(r.curses and r.curses[n], v.curses)
+                    end)
+                s = i and step("dungeon_run_pick", r.id, i) or step("dungeon_run_skip", r.id)
+            elseif fights(r) then
+                s = not blocked["enter " .. tostring(r.id)] and { enter = r } or nil
+            else
+                s = step("dungeon_run_enter", r.id)
+            end
+            if s then
+                return s
+            end
+        end
+    end
+    return { stop = #list > 0 and "lost too often" or "no room to enter" }
+end
+
+-- ---- the team for a room ----------------------------------------------------------------------------------------------------------------------------------
+-- User (2026-12-31): Bulby, C.E.O., two damage units for the boosted elements, a support and the buffer that fits their attack type. Every slot has
+-- ranked choices; a banned or missing unit is replaced by the next one. Farm units are exempt from bans (UnitServiceCore.is_type_blocked).
+local ELEMENTS = { "fire", "water", "lightning", "air", "ice", "light", "dark" }
+local SHOWN = { water = "aqua", lightning = "storm", ice = "rose" } -- the names players see
+local BULBY, CEO = "bulma", "speedwagon"
+local function short(damageType)
+    return (tostring(damageType):gsub("_damage$", ""))
+end
+local function boosts(room)
     local out = {}
-    for k, v in t do
-        if k ~= "_l" then
-            table.insert(out, tostring(k) .. "=" .. dump(v, d - 1))
+    for i, w in room.weak_against or {} do
+        table.insert(out, { element = short(w.damage_type), amp = w.amplification or 1, i = tonumber(i) or 0 })
+    end
+    table.sort(out, function(a, b)
+        if a.amp ~= b.amp then
+            return a.amp > b.amp
         end
-    end
-    return "{" .. table.concat(out, ",") .. "}"
+        return a.i < b.i
+    end)
+    return out
 end
-local function has(t, ty)
-    return t and (t[ty] ~= nil or t[tonumber(ty)] ~= nil)
+local function hasElement(u, element)
+    return (u._secondary_damage_types or {})[element .. "_damage"] == true
 end
-
--- What the server is waiting on, as one string: used to see whether a call took effect.
-local function sig(d)
-    local r = d._resources or {}
-    local c = d.current_shops and d.current_shops[1]
-    return table.concat(
-        {
-            tostring(r.money),
-            tostring(r.treasure),
-            tostring(r.treasure_gold),
-            #(d._items or {}),
-            #(d.current_shops or {}),
-            c and c._t or "-",
-            tostring(d._started),
-            tostring(d._dead ~= nil),
-            tostring(d.selected_next and d.selected_next.choice_str),
-            tostring(d._finished),
-        },
-        "|"
-    )
+local view -- the run as the server last sent it
+local kept = { at = -math.huge } -- Auto Team's last answer
+-- The run's curses as a set, with the one a Cursed Room brings itself.
+local function cursesIn(room)
+    local s = set(view and view.curses or {})
+    if room.type == "cursed" and room.curses and room.curses[1] then
+        s[room.curses[1]] = true
+    end
+    return s
 end
-local function call(name, ...)
-    local d = data()
-    local before = d and sig(d)
-    local ok, res = pcall(Game.invoke, name, ...)
-    Core.log("dungeon", name, ..., "->", ok and tostring(res) or ("ERROR " .. tostring(res)))
-    if not ok then
-        return false
+-- { slot -> uuid }, kind of buffer; nil when no damage unit is chosen (or all are banned): the hotbar stays as it is.
+function Dungeon.team(room, owned)
+    local Units, Skins = Game.data("Units"), Hub.Skins
+    local banned, taken = {}, {}
+    for _, b in room.banned or {} do
+        banned[short(b)] = true
     end
-    -- the server answers true even when nothing happened: wait for the profile to change
-    for _ = 1, 12 do
-        local nd = data()
-        if nd and sig(nd) ~= before then
-            return true
-        end
-        task.wait(0.25)
-    end
-    return false
-end
-local seen = {}
-local function trace(tag, d)
-    d = d or data()
-    if not d then
-        return
-    end
-    local r, c = d._resources or {}, d.current_shops and d.current_shops[1]
-    local items = {}
-    for _, it in d._items or {} do
-        table.insert(items, it.id)
-    end
-    Core.log(
-        "dungeon state",
-        tag,
-        "lives",
-        d.selected_next and d.selected_next.lives,
-        "money",
-        r.money,
-        "chest",
-        r.treasure,
-        "rare",
-        r.treasure_gold,
-        "items",
-        table.concat(items, ","),
-        "room",
-        c and c._t,
-        "finished",
-        d._finished,
-        "dead",
-        d._dead ~= nil
-    )
-    -- unseen rooms: keep the first raw dump of each kind (docs/features/dungeon.md verification)
-    local kind = d._dead and "dead" or c and ("room" .. tostring(c._t)) or d._finished and "finished" or nil
-    if kind and not seen[kind] then
-        seen[kind] = true
-        Core.log("dungeon first", kind, dump(c or d._dead or d, 4):sub(1, 1500))
-    end
-end
-
--- Depth of the room just played: the match knows it; in the lobby use the one saved when we entered it.
-local function depth()
-    local ld = Hub.mode == "match" and Game.loader().LevelData
-    if ld and ld._dungeon then
-        return ld._dungeon.depth
-    end
-    return cfg.depth or 0
-end
-
--- What the result webhook / run log says about the dungeon room just played (nil outside a dungeon match): depth, lives, the room's flags, coins,
--- stored chests, curses and items carried. Shapes are the ones trace() reads; a value that is missing is left out.
-function Dungeon.info()
-    local ld = Hub.mode == "match" and Game.loader().LevelData
-    local d = ld and ld._dungeon and data()
-    if not d then
-        return nil
-    end
-    local Items = Game.data("Items")
-    local room = d.next and d.next[tostring(ld._dungeon.choice_str)]
-    local flags, curses, items = {}, {}, {}
-    for ty in room and room._t or {} do
-        table.insert(flags, ROOM_LABEL[tostring(ty)] or tostring(ty))
-    end
-    for _, it in d._items or {} do
-        local name = Items[it.id] and Items[it.id].name or tostring(it.id)
-        table.insert(tostring(it.id):find("^_curse_") and curses or items, name)
-    end
-    table.sort(flags)
-    local r = d._resources or {}
-    return {
-        depth = ld._dungeon.depth,
-        rooms = core().NUM_ROOMS or 20,
-        lives = d.selected_next and d.selected_next.lives,
-        room = flags,
-        coins = r.money,
-        chests = r.treasure,
-        rare_chests = r.treasure_gold,
-        curses = curses,
-        items = items,
-    }
-end
-
-local function buyRank()
-    local rank, i = {}, 0
-    for _, id in cfg.buy_order do
-        i += 1
-        if cfg.buy[id] then
-            rank[id] = i
-        end
-    end
-    for id in cfg.buy do
-        if not rank[id] then
-            i += 1
-            rank[id] = i
-        end
-    end -- items outside the friend's list go last
-    return rank
-end
-
-local function shop()
-    local rank, bought, fails = buyRank(), {}, {}
-    for _ = 1, 15 do
-        local d = data()
-        local cur = d and d.current_shops and d.current_shops[1]
-        if not cur or cur._t ~= core().TYPES.SHOP then
-            return
-        end
-        local mult = math.max(0, core().sum_item_values(d, "shop_prices") + 1)
-        local money, best, bi, br = d._resources.money, nil, nil, nil
-        local loot = cfg.preset == PRESETS[#PRESETS].name
-        local late = depth() >= LOOT_LATE or cfg.run_lost
-        local function wanted(id, price)
-            if not loot then
+    local function resting(id) -- Curse of Exhaustion: the view lists the unevolved ids of the units that won the last room
+        local list = view and view.resting or {}
+        for _ = 1, 5 do
+            if table.find(list, id) then
                 return true
             end
-            -- the Stone converts only the chests held now: with fewer than 3 normal ones it is worth more later
-            if id == "philospher_stone" then
-                return late or (d._resources.treasure or 0) >= 3
+            local from = Units[id] and Units[id].evolved and Units[id].evolved.from
+            if not from then
+                return false
             end
-            return LOOT[id] or late or money - price >= LOOT_RESERVE
+            id = from
         end
-        for i, it in cur.data do
-            local item = core().ITEMS[it.id]
-            if
-                item
-                and rank[it.id]
-                and not bought[it.id]
-                and math.ceil(item.cost * mult) <= money
-                and wanted(it.id, math.ceil(item.cost * mult))
-                and (not br or rank[it.id] < br)
-            then
-                best, bi, br = it.id, i, rank[it.id]
+        return false
+    end
+    local function copyOf(id)
+        local exact, evolved
+        for uuid, o in owned do
+            if taken[uuid] then
+                continue
             end
-        end
-        -- Saving up: an offered Philosopher's Stone (all chests rare) we cannot afford yet and do not own is worth more than anything cheaper.
-        local stone = false
-        local saving = cfg.preset == PRESETS[1].name -- only this preset saves coins; every other buy order is unchanged
-        for _, it in cur.data do
-            if it.id == "philospher_stone" and rank[it.id] and math.ceil(core().ITEMS[it.id].cost * mult) > money then
-                stone = true
+            if o.unit_id == id then
+                exact = (not exact or Skins.score(o) > Skins.score(owned[exact])) and uuid or exact
+            elseif Skins.fits({ for_unit = id }, o.unit_id) then -- chosen before it was evolved
+                evolved = (not evolved or Skins.score(o) > Skins.score(owned[evolved])) and uuid or evolved
             end
         end
-        for _, it in d._items or {} do
-            if it.id == "philospher_stone" then
-                stone = false
+        return exact or evolved
+    end
+    local function allowed(unitId)
+        local u = Units[unitId]
+        if not u or banned[short(u._base_damage_type or "physical")] or resting(unitId) then
+            return false
+        end
+        for _, e in ELEMENTS do
+            if banned[e] and hasElement(u, e) then
+                return false
             end
         end
-        if saving and stone and (not br or rank[best] ~= rank.philospher_stone) then
-            Core.log("dungeon buy: saving coins for philospher_stone", "money", money)
-            break
-        end
-        if not best then
-            break
-        end
-        Core.log("dungeon buy", best, "slot", bi, "money", money)
-        -- A buy sent in the same second as the previous one was refused 24 times in 140 (logs 2026-10-25..11-29), and the item was never tried again.
-        if call("dungeon_buy_shop", bi) then
-            bought[best] = true
-            -- coins spent this run, for the run summary webhook (loot = chest luck and loot items)
-            local price = math.ceil(core().ITEMS[best].cost * mult)
-            cfg.run_spent = (cfg.run_spent or 0) + price
-            if LOOT[best] then
-                cfg.run_loot_spent = (cfg.run_loot_spent or 0) + price
+        return true
+    end
+    local usedIds = {}
+    local pick
+    -- Auto Team: the strongest team this room allows. Every 2 losses in the room the next best damage units are tried.
+    local function auto()
+        local Power, curses = Hub.RoomPower, cursesIn(room)
+        Power.carry(view and view.items or {}, curses)
+        local again = math.floor((view and cfg.losses[lossKey(view, room)] or 0) / 2)
+        -- the last three slots are locked: one farm and the two best
+        local short3 = curses._curse_super_banishment
+        local helpers, buffers, isBuffer = {}, {}, {}
+        if not short3 and not curses._curse_isolation then
+            for uuid, o in owned do
+                if o.unit_id == Power.SPAWNER and uuid == copyOf(o.unit_id) and allowed(o.unit_id) then
+                    table.insert(helpers, { uuid = uuid, spawns = true })
+                end
             end
-            Core.save_config()
-            task.wait(0.5)
-        else
-            fails[best] = (fails[best] or 0) + 1
-            if fails[best] >= 3 then
-                bought[best] = true
+        end
+        local support = not short3 and not curses._curse_resolve and pick("support")
+        if support and owned[support].unit_id ~= Power.SPAWNER then
+            table.insert(helpers, { uuid = support, all = true })
+        end
+        for _, kind in { "physical", "magic" } do
+            for _, id in cfg.picks[kind] or {} do
+                isBuffer[id] = true
             end
-            task.wait(1)
+            if not short3 and not curses._curse_isolation then
+                buffers[kind] = pick(kind)
+            end
+        end
+        local best = {} -- unit id -> its strongest copy (a team has no unit twice)
+        for uuid, o in owned do
+            if not taken[uuid] and not usedIds[o.unit_id] and not isBuffer[o.unit_id] and allowed(o.unit_id) then
+                local unit = Power.unit(uuid, o, room, curses)
+                local cur = best[o.unit_id]
+                if unit and (not cur or unit.power > cur.power) then
+                    best[o.unit_id] = unit
+                end
+            end
+        end
+        local list = {}
+        for _, unit in best do
+            table.insert(list, unit)
+        end
+        local seen, n, t = {}, 0, nil
+        for _, team in Power.teams(list, short3 and 2 or 4, buffers, helpers, room, curses) do
+            local ids = table.clone(team.units)
+            table.sort(ids)
+            local key = table.concat(ids, ",")
+            if not seen[key] then -- a retry changes the damage units, not only the buffer
+                seen[key], n, t = true, n + 1, team
+                if n > again then
+                    break
+                end
+            end
+        end
+        if not t then
+            return nil
+        end
+        local u = t.units
+        if short3 then
+            return { copyOf(BULBY), u[1], u[2] }, nil
+        end
+        local out, slot = { [1] = copyOf(BULBY), [2] = copyOf(CEO), [3] = u[1], [4] = u[2] }, 5
+        for _, uuid in { t.helper or false, u[3] or false, u[4] or false, t.kind and buffers[t.kind] or false } do
+            if uuid then
+                out[slot] = uuid
+                slot += 1
+            end
+        end
+        return out, t.kind
+    end
+    function pick(list)
+        for _, id in cfg.picks[list] or {} do
+            local uuid = id ~= "" and not usedIds[id] and copyOf(id)
+            if uuid and allowed(owned[uuid].unit_id) then
+                taken[uuid], usedIds[id] = true, true
+                return uuid
+            end
         end
     end
-    call("dungeon_continue_shop")
-end
-
-local function shrine(cur)
-    local ids, decline = {}, false
-    for _, v in cur.data do
-        if v._t == "Item" then
-            table.insert(ids, v.id)
-            if cfg.decline[v.id] then
-                decline = true
+    if cfg.auto and Hub.RoomPower then
+        -- a few hundred teams are compared and the open tab asks every 2 s: the answer is kept for 15 s
+        local parts = { room.id or 0, view and cfg.losses[lossKey(view, room)] or 0 }
+        for _, l in
+            {
+                view and view.curses or {},
+                view and view.items or {},
+                view and view.resting or {},
+                room.banned or {},
+                cfg.picks.support or {},
+                cfg.picks.physical or {},
+                cfg.picks.magic or {},
+            }
+        do
+            table.insert(parts, table.concat(l, ","))
+        end
+        local key = table.concat(parts, "|")
+        if key ~= kept.key or kept.owned ~= owned or os.clock() - kept.at > 15 then
+            kept = { key = key, owned = owned, at = os.clock(), team = table.pack(auto()) }
+        end
+        local team = kept.team[1]
+        return team and table.clone(team), kept.team[2]
+    end
+    local order = {}
+    for _, b in boosts(room) do
+        table.insert(order, b.element)
+    end
+    local boosted = #order
+    table.insert(order, "any")
+    for _, e in ELEMENTS do
+        if not table.find(order, e) then
+            table.insert(order, e)
+        end
+    end
+    -- one unit per boosted element first, then further choices of the boosted ones, then the rest
+    local function damage()
+        for i, list in order do
+            local uuid = pick(list)
+            if uuid then
+                if i <= boosted then
+                    table.insert(order, boosted, table.remove(order, i))
+                end
+                return uuid
             end
         end
     end
-    Core.log("dungeon shrine offers", table.concat(ids, ","), "accept", cfg.shrine and not decline)
-    if cfg.shrine and not decline and call("dungeon_shrine_accept") then
-        local d = data()
-        local now = d and d.current_shops and d.current_shops[1]
-        if now and now._t == cur._t then
-            call("dungeon_continue_shop")
-        end -- still on the shrine
-    else
-        call("dungeon_continue_shop")
+    local d1 = damage()
+    if not d1 then
+        return nil
+    end
+    local d2 = damage()
+    local kinds = {}
+    for _, uuid in { d1, d2 } do
+        local kind = Units[owned[uuid].unit_id]._base_damage_type or "physical"
+        if kind ~= "true_damage" and not table.find(kinds, kind) then -- true damage takes neither buff
+            table.insert(kinds, kind)
+        end
+    end
+    if #kinds == 2 and Skins.score(owned[d2]) > Skins.score(owned[d1]) then
+        kinds[1], kinds[2] = kinds[2], kinds[1] -- mixed: the better unit gets its buffer
+    end
+    local support = pick("support")
+    local buffer = kinds[1] and pick(kinds[1]) or kinds[2] and pick(kinds[2])
+    return { copyOf(BULBY), copyOf(CEO), d1, d2, support or damage(), buffer or damage() }, kinds[1]
+end
+local lastPick -- UI label, set below
+local function roomOf(id)
+    for _, r in view and view.rooms or {} do
+        if r.id == id then
+            return r
+        end
     end
 end
-
--- Chests still closed (normal + rare).
-local function chestsLeft(d)
-    local r = d and d._resources or {}
-    return (r.treasure or 0) + (r.treasure_gold or 0)
+local function teamFor(id)
+    local col = cfg.swap and Game.collection()
+    local room = col and roomOf(id)
+    if not room then
+        return nil
+    end
+    local ok, t, kind = pcall(Dungeon.team, room, col.owned_units)
+    if not ok then
+        Core.log("ERROR dungeon team", t)
+        return nil
+    end
+    if not t then
+        Core.log("dungeon: no unit chosen for this room, the hotbar stays")
+        return nil
+    end
+    local same, text = true, {}
+    for slot = 1, 6 do
+        local uuid = t[slot]
+        same = same and (col.equipped_units[tostring(slot)] or col.equipped_units[slot]) == uuid
+        table.insert(text, uuid and col.owned_units[uuid].unit_id or "-")
+    end
+    return t, same, table.concat(text, ", ") .. " (" .. tostring(kind) .. ")"
 end
-
--- Opens every stored chest, rare first. The last room (`_finished`) always opens them all, whatever Open All Chest after Depth says:
--- "Finish" ends the run and the game warns that unopened chests are lost. There the room is only finished once none are left.
-local keysBefore
-local function writeChestLog(rec)
-    local path = Core.paths.data .. "/dungeon_chests.log"
-    local line = game:GetService("HttpService"):JSONEncode(rec) .. "\n"
-    pcall(function()
-        if isfile(path) then
-            appendfile(path, line)
-        else
-            writefile(path, line)
+-- True when the room can be entered with what is on the hotbar now.
+function Dungeon.equip(id)
+    local t, same, text = teamFor(id)
+    Dungeon.swapped = t ~= nil -- src/joiner.lua: no saved team slot over it
+    if not t or same then
+        return true
+    end
+    t.clear = true
+    local ok, res = pcall(Hub.Summer.apply, t, "dungeon: " .. text, "dungeon")
+    if not ok then
+        Core.log("ERROR dungeon equip", res)
+    end
+    return ok and res
+end
+-- Puts a unit on a slot of a list (nil = take it off). One that is already in the list swaps places; there are never gaps.
+function Dungeon.setPick(list, slot, id)
+    local p = {}
+    for _, v in cfg.picks[list] or {} do
+        if v ~= "" then
+            table.insert(p, v)
         end
+    end
+    local at = id and table.find(p, id)
+    if at then
+        slot = math.min(slot, #p)
+        p[at], p[slot] = p[slot], p[at]
+    elseif id then
+        p[math.min(slot, #p + 1)] = id
+    elseif p[slot] then
+        table.remove(p, slot)
+    end
+    for i = #p + 1, 3 do
+        p[i] = ""
+    end
+    cfg.picks[list] = p
+    Core.save_config()
+end
+-- Damage units of the collection, best first: leveled ones, then evolved, traits, xp. element nil = every element.
+local LEVELED = 300000 -- xp; an evolved unit at level 1 does no damage
+function Dungeon.rank(owned, element)
+    local Units, best, ids = Game.data("Units"), {}, {}
+    for _, o in owned do
+        local u = Units[o.unit_id]
+        if u and not (u.farm_amount or u._show_as_farm_unit or u._show_as_buff_unit) and (not element or hasElement(u, element)) then
+            local n = Hub.Skins.score(o) + ((o.xp or 0) >= LEVELED and 1e12 or 0)
+            if not best[o.unit_id] then
+                table.insert(ids, o.unit_id)
+            end
+            best[o.unit_id] = math.max(best[o.unit_id] or 0, n)
+        end
+    end
+    table.sort(ids, function(a, b)
+        if best[a] ~= best[b] then
+            return best[a] > best[b]
+        end
+        return a < b
     end)
+    return ids, best
+end
+-- Fills the empty slots of the damage lists with leveled units; what the user chose stays.
+function Dungeon.autofill(owned)
+    for _, list in { "any", table.unpack(ELEMENTS) } do
+        local ids, best = Dungeon.rank(owned, list ~= "any" and list or nil)
+        for _, id in ids do
+            local p = cfg.picks[list] or {}
+            if #p == 3 and p[3] ~= "" or best[id] < 1e12 then
+                break
+            end
+            if not table.find(p, id) and not (Hub.RoomPower and Hub.RoomPower.TRAPS[id]) then -- a trap unit only when the user picks it
+                Dungeon.setPick(list, 3, id)
+            end
+        end
+    end
+end
+-- src/summer.lua keeps the borrowed hotbar while this holds
+function Dungeon.keepsHotbar()
+    return cfg.swap and running()
+end
+
+-- ---- the live run -----------------------------------------------------------------------------------------------------------------------------------------
+local s2c = game:GetService("ReplicatedStorage"):WaitForChild("endpoints"):WaitForChild("server_to_client")
+local HS = game:GetService("HttpService")
+local function fetch()
+    local ok, v = pcall(Game.invoke, "dungeon_run_get")
+    if not ok then
+        Core.log("ERROR dungeon view", v)
+        return false
+    end
+    view = v
+    return true
+end
+table.insert(
+    Hub.connections,
+    s2c:WaitForChild("dungeon_run_changed").OnClientEvent:Connect(function(v)
+        view = v
+    end)
+)
+local function sig()
+    return view and HS:JSONEncode(view) or "none"
+end
+-- The server can answer true when nothing happened: only a changed view counts.
+local function call(args)
+    local before = sig()
+    local ok, res = pcall(Game.invoke, table.unpack(args))
+    local changed = false
+    for i = 1, 12 do
+        if sig() ~= before then
+            changed = true
+            break
+        end
+        task.wait(0.25)
+        if i == 6 or i == 12 then
+            fetch()
+        end
+    end
+    Core.log("dungeon", args[1], args[2], args[3], "->", ok and tostring(res) or ("ERROR " .. tostring(res)), changed and "" or "NO CHANGE")
+    return changed
 end
 local function keyCount()
     local pd = Game.profile()
-    local n = pd and pd.inventory and pd.inventory.normal_items and pd.inventory.normal_items.dungeon_key
-    return n
+    return pd and pd.inventory and pd.inventory.normal_items and pd.inventory.normal_items.dungeon_key
 end
-local function chests(d)
-    local last = d._finished == true or depth() >= (core().NUM_ROOMS or 20)
-    local want = last and cfg.chest_end ~= false -- only after the last room: that is when the luck multiplier is highest
-    local conns, events = {}, {}
-    local tally = { items = {}, res = {}, units = {}, messages = {} } -- what the chests gave, from the server's reward events
-    local normal0, rare0, luck, itemIds = d._resources.treasure or 0, d._resources.treasure_gold or 0, nil, {}
-    if want then
-        pcall(function()
-            luck = core().calculate_luck_multiplier(d)
-        end)
-        for _, it in d._items or {} do
-            table.insert(itemIds, it.id)
-        end
-        -- the opens return nothing: record every event the server sends meanwhile, to see what the chests gave
-        local logged = 0
-        for _, ev in game:GetService("ReplicatedStorage").endpoints.server_to_client:GetChildren() do
-            if ev:IsA("RemoteEvent") then
-                table.insert(
-                    conns,
-                    ev.OnClientEvent:Connect(function(...)
-                        local args = table.pack(...)
-                        local name = ev.Name
-                        pcall(function()
-                            if name == "show_unit_and_item_rewards" then
-                                for _, it in args[1] or {} do
-                                    if type(it) == "table" and it.item_id then
-                                        tally.items[it.item_id] = (tally.items[it.item_id] or 0) + (it.amount or 1)
-                                    end
-                                end
-                                for _, un in args[2] or {} do
-                                    table.insert(
-                                        tally.units,
-                                        type(un) == "table" and tostring(un.unit_id or un.id or dump(un, 2)) or tostring(un)
-                                    )
-                                end
-                                local r6 = args[6]
-                                for _, rr in r6 and r6.new_resources or {} do
-                                    tally.res[rr.resource] = (tally.res[rr.resource] or 0) + (rr.amount or 0)
-                                end
-                            elseif name == "show_message" then
-                                table.insert(tally.messages, tostring(args[1]))
-                            end
-                        end)
-                        -- only the events that say something about the rewards; the fight's effects and buffs are not logged
-                        if
-                            name == "show_unit_and_item_rewards"
-                            or name == "show_message"
-                            or name:find("item")
-                            or name:find("unit_added")
-                            or name:find("dungeon") and name ~= "dungeon_changed"
-                        then
-                            logged += 1
-                            local text = name .. " " .. dump(args, 4):sub(1, 400)
-                            if logged <= 80 then
-                                Core.log("dungeon chest event", text)
-                                table.insert(events, text)
-                            end
-                        end
-                    end)
-                )
-            end
-        end
-        keysBefore = keyCount()
-        Core.log("dungeon keys before the chests:", tostring(keysBefore))
+local function names(ids, data)
+    local out = {}
+    for _, id in ids or {} do
+        table.insert(out, data[id] and data[id].name or tostring(id))
+    end
+    return out
+end
+local function trace(tag)
+    local v = view
+    if not v then
+        return Core.log("dungeon", tag, "no run")
     end
     Core.log(
-        "dungeon chest room depth",
-        depth(),
-        "last",
-        last,
-        "open",
-        want,
-        "chest",
-        d._resources.treasure,
+        "dungeon",
+        tag,
+        "floor",
+        v.floor,
+        "coins",
+        v.coins,
+        "keys",
+        v.keys,
+        "chests",
+        v.chests and v.chests.treasure,
         "rare",
-        d._resources.treasure_gold
+        v.chests and v.chests.rare,
+        "luck",
+        v.luck,
+        "treasures",
+        table.concat(v.items or {}, ","),
+        "curses",
+        table.concat(v.curses or {}, ",")
     )
-    if want then
-        for _, rare in { true, false } do
-            local key = rare and "treasure_gold" or "treasure"
-            local fails = 0
-            for _ = 1, 200 do
-                local nd = data()
-                local n = nd and nd._resources[key]
-                if not n or n <= 0 or fails >= 4 then
-                    break
-                end
-                local ok = rare and call("dungeon_open_chest", true) or not rare and call("dungeon_open_chest")
-                if ok then
-                    fails = 0
-                else
-                    fails += 1
-                    task.wait(1)
-                end
-            end
-        end
-        if want and chestsLeft(data()) > 0 then
-            for _, c in conns do
-                c:Disconnect()
-            end
-            Core.log("dungeon: chests still closed in the last room, not finishing yet:", chestsLeft(data()))
-            return
-        end
-    end
-    if want then
-        task.wait(2) -- let the rewards arrive before the room is closed
-        Core.log("dungeon keys after the chests:", tostring(keyCount()))
-    end
-    call("dungeon_continue_shop")
-    if want then
-        task.wait(3)
-        for _, c in conns do
-            c:Disconnect()
-        end
-        -- one record per run: the chest log file, the webhook, and a marker so the lobby can report what the inventory gained
-        local rec = {
-            kind = "opened",
-            date = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-            user = game:GetService("Players").LocalPlayer.Name,
-            depth = depth(),
-            normal = normal0,
-            rare = rare0,
-            luck = luck,
-            items = itemIds,
-            keys_before = keysBefore,
-            keys_after = keyCount(),
-            events = events,
-            item_names = {},
-            lives = d.selected_next and d.selected_next.lives,
-            coins_left = ((data() or {})._resources or d._resources or {}).money,
-            spent = cfg.run_spent or 0,
-            loot_spent = cfg.run_loot_spent or 0,
-        }
-        for i, id in itemIds do
-            local it = core().ITEMS[id]
-            rec.item_names[i] = it and it.name or id
-        end
-        cfg.run_spent, cfg.run_loot_spent = nil, nil
-        local lines = {}
-        for id, n in tally.items do
-            table.insert(lines, ("%s x%d"):format(id, n))
-        end
-        for r, n in tally.res do
-            table.insert(lines, ("%s x%d"):format(r, n))
-        end
-        for _, u in tally.units do
-            table.insert(lines, "unit " .. u)
-        end
-        table.sort(lines)
-        rec.rewards, rec.messages = lines, tally.messages
-        Core.log("dungeon chest rewards (server events):", table.concat(lines, ", "), "| messages:", table.concat(tally.messages, " | "))
-        writeChestLog(rec)
-        Core.emit("dungeon_chests", rec)
-        cfg.pending_chests = { normal = normal0, rare = rare0, luck = luck, depth = depth(), date = rec.date }
-        Core.save_config()
-    end
 end
 
--- Best of the 1-3 offered rooms by the user's order; a room's score is its best flag, then how many things it
--- offers (a Chest+Shop+Hoard room beats a lone Chest; a curse is not a thing), then the sum of its flag ranks.
-local function pick(d)
-    local sel = d.selected_next and d.selected_next.choice_str
-    local rank, worst = {}, #cfg.rooms + 1
-    for i, ty in cfg.rooms do
-        if ty then
-            rank[ty] = i
-        end
+-- Chests of a finished run: opened one by one while the server's reward events are added up; one record goes to the chest log and the webhook.
+local function writeChestLog(rec)
+    local path = Core.paths.data .. "/dungeon_chests.log"
+    pcall(function()
+        local f = isfile(path) and appendfile or writefile
+        f(path, HS:JSONEncode(rec) .. "\n")
+    end)
+end
+local function openChests()
+    local v = view
+    local got, units, messages = {}, {}, {}
+    local function add(id, n)
+        got[id] = (got[id] or 0) + (n or 1)
     end
-    local best, bk, bn, bs, bsc
-    local seen = {}
-    for c = 1, 3 do
-        local room = d.next and d.next[tostring(c)]
-        if room then
-            local top, sum, names, good = worst, 0, {}, 0
-            for ty, on in room._t or {} do
-                local r = rank[tostring(ty)] or worst
-                if on then
-                    top = math.min(top, r)
-                    sum += r
-                    table.insert(names, ROOM_LABEL[tostring(ty)] or tostring(ty))
-                    if tostring(ty) ~= "0" then
-                        good += 1
+    local conns = {
+        s2c:WaitForChild("show_unit_and_item_rewards").OnClientEvent:Connect(function(newItems, newUnits, ...)
+            local rest = table.pack(...)
+            pcall(function()
+                for _, it in newItems or {} do
+                    if type(it) == "table" and it.item_id then
+                        add(it.item_id, it.amount)
                     end
                 end
-            end
-            -- same flags: the easier room (rooms of one depth differ, read live at depth 10: difficulty 1.89 and 2.17)
-            local scale = room._l and room._l._lobby_difficulty_scale or 0
-            table.insert(
-                seen,
-                ("%d: %s (depth %s, x%.2f)"):format(c, #names > 0 and table.concat(names, "+") or "plain", tostring(room._d), scale)
-            )
-            if not best or top < bk or (top == bk and (good > bn or (good == bn and (sum < bs or (sum == bs and scale < bsc))))) then
-                best, bk, bn, bs, bsc = tostring(c), top, good, sum, scale
-            end
+                for _, u in newUnits or {} do
+                    table.insert(units, type(u) == "table" and tostring(u.unit_id or u.id) or tostring(u))
+                end
+                for _, r in rest[4] and rest[4].new_resources or {} do
+                    add(r.resource, r.amount)
+                end
+            end)
+        end),
+        s2c:WaitForChild("show_message").OnClientEvent:Connect(function(m)
+            table.insert(messages, tostring(m))
+        end),
+    }
+    local rec = {
+        kind = "opened",
+        date = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        user = game:GetService("Players").LocalPlayer.Name,
+        floor = v.floor,
+        normal = v.chests.treasure,
+        rare = v.chests.rare,
+        luck = v.luck,
+        coins_left = v.coins,
+        items = names(v.items, items()),
+        curses = names(v.curses, Game.data("DungeonRunCurses")),
+    }
+    trace("opening chests")
+    local fails = 0
+    while alive() and fails < 5 do
+        local s = view and Dungeon.decide(view)
+        if not (s and s.chest) then
+            break
         end
+        fails = call(s.call) and 0 or fails + 1
     end
-    local desc = table.concat(seen, " | ")
-    if sel and d.next and d.next[tostring(sel)] then
-        return tostring(sel), desc .. " -> room " .. sel .. " (locked: already entered, lives " .. tostring(d.selected_next.lives) .. ")"
+    task.wait(2) -- the last rewards
+    for _, c in conns do
+        c:Disconnect()
     end
-    return best, desc .. (best and (" -> room " .. best .. " by your room priority") or "")
-end
-
-local lastPick -- UI label, set below
-
--- The Plan tab drives the joiner on/off through these (config key: Core.config.joiner.dungeon.enable; UI toggle id JoinDungeonRun).
-function Dungeon.getEnabled()
-    return cfg.enable == true
-end
-function Dungeon.setEnabled(v)
-    cfg.enable = v == true
-    Core.save_config()
-    pcall(function()
-        Hub.UI.Library.Toggles.JoinDungeonRun:SetValue(cfg.enable)
-    end)
+    local lines = {}
+    for id, n in got do
+        table.insert(lines, ("%s x%d"):format(id, n))
+    end
+    for _, u in units do
+        table.insert(lines, "unit " .. u)
+    end
+    table.sort(lines)
+    rec.rewards, rec.messages = lines, messages
+    if fails >= 5 then
+        rec.kind, rec.normal, rec.rare = "stuck", view.chests.treasure, view.chests.rare
+    end
+    Core.log("dungeon chest rewards:", table.concat(lines, ", "), "|", table.concat(messages, " | "))
+    writeChestLog(rec)
+    Core.emit("dungeon_chests", rec)
+    return fails < 5
 end
 
 local backoff = 0
--- Resolves what the server is waiting on, then returns the room to enter ("1".."3"), or nil + reason.
+local function rest(why, s)
+    backoff = os.clock() + (s or 15)
+    return nil, why
+end
+-- Does everything that is no fight, then returns the room id to enter, or nil + reason. noStart: never begins a new run (from a match).
 function Dungeon.next_room(noStart)
     if os.clock() < backoff then
         return nil, "cooling down"
     end
-    for _ = 1, 30 do
-        local d = data()
-        if not d then
-            return nil, "no dungeon data"
+    if not fetch() then
+        return rest("no dungeon data")
+    end
+    local refused = {}
+    for _ = 1, 80 do
+        if not alive() then
+            return nil, "stopped"
         end
-        local cur = d.current_shops and d.current_shops[1]
-        local before = sig(d)
-        if d._dead then
-            trace("dead", d)
-            if not call("dungeon_continue_death") then
-                backoff = os.clock() + 15
-                return nil, "death not accepted"
-            end
-        elseif cur then
-            trace("room", d)
-            local T = core().TYPES
-            if cur._t == T.SHOP then
-                shop()
-            elseif cur._t == T.SHRINE then
-                shrine(cur)
-            elseif cur._t == T.OPEN_CHEST then
-                chests(d)
-            else
-                Core.log("dungeon unknown room state", dump(cur, 3))
-                if not call("dungeon_continue_shop") then
-                    backoff = os.clock() + 15
-                    return nil, "unknown room state"
-                end
-            end
-            -- The profile updates a moment after the server accepts the call: reading it at once showed the old room
-            -- and left a run stuck in an Open Chest room at depth 10 (2026-10-31), so wait for the change.
-            local nd = data()
-            for _ = 1, 12 do
-                if not (nd and sig(nd) == before) then
-                    break
-                end
-                task.wait(0.5)
-                nd = data()
-            end
-            if nd and sig(nd) == before then
-                backoff = os.clock() + 15
-                return nil, "room not resolved"
-            end
-        elseif not d._started then
+        local v = view
+        if not v then
             if noStart then
                 return nil, "run finished"
             end
@@ -797,201 +929,299 @@ function Dungeon.next_room(noStart)
                 return nil, "not started"
             end
             if cfg.need_key ~= false and (keyCount() or 0) < 1 and Game.profile() then
-                Core.log("dungeon: no Dungeon Run Key, not starting")
-                backoff = os.clock() + 30
-                return nil, "no key"
+                return rest("no key", 30)
             end
-            if not call("dungeon_start") then
-                backoff = os.clock() + 15
-                return nil, "start refused"
+            cfg.losses = {}
+            Core.save_config()
+            if not call({ "dungeon_run_start" }) then
+                return rest("start refused", 60)
             end
-            cfg.run_lost, cfg.run_spent, cfg.run_loot_spent = nil, nil, nil
-        else
-            local c, desc = pick(d)
-            if not c then
-                return nil, "no rooms"
+            continue
+        end
+        local s = Dungeon.decide(v, refused)
+        if s.stop then
+            if s.stop == "lost too often" and lastPick then
+                lastPick:SetText(
+                    "Stopped: a needed room was lost "
+                        .. MUST_TRIES
+                        .. " times. Change your team, then switch Auto Join Dungeon Run off and on."
+                )
             end
-            cfg.depth = d.next[c]._d
+            trace("stop: " .. s.stop)
+            return rest(s.stop, 60)
+        end
+        if s.enter then
+            local r = s.enter
             if Hub.mode == "lobby" then
                 cfg.cycle = Hub.Cycle ~= nil and Hub.Cycle.active() == "dungeon" or nil
             end
-            trace("pick " .. c, d)
-            Core.log("dungeon pick", desc)
-            if lastPick then
-                lastPick:SetText("Last pick: " .. desc)
+            local boost, shown = {}, {}
+            for _, b in boosts(r) do
+                table.insert(boost, b.element)
+                table.insert(shown, SHOWN[b.element] or b.element)
             end
-            return c
+            local text = ("Floor %d: %s"):format(v.floor, ROOM_NAME[r.type] or r.type)
+            trace(
+                "enter "
+                    .. tostring(r.id)
+                    .. " "
+                    .. r.type
+                    .. " map "
+                    .. tostring(r.map)
+                    .. " x"
+                    .. tostring(r.difficulty)
+                    .. " boosted "
+                    .. table.concat(boost, ",")
+                    .. " banned "
+                    .. table.concat(r.banned or {}, ",")
+            )
+            if lastPick then
+                lastPick:SetText("Last pick: " .. text .. (#boost > 0 and " (boosts " .. table.concat(shown, ", ") .. ")" or ""))
+            end
+            return r.id
+        end
+        if s.chest then
+            if not openChests() then
+                return rest("chests will not open")
+            end
+        else
+            if s.call[1] == "dungeon_run_leave" or s.call[1] == "dungeon_run_next_floor" then
+                cfg.losses = {}
+                Core.save_config()
+            end
+            if not call(s.call) then
+                refused[s.key] = true
+            end
         end
     end
-    return nil, "stuck"
+    return rest("stuck")
 end
 
--- Sets the buy order and selection from a preset; returns the preset (nil if unknown).
-function Dungeon.apply_preset(name)
-    local p
-    for _, x in PRESETS do
-        if x.name == name then
-            p = x
-        end
+-- The Plan tab and the joiner list drive the mode through these.
+function Dungeon.getEnabled()
+    return cfg.enable == true
+end
+function Dungeon.setEnabled(v)
+    if v and not cfg.enable then
+        cfg.losses = {}
     end
-    if not p then
-        return
-    end
-    local skip, order, put = set(p.ignore), {}, {}
-    local function add(id)
-        if not skip[id] and not put[id] then
-            put[id] = true
-            table.insert(order, id)
-        end
-    end
-    for _, id in p.focus do
-        add(id)
-    end
-    for _, id in BUY_ORDER do
-        if not p.only then
-            add(id)
-        end
-    end -- `only` presets buy exactly their focus list
-    cfg.buy_order, cfg.buy, cfg.preset = order, set(order), name
+    cfg.enable = v == true
     Core.save_config()
-    Core.log("dungeon preset", name, "buy", table.concat(order, ","))
-    return p
+    pcall(function()
+        Hub.UI.Library.Toggles.JoinDungeonRun:SetValue(cfg.enable)
+    end)
 end
 
--- Sets the room order from a room preset; returns the preset (nil if unknown).
-function Dungeon.apply_room_preset(name)
-    for _, p in ROOM_PRESETS do
-        if p.name == name then
-            cfg.rooms, cfg.room_preset = table.clone(p.order), name
-            Core.save_config()
-            Core.log("dungeon room preset", name, table.concat(p.order, ","))
-            return p
-        end
-    end
-end
-
--- Match: this module ends dungeon matches (Match skips its own next/replay/lobby chain).
-local isDungeon = false
-if Hub.mode == "match" then
-    local ld = Game.loader().LevelData
-    isDungeon = ld ~= nil and ld._dungeon ~= nil
+-- { floor, room, curses, ... } of this match, read every time: the next room starts on the same server and the hub is not loaded again.
+local function current()
+    return Hub.mode == "match" and (Game.loader().LevelData or {})._dungeon_run or nil
 end
 function Dungeon.owns_finish()
-    return isDungeon and running()
+    return current() ~= nil and running()
+end
+-- The room being fought, else the one that is entered next, with the team the choices give (nil: no run, or no fight is next).
+function Dungeon.preview()
+    local col, run = view and Game.collection(), current()
+    local room = col and run and roomOf(run.room)
+    local now = room ~= nil and room ~= false and not room.cleared
+    if not col then
+        return nil
+    end
+    if not now then
+        room = Dungeon.decide(view).enter
+    end
+    if not room then
+        return nil
+    end
+    local t, kind = Dungeon.team(room, col.owned_units)
+    return { now = now, name = ROOM_NAME[room.type] or room.type, boosts = boosts(room), banned = room.banned or {}, team = t, kind = kind }
+end
+function Dungeon.view()
+    return view
+end
+function Dungeon.refresh()
+    return fetch()
+end
+-- One line of the Room Log: what was fought, with which units, how it ended.
+local LOG_MAX = 30
+local function addLog(run, result)
+    local room, col = roomOf(run.room) or {}, Game.collection()
+    local team, boosted = {}, {}
+    for slot = 1, 6 do
+        local uuid = col and (col.equipped_units[tostring(slot)] or col.equipped_units[slot])
+        local o = uuid and col.owned_units[uuid]
+        table.insert(team, o and o.unit_id or "")
+    end
+    for _, b in boosts(room) do
+        table.insert(boosted, b.element)
+    end
+    table.insert(cfg.log, 1, {
+        at = os.time(),
+        floor = run.floor,
+        name = ROOM_NAME[room.type] or "Room",
+        boosts = boosted,
+        team = team,
+        won = result.victory == true,
+        time = result.stats and result.stats.time_taken,
+    })
+    cfg.log[LOG_MAX + 1] = nil
+end
+-- What our units dealt in this room, for the strengths Auto Team works with.
+local function learn(run)
+    local room, col, units = roomOf(run.room), Game.collection(), {}
+    local folder = workspace:FindFirstChild("_UNITS")
+    if not (Hub.RoomPower and room and col and folder) then
+        return
+    end
+    for _, u in folder:GetChildren() do
+        local s = u:FindFirstChild("_stats")
+        local owner, uuid, dealt = s and s:FindFirstChild("player"), s and s:FindFirstChild("uuid"), s and s:FindFirstChild("total_damage")
+        local id = s and s:FindFirstChild("id")
+        if id and dealt and owner and owner.Value == game:GetService("Players").LocalPlayer then
+            local o = uuid and col.owned_units[uuid.Value]
+            local e = units[id.Value] or { id = id.Value, damage = 0 }
+            e.o = e.o or o and o.unit_id == id.Value and o or nil -- a spawn or Vegito can carry the uuid of the unit it came from
+            e.damage += dealt.Value
+            units[id.Value] = e
+        end
+    end
+    local list = {}
+    for _, e in units do
+        table.insert(list, e)
+    end
+    local curses = cursesIn(room)
+    Hub.RoomPower.carry(view and view.items or {}, curses)
+    Hub.RoomPower.learn(list, room, curses)
+end
+-- Auto Play's buying order in a dungeon room while Auto Team is on: a function(unit id, level, highest level allowed, yen left) -> damage per yen, "support" for buffers and
+-- supports, nil when nothing is worth it. nil outside such a room.
+function Dungeon.upgradeRates(hotbar)
+    local run = cfg.auto and Hub.RoomPower and view and current()
+    local room = run and roomOf(run.room)
+    if not room then
+        return nil
+    end
+    local curses, Units, helps = cursesIn(room), Game.data("Units"), { [Hub.RoomPower.SPAWNER] = true }
+    for _, list in { "support", "physical", "magic" } do
+        for _, id in cfg.picks[list] or {} do
+            helps[id] = true
+        end
+    end
+    Hub.RoomPower.carry(view.items or {}, curses)
+    return function(id, lvl, goal, yen)
+        local u = Units[id]
+        if helps[id] or not u or (u.damage or 0) <= 0 then
+            return "support"
+        end
+        return Hub.RoomPower.rate(id, lvl, goal, yen, hotbar, room, curses)
+    end
+end
+-- For the run log and the result webhook (nil outside a dungeon match).
+function Dungeon.info()
+    local run = current()
+    local v = run and view
+    if not v then
+        return nil
+    end
+    local kind
+    for _, r in v.rooms do
+        if r.id == run.room then
+            kind = ROOM_NAME[r.type] or r.type
+        end
+    end
+    return {
+        floor = run.floor,
+        floors = v.floors,
+        room = kind,
+        coins = v.coins,
+        keys = v.keys,
+        luck = v.luck,
+        chests = v.chests and v.chests.treasure,
+        rare_chests = v.chests and v.chests.rare,
+        curses = names(v.curses, Game.data("DungeonRunCurses")),
+        items = names(v.items, items()),
+    }
 end
 
-if isDungeon then
-    -- The room we are in decides whether the server hands us a shop / shrine / chest after the win.
-    -- nil until the profile has the room; read again at the end if it was not there at load.
-    local expect
-    local function roomExpect()
-        if expect ~= nil then
-            return expect
-        end
-        local d0 = data()
-        local ldd = Game.loader().LevelData._dungeon
-        local room = d0 and d0.next and d0.next[tostring(ldd.choice_str)]
-        -- right after the teleport `next` can still hold the previous depth (log 2026-11-29: a Shop+Hoard room read as "no shop")
-        if not room or (room._d and ldd.depth and room._d ~= ldd.depth) then
-            return nil
-        end
-        expect = false
-        for _, ty in { "1", "5", "6", "7" } do
-            if has(room._t, ty) then
-                expect = true
+if Hub.mode == "match" then
+    task.spawn(function() -- LevelData can be missing for a moment after the teleport
+        for _ = 1, 30 do
+            if Game.loader().LevelData then
+                break
             end
+            task.wait(1)
         end
-        return expect
-    end
-    roomExpect()
-    local s2c = game:GetService("ReplicatedStorage"):WaitForChild("endpoints"):WaitForChild("server_to_client")
+        if current() then
+            fetch()
+        end
+    end)
     table.insert(
         Hub.connections,
         s2c:WaitForChild("game_finished").OnClientEvent:Connect(function(result)
+            local run = current()
+            if not run then
+                return
+            end
+            local won = type(result) == "table" and result.victory == true
+            local key = run.floor .. ":" .. tostring(run.room)
+            local logged, err = pcall(addLog, run, result)
+            if not logged then
+                Core.log("ERROR dungeon log", err)
+            end
+            local learned, why2 = pcall(learn, run)
+            if not learned then
+                Core.log("ERROR dungeon damage", why2)
+            end
+            cfg.losses[key] = not won and (cfg.losses[key] or 0) + 1 or nil
+            Core.save_config()
             if not running() then
                 return
             end
-            local victory = type(result) == "table" and result.victory
-            if type(result) == "table" and result.victory == false then
-                cfg.run_lost = true
-                Core.save_config()
-            end -- Loot preset: buy power items from now on
             task.wait((Core.config.auto and Core.config.auto.finish_delay) or 3)
-            local t, e = os.clock(), roomExpect()
-            -- unknown room = wait a little; a known shop/shrine/chest room = wait for the server to hand it over
-            local limit = e == nil and 10 or e and 25 or 0
-            while alive() and victory and os.clock() - t < limit and not (data() and data().current_shops and data().current_shops[1]) do
-                task.wait(0.5)
-            end
-            trace("finished victory=" .. tostring(victory) .. " expect=" .. tostring(e))
-            -- The last room: the chests are opened (next_room does it), Finish ends the run, and nothing is started from here.
-            local d0 = data()
-            local lastRoom = (d0 and d0._finished == true) or depth() >= (core().NUM_ROOMS or 20)
-            if lastRoom then
-                Core.log("dungeon: last room finished, chests", chestsLeft(d0), "stored")
-            end
-            local stepDone = not lastRoom and Hub.Cycle and Hub.Cycle.want_lobby() -- Cycle Farmer: this step has its wins, the run goes on in its next turn
-            for _ = 1, stepDone and 0 or 3 do
+            Core.log("dungeon room", run.floor, run.room, won and "won" or "lost", "losses", cfg.losses[key] or 0)
+            local leave = Hub.Cycle and Hub.Cycle.want_lobby() -- Cycle Farmer: this step has its wins, the run goes on in its next turn
+            local tries = leave and 0 or 6
+            while tries > 0 do
+                tries -= 1
                 if not alive() then
                     return
                 end
-                local c, why = Dungeon.next_room(lastRoom)
-                if not c then
-                    Core.log("dungeon: nothing to enter:", why)
-                    -- a refused or not yet visible step: try again after the cooldown instead of giving up on the run
-                    if why == "room not resolved" or why == "cooling down" then
-                        task.wait(16)
+                local id, why = Dungeon.next_room(true)
+                if id and not Dungeon.equip(id) then
+                    Core.log("dungeon: team not equipped here, the lobby does it", id)
+                    break
+                elseif id then
+                    Core.save_config()
+                    -- the same room again is the end screen's Retry button, which sends true with it
+                    local ok, res = pcall(Game.invoke, "dungeon_run_enter", id, id == run.room or nil)
+                    Core.log("dungeon enter", id, "from match ->", ok, tostring(res))
+                    if ok and not res then
+                        task.wait(3) -- refused right after another call (seen live, every time a free room was opened first)
                         continue
                     end
-                    break
-                end
-                Core.log("dungeon enter", c, "from match")
-                Core.save_config()
-                pcall(Game.invoke, "dungeon_enter_room", c)
-                task.wait(20)
-            end
-            -- Never leave the last room with chests still closed: keep trying for as long as it takes (alert after 5 minutes).
-            local waited, unreadable = 0, 0
-            while alive() do
-                local d = data()
-                if d == nil and unreadable < 12 then -- never read "no data" as "no chests left"
-                    unreadable += 1
-                    task.wait(5)
-                    continue
-                end
-                if not (d and d._finished and chestsLeft(d) > 0) then
-                    break
-                end
-                if waited % 12 == 0 then
-                    Core.log("dungeon: waiting to open the last chests:", chestsLeft(d), "waited", waited * 5, "s")
-                end
-                if waited == 60 then
-                    local rec = {
-                        kind = "stuck",
-                        date = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                        user = game:GetService("Players").LocalPlayer.Name,
-                        depth = depth(),
-                        normal = d._resources.treasure,
-                        rare = d._resources.treasure_gold,
-                    }
-                    writeChestLog(rec)
-                    Core.emit("dungeon_chests", rec)
-                    if Hub.UI then
-                        Hub.UI.Library:Notify("Dungeon: chests will not open in the last room, still trying", 10)
+                    -- the room starts in place: GameFinished drops, this match is over for us
+                    local data = workspace:FindFirstChild("_DATA")
+                    local finished = data and data:FindFirstChild("GameFinished")
+                    for _ = 1, 40 do
+                        task.wait(0.5)
+                        if not alive() then
+                            return
+                        end
+                        local now = current()
+                        if finished and not finished.Value and now and now.room == id then
+                            -- another map in place: lanes, stage and macro were read for the old one (Auto Play found no spot at all)
+                            Core.log("dungeon: room", id, "started in place, hub loads again")
+                            return Hub.reload()
+                        end
                     end
+                elseif why == "cooling down" or why == "no dungeon data" then
+                    task.wait(16)
+                else
+                    Core.log("dungeon: nothing to enter:", why)
+                    break
                 end
-                backoff = 0
-                pcall(Dungeon.next_room, true)
-                task.wait(5)
-                waited += 1
             end
-            local over = data()
-            over = over and not over._started and not over._dead
-            if over then
-                Core.log("dungeon: run finished")
-            end
-            -- Still here = no room was entered. The lobby is where the joiner continues the run (same next_room), so always go back (user, 2026-11-09);
-            -- before, a run that was not over stayed on the end screen for good unless Auto Return Lobby was on.
+            -- still here: the lobby is where the joiner goes on with the run or starts the next one
             if alive() then
                 Core.log("dungeon: back to lobby")
                 Core.save_config()
@@ -999,313 +1229,101 @@ if isDungeon then
             end
         end)
     )
-    -- A line every minute: lives, money, stored chests, whether the run is finished.
-    task.spawn(function()
-        while alive() do
-            task.wait(60)
-            if running() then
-                pcall(trace, "heartbeat wave " .. tostring(workspace:FindFirstChild("_wave_num") and workspace._wave_num.Value))
-            end
-        end
-    end)
 end
 
--- Lobby: compare the inventory with the snapshot of the last lobby visit and report what a run with opened chests gained.
-if Hub.mode == "lobby" then
-    task.spawn(function()
-        local pd
-        for _ = 1, 40 do
-            pd = Game.profile()
-            if pd and pd.inventory and pd.inventory.normal_items then
-                break
-            end
-            task.wait(1)
-        end
-        if not (pd and pd.inventory and pd.inventory.normal_items) then
-            return
-        end
-        local snap = { items = {}, gems = pd.gem_amount, gold = pd.gold_amount, units = 0 }
-        for id, n in pd.inventory.normal_items do
-            if type(n) == "number" then
-                snap.items[id] = n
-            end
-        end
-        for _ in pd.collection and pd.collection.owned_units or {} do
-            snap.units += 1
-        end
-        -- one snapshot per account: a shared file diffed one account's inventory against the other's (2026-11-22 records: "ace_shard +1418")
-        local path = Core.paths.data .. "/dungeon_inv_" .. game:GetService("Players").LocalPlayer.Name .. ".json"
-        local HS = game:GetService("HttpService")
-        local ok, prev = pcall(function()
-            return isfile(path) and HS:JSONDecode(readfile(path))
-        end)
-        local pend = cfg.pending_chests
-        if pend and ok and prev then
-            local gained = {}
-            local ids = {}
-            for id in snap.items do
-                ids[id] = true
-            end
-            for id in prev.items or {} do
-                ids[id] = true
-            end
-            for id in ids do
-                local diff = (snap.items[id] or 0) - ((prev.items or {})[id] or 0)
-                if diff ~= 0 then
-                    table.insert(gained, ("%s %s%d"):format(id, diff > 0 and "+" or "", diff))
-                end
-            end
-            table.sort(gained)
-            if (snap.units or 0) ~= (prev.units or 0) then
-                table.insert(gained, ("units %+d"):format(snap.units - (prev.units or 0)))
-            end
-            if (snap.gems or 0) ~= (prev.gems or 0) then
-                table.insert(gained, ("gems %+d"):format(snap.gems - (prev.gems or 0)))
-            end
-            if (snap.gold or 0) ~= (prev.gold or 0) then
-                table.insert(gained, ("gold %+d"):format(snap.gold - (prev.gold or 0)))
-            end
-            local rec = {
-                kind = "rewards",
-                date = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-                user = game:GetService("Players").LocalPlayer.Name,
-                depth = pend.depth,
-                normal = pend.normal,
-                rare = pend.rare,
-                luck = pend.luck,
-                gained = gained,
-                since = prev.date,
-            }
-            writeChestLog(rec)
-            Core.emit("dungeon_chests", rec)
-            Core.log("dungeon chest rewards (inventory change since the last lobby visit):", table.concat(gained, ", "))
-            cfg.pending_chests = nil
-            Core.save_config()
-        end
-        snap.date = os.date("!%Y-%m-%dT%H:%M:%SZ")
-        pcall(writefile, path, HS:JSONEncode(snap))
-    end)
-end
-
--- UI (own tab; "Dungeon Run" is also a mode in the Joiner tab's priority list)
-local Tabs = Hub.UI and Hub.UI.Tabs
-if Tabs then
+-- ---- UI (own tab; "Dungeon Run" is also a mode in the Joiner tab's priority list) -------------------------------------------------------------------------
+local T = Hub.UI and Hub.UI.Tabs and Hub.UI.Tabs.Dungeon
+if T then
     local function set1(key)
         return function(v)
             cfg[key] = v
             Core.save_config()
         end
     end
-    local T = Tabs.Dungeon
-    local run = T:AddLeftGroupbox("Dungeon Run", "skull")
-    run:AddToggle(
-        "JoinDungeonRun",
-        {
-            Text = "Auto Join Dungeon Run",
-            Tooltip = "Enters the best room of the current run (lobby, and after each dungeon match), and handles shop, shrine and chest rooms.",
-            Default = cfg.enable,
-            Callback = set1("enable"),
-        }
-    )
-    run:AddToggle(
-        "DungeonStart",
-        {
-            Text = "Auto Start Dungeon",
-            Tooltip = "Starts a new run when none is active; each run uses a Dungeon Run Key.",
-            Default = cfg.start,
-            Callback = set1("start"),
-        }
-    )
-    run:AddToggle(
-        "DungeonNeedKey",
-        {
-            Text = "Only Start With a Key",
-            Tooltip = "Skips starting a run while you own no Dungeon Run Key.",
-            Default = cfg.need_key ~= false,
-            Callback = set1("need_key"),
-        }
-    )
-    run:AddToggle(
-        "DungeonChestEnd",
-        {
-            Text = "Open All Chests at the End",
-            Tooltip = "After beating the last room (your luck is highest then) every stored chest is opened before leaving. Chest rooms on the way only keep them. Off = chests are never opened.",
-            Default = cfg.chest_end ~= false,
-            Callback = set1("chest_end"),
-        }
-    )
-    lastPick = run:AddLabel("Last pick: -", true)
-
-    -- Room Priority: the six room types as a rank list (it was six dropdowns). cfg.rooms is unchanged: type ids best first; a type left out of it ranks last.
-    local rooms = T:AddRightGroupbox("Room Priority", "list-ordered")
-    local roomNote, roomList = nil, nil
-    local function roomNoteOf(name)
-        for _, x in ROOM_PRESETS do
-            if x.name == name then
-                return x.note
-            end
-        end
-        return ""
-    end
-    rooms:AddDropdown("DungeonRoomPreset", {
-        Text = "Room Preset (then press Apply)",
-        Values = ROOM_PRESET_NAMES,
-        Default = cfg.room_preset,
+    local box = T:AddLeftGroupbox("Dungeon Run", "skull")
+    box:AddToggle("JoinDungeonRun", {
+        Text = "Auto Join Dungeon Run",
+        Tooltip = "Clears every room worth it, then the boss, floor by floor.",
+        Default = cfg.enable,
         Callback = function(v)
-            cfg.room_preset = v
-            if roomNote then
-                roomNote:SetText(roomNoteOf(v))
+            if v and not cfg.enable then
+                cfg.losses = {}
             end
+            cfg.enable = v
+            Core.save_config()
         end,
     })
-    roomNote = rooms:AddLabel(roomNoteOf(cfg.room_preset), true)
-    rooms:AddButton("Apply Room Preset", function()
-        local p = Dungeon.apply_room_preset(cfg.room_preset)
-        if not p then
-            return
-        end
-        if roomList then
-            roomList.refresh()
-        end
-        Hub.UI.Library:Notify(("Room preset applied: %s"):format(p.name))
-    end)
-    rooms:AddLabel("The room with the best flag by this order is entered. Type a number or use the arrows to reorder.", true)
-    if Hub.UIKit then
-        local ICON = { ["3"] = "gem", ["4"] = "package", ["7"] = "landmark", ["1"] = "shopping-cart", ["2"] = "coins", ["0"] = "skull" }
-        local items = {}
-        for _, ty in ROOM_DEFAULT do
-            items[#items + 1] = { key = ty, text = ROOM_LABEL[ty], icon = ICON[ty] }
-        end
-        roomList = Hub.UIKit.rankList(Hub.UI.Library, rooms, "DungeonRoomList", {
-            items = items,
-            get = function()
-                return cfg.rooms
-            end, -- false holes and unknown ids are skipped by the list, a type missing from it is appended last
-            set = function(keys)
-                cfg.rooms = table.clone(keys)
-                Core.save_config()
-            end,
-        })
-    else
-        rooms:AddLabel("The room order list needs the UI kit, which did not load. Reload the hub.", true)
-    end
+    box:AddToggle(
+        "DungeonStart",
+        { Text = "Auto Start Dungeon", Tooltip = "Starts a new run with a Dungeon Run Key.", Default = cfg.start, Callback = set1("start") }
+    )
+    box:AddToggle("DungeonNeedKey", {
+        Text = "Only Start With a Key",
+        Tooltip = "Skips starting a run while you own no Dungeon Run Key.",
+        Default = cfg.need_key ~= false,
+        Callback = set1("need_key"),
+    })
+    lastPick = box:AddLabel("Last pick: -", true)
 
-    -- Item names for the dropdowns; the module's data may not be loaded yet right after a teleport.
-    local ok, items = pcall(function()
-        return core().ITEMS
-    end)
-    if ok and items then
-        local buyNames, curseNames, idOf = {}, {}, {}
-        local function addShop(id)
-            if items[id] then
-                table.insert(buyNames, items[id].name)
-                idOf[items[id].name] = id
+    -- a multi dropdown over ids shown by name; cfg[key] is a set of ids
+    local function multi(b, uiId, key, text, tip, label)
+        local values, idOf, on = {}, {}, {}
+        for id, name in label do
+            table.insert(values, name)
+            idOf[name] = id
+            if cfg[key][id] then
+                table.insert(on, name)
             end
         end
-        for _, id in BUY_ORDER do
-            addShop(id)
-        end
-        local curses = {}
-        for id, it in items do
-            if id:find("^_curse_") then
-                table.insert(curses, id)
-                idOf[it.name] = id
-            elseif not table.find(BUY_ORDER, id) then
-                addShop(id)
-            end
-        end
-        table.sort(curses)
-        for _, id in curses do
-            table.insert(curseNames, items[id].name)
-        end
-        local function pickSet(key)
-            return function(v)
+        table.sort(values)
+        b:AddDropdown(uiId, {
+            Text = text,
+            Tooltip = tip,
+            Values = values,
+            Multi = true,
+            Default = on,
+            Callback = function(v)
                 local out = {}
-                for name, on in v do
-                    if on and idOf[name] then
+                for name, sel in v do
+                    if sel and idOf[name] then
                         out[idOf[name]] = true
                     end
                 end
                 cfg[key] = out
                 Core.save_config()
-            end
-        end
-        local function names(setT)
-            local out = {}
-            for id in setT do
-                if items[id] then
-                    table.insert(out, items[id].name)
-                end
-            end
-            return out
-        end
-        local shrine = T:AddLeftGroupbox("Shrine", "flame")
-        local shrineT = shrine:AddToggle(
-            "DungeonShrine",
-            {
-                Text = "Auto Accept Shrine",
-                Tooltip = "Accept a shrine's curse unless it is in Decline Shrine Curse. Off = always skip shrines.",
-                Default = cfg.shrine,
-                Callback = set1("shrine"),
-            }
-        )
-        shrine:AddDropdown(
-            "DungeonDecline",
-            { Text = "Decline Shrine Curse", Values = curseNames, Multi = true, Default = names(cfg.decline), Callback = pickSet("decline") }
-        )
-        local shop = T:AddRightGroupbox("Shop", "shopping-cart")
-        local buyDD = shop:AddDropdown(
-            "DungeonBuy",
-            {
-                Text = "Auto Buy Dungeon Shop",
-                Tooltip = "Items to buy in shops, best first in the order of the Shop Preset (default Balanced). Needs the coins; none selected = buy nothing.",
-                Values = buyNames,
-                Multi = true,
-                Default = names(cfg.buy),
-                Callback = pickSet("buy"),
-            }
-        )
-
-        -- Shop presets set only the shop's buy list and order (nothing else), in one click.
-        local function noteOf(name)
-            for _, x in PRESETS do
-                if x.name == name then
-                    return x.note
-                end
-            end
-            return ""
-        end
-        local note
-        local pick = cfg.preset -- only Apply changes cfg.preset: the shop rules read it
-        shop:AddDropdown("DungeonPreset", {
-            Text = "Shop Preset (then press Apply)",
-            Values = PRESET_NAMES,
-            Default = cfg.preset,
-            Callback = function(v)
-                pick = v
-                if note then
-                    note:SetText(noteOf(v))
-                end
             end,
         })
-        note = shop:AddLabel(noteOf(cfg.preset), true)
-        shop:AddButton("Apply Shop Preset", function()
-            local p = Dungeon.apply_preset(pick)
-            if not p then
-                return
-            end
-            local sel = {}
-            for id in cfg.buy do
-                if items[id] then
-                    sel[items[id].name] = true
-                end
-            end
-            buyDD:SetValue(sel)
-            Hub.UI.Library:Notify(("Shop preset applied: %s"):format(p.name))
-        end)
-        shop:AddLabel("Applying replaces only the Shop selection and its buy order.", true)
+    end
+    local rooms = T:AddRightGroupbox("Rooms", "landmark")
+    local skippable = table.clone(ROOM_NAME)
+    skippable.boss, skippable.crossroads, skippable.lost = nil, nil, nil
+    multi(rooms, "DungeonSkip", "skip", "Skip Rooms", "Room types that are never entered.", skippable)
+    rooms:AddSlider("DungeonTries", {
+        Text = "Skip After Losses",
+        Tooltip = "Leaves an optional room out after losing it this often.",
+        Default = cfg.tries,
+        Min = 1,
+        Max = 10,
+        Rounding = 0,
+        Callback = set1("tries"),
+    })
+    local power = T:AddLeftGroupbox("Treasures and Curses", "gem")
+    power:AddDropdown("DungeonStyle", {
+        Text = "Treasure Choice",
+        Tooltip = "Which treasures are picked and bought first.",
+        Values = STYLES,
+        Default = cfg.style,
+        Callback = set1("style"),
+    })
+    local ok, curses = pcall(Game.data, "DungeonRunCurses")
+    if ok and curses then
+        local label = {}
+        for id, c in curses do
+            label[id] = c.name
+        end
+        multi(power, "DungeonAvoid", "avoid", "Avoid Curses", "Cursed Rooms and Shrine deals with these are turned down.", label)
     end
 end
 
-Dungeon.cfg, Dungeon.data, Dungeon.pick = cfg, data, pick
+Dungeon.cfg, Dungeon.ELEMENTS = cfg, ELEMENTS
 return Dungeon

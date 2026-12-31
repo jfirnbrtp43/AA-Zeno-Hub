@@ -48,8 +48,8 @@ local SPEC = {
         collapsed = { ["Team Loadout"] = true },
     },
     Dungeon = {
-        left = { "Dungeon Run", "Shrine", "Shop" },
-        right = { "Room Priority" },
+        left = { "Dungeon Run", "Treasures and Curses" },
+        right = { "Rooms" },
     },
     Summer = {
         left = { "Summer Hunt", "Weather Teams" },

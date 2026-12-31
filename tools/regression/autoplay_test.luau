@@ -28,7 +28,7 @@ local function placer(near, far, server)
         os = { clock = function() return w.now end }, task = { wait = function(n) w.now += n or 0.02 end, delay = noop }, stad = function() return w.stadium end, StadiumPlay = { arenaBlocked = noop },
         blacklist = {}, recent = {}, slotBlock = {}, learnedCap = {}, copyNo = 0, counts = { placed = 0, refused_pos = 0, refused_silent = 0, learned_cap = 0 },
         hb = {}, slotOf = function(_, u) if not u.summon then return 1 end end, isCopy = function(u, h) return u._stats.id.Value == h.id end,
-        hitR = function() return 1.87 end, packed = function() return false end, touches = noop, gapFor = noop, placedList = function() return {} end, centerFor = function() return Vector3.new(0, 0, 0) end,
+        hitR = function() return 1.87 end, packed = function() return false end, touches = noop, spacing = function() return 3.74 end, placedList = function() return {} end, centerFor = function() return Vector3.new(0, 0, 0) end,
         rank = function(_, _, _, _, boost)
             local out = {}
             for _, x in near do table.insert(out, spot(x)) end
@@ -53,6 +53,22 @@ end
 local BAD = "Cannot place unit here!"
 local function unit(id, x, summon) return { summon = summon, _stats = { id = val(id) }, GetPivot = function() return { Position = Vector3.new(x, 0, 0) } end } end
 
+case("Curse of Repulsion keeps every unit 9 studs apart, packed or not", function()
+    local run_, pack = nil, true
+    local spacing = run(cut(AP, "local PACK = 1.0", "local function setupGhost") .. "return spacing", {
+        math = math, cfg = setmetatable({}, { __index = function() return pack end }), Core = { config = {} },
+        Game = { loader = function() return { LevelData = { _dungeon_run = run_ } } end },
+    })
+    assert(spacing(1.87, 1.87) == 1, "packed without the curse")
+    run_ = { curses = { _curse_mage = true } }
+    assert(spacing(1.87, 1.87) == 1, "another curse")
+    run_ = { curses = { _curse_repulsion = true } }
+    assert(spacing(1.87, 1.87) > 9 and spacing(5, 1.87) > 9, "packed with the curse")
+    pack = false
+    assert(spacing(1.87, 1.87) > 9 and spacing(5, 5) == 10, "not packed with the curse")
+    run_ = nil
+    assert(spacing(1.87, 1.87) == 3.74, "not packed without the curse")
+end)
 case("a refused spot is not asked again this round, and the search widens", function()
     local near = {}
     for x = 1, 40 do near[x] = x end
@@ -186,6 +202,33 @@ case("the stats line is written when only the Stadium tab runs Auto Play, one fi
 end)
 
 -- Map Picker -----------------------------------------------------------------------------------------------
+case("dungeon room: farms and cheap buffer levels first, then by value; saving up blocks only poor buys", function()
+    local wave = val(5)
+    local rates = { dps = 2, side = 1.5, poor = 0.5, buffer = "support" }
+    local defs, hb, units = {}, {}, {}
+    for i, u in { { "dps", 35000 }, { "side", 9000 }, { "poor", 500 }, { "buffer", 1500 }, { "farm", 8000 }, { "bad", 10 } } do
+        defs[u[1]] = { cost = u[2] }
+        hb[i] = { id = u[1], def = defs[u[1]] }
+        units[i] = { slot = i, _stats = { id = val(u[1]), upgrade = val(0), max_upgrade = val(5), total_spent = val(0) } }
+    end
+    local list, pick, METHODS = run("local METHODS = {'a', 'b', 'c', 'd', 'e'}\n" .. cut(AP, "-- A dungeon room with Auto Team on: bought", "local looping = false") .. "return upgradeList, pickUpgrade, METHODS", {
+        Hub = { Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
+        LP = { _stats = { resource = val(0) } }, workspace = { _wave_num = wave }, cfg = { ulimit = {}, uwave = {}, uorder = {}, method = "a" }, upBlock = {},
+        upOn = function() return true end, stad = function() return false end, Sac = { push = noop, over = noop }, slotOf = function(_, u) return u.slot end,
+        upCost = function(_, d) return d.cost end, isFarm = function(d) return d == defs.farm end, farmAt = function(_, l) return l * 1000 end,
+        paysBack = function() return true end, dpsAt = function(_, l) return l end, os = os, table = table, math = math, tostring = tostring,
+    })
+    local l = list(units)
+    local order = {}
+    for i, e in l do order[i] = e.id end
+    assert(table.concat(order, " ") == "buffer farm dps side poor", table.concat(order, " "))
+    table.remove(l, 1) table.remove(l, 1)
+    assert(pick(l, 40000, 1).id == "dps")
+    assert(pick(l, 10000, 1).id == "side")
+    assert(pick(l, 1000, 1).id == "dps") -- waits
+    wave.Value = 14
+    assert(pick(l, 1000, 1).id == "poor")
+end)
 case("map picker: nothing is drawn until its tab is on screen, then once", function()
     for _, c in { { "swordsmith", nil, "swordsmith" }, { nil, nil, "first" }, { "swordsmith", { id = "picked" }, nil } } do
         local shown, tab, steps, drawn, Hub = false, { Visible = false }, 0, {}, {}

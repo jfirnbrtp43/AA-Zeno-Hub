@@ -499,7 +499,7 @@ end
 -- The user's own hotbar, kept while a farm or a Hunt plays with its team: cfg.hotbar = { slots = theirs, left = as the farm left it (nil = a swap is
 -- under way), owner = joiner mode key }. Saved, so it survives the teleports. A hotbar that no longer matches `left` was changed since: it is theirs.
 local function hotbar()
-    local eq, out = profile().collection.equipped_units, {}
+    local eq, out = Game.collection().equipped_units, {}
     for slot = 1, 6 do
         out[tostring(slot)] = eq[tostring(slot)] or eq[slot]
     end
@@ -519,10 +519,11 @@ end
 -- stop the Hunt). owner = the joiner mode that borrows the hotbar: hotbarBack puts the user's own one back.
 local swapUntil, toldMissing = 0, false
 function Summer.apply(t, label, owner)
-    if not (LOBBY and t) then
+    -- a dungeon room swaps on the end screen too (src/dungeon.lua)
+    local col = (LOBBY or owner == "dungeon") and t and Game.collection()
+    if not col then
         return false
     end
-    local col = profile().collection
     local owned = col.owned_units
     local want, taken, missing = {}, {}, {}
     for slot = 1, 6 do
@@ -677,6 +678,9 @@ local function hotbarOver() -- the farm or Hunt that borrowed the hotbar is swit
     end
     local farm = Core.config.joiner and Core.config.joiner.takedown
     if h.owner == "summer" and cfg.enable or h.owner == "takedown" and farm and farm.enable then
+        return false
+    end
+    if h.owner == "dungeon" and Hub.Dungeon and Hub.Dungeon.keepsHotbar() then
         return false
     end
     return not (Hub.Cycle and Hub.Cycle.active() == h.owner)

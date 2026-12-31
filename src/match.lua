@@ -251,7 +251,7 @@ local function can_replay(victory)
     local L = Game.loader()
     local ld = L.LevelData
     -- shortcut: portals, contracts, dungeons and infinite tower need a pick UI; skipped until their own chats.
-    if ld._is_map_or_portal_level or ld._dungeon or ld._gamemode == "infinite_tower" then
+    if ld._is_map_or_portal_level or ld._dungeon_run or ld._gamemode == "infinite_tower" then
         return false
     end
     if ld._is_actual_storymode and victory then
@@ -646,7 +646,7 @@ local function forfeits()
         return true
     end
     local ld = Game.loader().LevelData
-    return ld == nil or ld._dungeon ~= nil and ld._dungeon ~= false
+    return ld == nil or ld._dungeon_run ~= nil
 end
 -- Lose at Wave will end this match: from which wave (Auto Leave at that wave or later would leave before the loss counts).
 function Match.losesAt()

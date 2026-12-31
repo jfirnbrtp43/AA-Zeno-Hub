@@ -131,7 +131,7 @@ function Game.stage(ld)
     if ld._gamemode == "challenge" then
         return "Challenge", w and w.name or mapName
     end
-    if ld._dungeon then
+    if ld._dungeon_run then
         return "Dungeon Run", mapName
     end
     if ld._is_map_or_portal_level then
@@ -159,6 +159,18 @@ end
 function Game.profile()
     local ok, svc = pcall(Game.loader().load_client_service, script, "LobbyServiceClient")
     return ok and svc and svc.session and svc.session.profile_data or nil
+end
+
+-- { owned_units, equipped_units } of the lobby or the match, nil while the session is not built yet.
+function Game.collection()
+    if Hub.mode ~= "match" then
+        local pd = Game.profile()
+        return pd and pd.collection
+    end
+    local ok, col = pcall(function()
+        return Game.loader().load_client_service(script, "GUIService").session.collection.collection_profile_data
+    end)
+    return ok and col or nil
 end
 
 -- unit_id of an owned unit by uuid (what the end screen does with result.new_units). Lobby profile first; in a match the

@@ -471,7 +471,7 @@ function Webhook.embed(rec)
     end
     drop_lines(newItems, drops)
     local stage = rec.stage or STAGE[rec.mode] or (rec.mode and readable(rec.mode)) or "-"
-    if tostring(rec.name or ""):find("^Dungeon Room") then
+    if tostring(rec.name or ""):find("^Dungeon Floor") then
         stage = "Dungeon Run"
     end
     local map = rec.map and data("Maps")[rec.map]
@@ -526,10 +526,11 @@ function Webhook.embed(rec)
     if type(dg) == "table" then
         local lines = {
             bits(
-                ("Depth %s/%s"):format(num(dg.depth), num(dg.rooms)),
-                dg.lives and ("Lives " .. dg.lives),
-                #(dg.room or {}) > 0 and table.concat(dg.room, " + "),
+                ("Floor %s/%s"):format(num(dg.floor), num(dg.floors)),
+                dg.room,
+                dg.luck and ("Luck x%.2f"):format(dg.luck),
                 dg.coins and (commas(dg.coins) .. " coins"),
+                dg.keys and (dg.keys .. " keys"),
                 dg.chests and ("Chests %s (%s rare)"):format(num(dg.chests), num(dg.rare_chests or 0))
             ),
         }
@@ -608,33 +609,16 @@ function Webhook.chestEmbed(rec)
     end
     local fields = {
         { name = "Chests", value = ("**%s** rare\n**%s** normal"):format(num(rec.rare), num(rec.normal)), inline = true },
-        { name = "Luck", value = rec.luck and ("**x%.1f**"):format(rec.luck) or "-", inline = true },
+        { name = "Luck", value = rec.luck and ("**x%.2f**"):format(rec.luck) or "-", inline = true },
     }
-    if rec.spent then
-        table.insert(
-            fields,
-            {
-                name = "Coins",
-                inline = true,
-                value = ("Spent **%s**\n%s on loot\n%s left"):format(
-                    commas(rec.spent),
-                    commas(rec.loot_spent or 0),
-                    rec.coins_left and commas(rec.coins_left) or "-"
-                ),
-            }
-        )
-    end
     local r = {}
     for _, l in rec.rewards or {} do
         table.insert(r, rewardLine(l))
     end
     table.insert(fields, { name = "Rewards", value = #r > 0 and table.concat(r, "\n"):sub(1, 1000) or "none seen", inline = false })
-    local items, curses = {}, {}
-    for i, id in rec.items or {} do
-        table.insert(tostring(id):find("^_curse_") and curses or items, rec.item_names and rec.item_names[i] or itemName(id))
-    end
+    local items, curses = rec.items or {}, rec.curses or {}
     if #items > 0 then
-        table.insert(fields, { name = "Items", value = table.concat(items, ", "):sub(1, 1000), inline = false })
+        table.insert(fields, { name = "Treasures", value = table.concat(items, ", "):sub(1, 1000), inline = false })
     end
     if #curses > 0 then
         table.insert(fields, { name = "Curses", value = table.concat(curses, ", "):sub(1, 1000), inline = false })
@@ -645,8 +629,7 @@ function Webhook.chestEmbed(rec)
             {
                 author = author(),
                 title = "Dungeon Run cleared",
-                description = ("Depth **%s**"):format(tostring(rec.depth or "-"))
-                    .. (rec.lives and ("  ·  Lives **%s**"):format(tostring(rec.lives)) or ""),
+                description = ("Floor **%s**"):format(tostring(rec.floor or "-")),
                 color = rec.rare and rec.rare > 0 and 0xF1C40F or 0x2ECC71,
                 fields = fields,
                 footer = { text = tostring(rec.user or "") .. (buildTag() ~= "" and "  ·  " .. buildTag() or "") },

@@ -14,7 +14,7 @@ local Units = {
 local function world(o)
     local clock, calls, logs, notes, spawned, handlers, toggles = { t = 1000 }, {}, {}, {}, {}, {}, {}
     local env, uiOff = {}, o.ui == false
-    local pd = { collection = { owned_units = o.owned or {}, equipped_units = {} }, inventory = { unique_items = o.items or {}, normal_items = {} }, dungeon_data = o.dungeon }
+    local pd = { collection = { owned_units = o.owned or {}, equipped_units = {} }, inventory = { unique_items = o.items or {}, normal_items = {} } }
     local eq, owned = pd.collection.equipped_units, pd.collection.owned_units
     local function put(slot, uuid) eq[tostring(slot)] = uuid owned[uuid].equipped_slot = tostring(slot) end
     for slot, uuid in o.hotbar or {} do put(slot, uuid) end
@@ -22,7 +22,6 @@ local function world(o)
     local remotes = {}
     function remotes.unequip_unit(uuid) local s = owned[uuid].equipped_slot if s then eq[s] = nil owned[uuid].equipped_slot = nil end end
     function remotes.equip_unit(uuid, slot) if not eq[slot] then put(slot, uuid) end end
-    function remotes.dungeon_enter_room() return true end
     local budget = math.huge
     local session = { profile_data = pd, collection = { collection_profile_data = pd.collection } }
     local gui = { session = session, notification_windows_ui = { show_matchmaking_popup = noop } }
@@ -48,7 +47,7 @@ local function world(o)
         Game = {
             data = function(n) return n == "Units" and Units or n == "Worlds" and { aot = { infinite = { id = "aot_infinite" } } } or n == "Skins" and { s = { id = "s", for_unit = "ace", _skin_set = "summer2", _skin_rarity = "Rare" } }
                 or n == "Items" and { skin_s = { usage = { type = "apply_skin", skin_id = "s" } } } or {} end,
-            profile = function() return pd end, loader = function() return loader end, modifier = function() return 1 end,
+            profile = function() return pd end, collection = function() return pd.collection end, loader = function() return loader end, modifier = function() return 1 end,
             invoke = function(n, ...)
                 table.insert(calls, n)
                 if remotes[n] then return remotes[n](...) end
@@ -240,18 +239,24 @@ case("goal met: the way back is tried until it works; rounds are counted against
     assert(z.logged("counted 80 in rounds of 50 + 30 | profile gained 90"), table.concat(z.logs, "\n"))
 end)
 
-local ROOMS = { _started = true, next = { ["1"] = { _d = 4, _t = {} } }, _resources = {} }
 case("Dungeon Run as a Cycle step owns its match with the own switch off, and only then", function()
-    local x = world({ mode = "lobby", config = { joiner = { dungeon = { enable = false } } }, dungeon = ROOMS, step = "dungeon" })
-    assert(x.load("dungeon").next_room() == "1")
-    local function match(config) return world({ mode = "match", config = config, dungeon = ROOMS, level = { id = "d", _dungeon = { depth = 4, choice_str = "1" } } }) end
-    local y = match(x.config)
-    assert(y.load("dungeon").owns_finish(), "Cycle step")
+    local VIEW = { floor = 1, floors = 3, rooms = { { id = 2, type = "fight", difficulty = 1, cleared = false, loot = {} } } }
+    local function dungeon(o)
+        local x = world(o)
+        x.remotes({ dungeon_run_get = function() return VIEW end })
+        return x, x.load("dungeon")
+    end
+    local x, D = dungeon({ mode = "lobby", config = { joiner = { dungeon = { enable = false } } }, step = "dungeon" })
+    assert(D.next_room() == 2)
+    local function match(config) return dungeon({ mode = "match", config = config, level = { id = "d", _dungeon_run = { floor = 1, room = 2 } } }) end
+    local y, M = match(x.config)
+    assert(M.owns_finish(), "Cycle step")
     y.handlers.remote_finished({ victory = false })
-    assert(y.config.joiner.dungeon.run_lost == true and y.count("dungeon_enter_room") > 0, "next room from the match")
-    local z = world({ mode = "lobby", config = y.config, dungeon = ROOMS })
-    assert(z.load("dungeon").next_room() == "1")
-    assert(not match(z.config).load("dungeon").owns_finish(), "after the next lobby")
+    assert(y.config.joiner.dungeon.losses["1:2"] == 1 and y.count("dungeon_run_enter") > 0, "next room from the match")
+    local z, L = dungeon({ mode = "lobby", config = y.config })
+    assert(L.next_room() == 2)
+    local _, N = match(z.config)
+    assert(not N.owns_finish(), "after the next lobby")
 end)
 
 case("skins without a window: no error; one copy always stays", function()

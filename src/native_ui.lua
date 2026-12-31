@@ -354,6 +354,7 @@ shell.Parent = gui
 local inner = shell.Inner
 corner(inner, 10)
 inner.ClipsDescendants = false -- the game's Inner clips: a dropdown popup reaching below the window was cut off (user, 2026-12-04)
+strip(shell.Title, { "SearchItem" }) -- the game's own settings search (update 2026-12-31) covered our bar
 local close = shell.Title.Close
 bounce(close)
 
@@ -2150,12 +2151,12 @@ function Library:ShowSettings(title, note, spec)
 end
 
 -- A page a module draws itself: build(list) fills the panel (vertical list, LayoutOrder), onClose runs once when it closes or something replaces it.
-function Library:ShowPage(title, note, build, onClose)
+function Library:ShowPage(title, note, build, onClose, back)
     openPanel(title, note, {})
     if searchBox.Text ~= "" then
         searchBox.Text = ""
     end
-    panelBackText.Text = "Got It"
+    panelBackText.Text = back or "Got It"
     pageClosed = onClose
     build(panelList)
 end
