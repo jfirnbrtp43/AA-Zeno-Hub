@@ -10,35 +10,72 @@ local env = getgenv()
 local cfg = Core.config.ability or {}
 Core.config.ability = cfg
 cfg.normal = nil -- always on now (kill switch: Core.config.advanced.autoability)
-local function normalOn() return (Core.config.advanced or {}).autoability ~= false end
-for k, v in { gap = 12 } do if cfg[k] == nil then cfg[k] = v end end -- no default for smart: nil = a new install (see smart_v2 below)
+local function normalOn()
+    return (Core.config.advanced or {}).autoability ~= false
+end
+for k, v in { gap = 12 } do
+    if cfg[k] == nil then
+        cfg[k] = v
+    end
+end -- no default for smart: nil = a new install (see smart_v2 below)
 cfg.rules = nil -- the per-unit rule dropdowns are gone: a selected unit uses the rule built for it
 
 local Abilities = {}
-local function alive() return env.ZenoHub == Hub end
+local function alive()
+    return env.ZenoHub == Hub
+end
 
 -- The units a smart rule is built for, in dropdown order, and the rule each uses.
-local SMART_ORDER = { "erwin", "wendy", "leafa_evolved", "kisuke_evolved", "homura_evolved", "rukia_bankai_evolved", "megumin_evolved", "femto_egg", "buddha_evolved", "enel_evolved", "megumi2_evolved" }
-local SMART = { erwin = "Buff chain", wendy = "Buff chain", leafa_evolved = "Buff chain", kisuke_evolved = "Buff cover", homura_evolved = "Rotation (spaced)",
-    rukia_bankai_evolved = "Meter rotation", megumin_evolved = "Nuke at spot", femto_egg = "Sacrifice", buddha_evolved = "Weapon form", enel_evolved = "Storm Ark", megumi2_evolved = "Ritual" }
+local SMART_ORDER = {
+    "erwin",
+    "wendy",
+    "leafa_evolved",
+    "kisuke_evolved",
+    "homura_evolved",
+    "rukia_bankai_evolved",
+    "megumin_evolved",
+    "femto_egg",
+    "buddha_evolved",
+    "enel_evolved",
+    "megumi2_evolved",
+}
+local SMART = {
+    erwin = "Buff chain",
+    wendy = "Buff chain",
+    leafa_evolved = "Buff chain",
+    kisuke_evolved = "Buff cover",
+    homura_evolved = "Rotation (spaced)",
+    rukia_bankai_evolved = "Meter rotation",
+    megumin_evolved = "Nuke at spot",
+    femto_egg = "Sacrifice",
+    buddha_evolved = "Weapon form",
+    enel_evolved = "Storm Ark",
+    megumi2_evolved = "Ritual",
+}
 -- Buddha (Enlightened (Nirvana)): from upgrade 3 his active switches his weapon, staff -> scythe -> sword -> staff (live 2026-12-03; stat `primary_attack`
 -- buddha:one / two / three). Staff: attack every 3.4 s; Scythe: x1.5 slower; Sword: +50% damage and range, x2 slower.
 local FORMS = { "Staff", "Scythe", "Sword" }
 -- First load of this option: select all of them, which is what the old single toggle did for these units.
 if cfg.smart_units == nil then
     cfg.smart_units = {}
-    for _, id in SMART_ORDER do cfg.smart_units[id] = true end
+    for _, id in SMART_ORDER do
+        cfg.smart_units[id] = true
+    end
     cfg.smart_units.femto_egg = nil -- the sacrifice destroys units: only on when the player turns it on (or Takedown Farm does)
 end
 -- Units tab (docs/features/units-tab.md): Smart is one toggle per unit now, the global toggle is gone. A unit was only cast when both were on, so
 -- once (cfg.smart_v2) a unit stays on only if the old global toggle was on; cfg.smart is then always on.
 if not cfg.smart_v2 then
-    if cfg.smart == false then cfg.smart_units = {} end -- only an old config that had the global toggle off; a new install keeps every unit on
+    if cfg.smart == false then
+        cfg.smart_units = {}
+    end -- only an old config that had the global toggle off; a new install keeps every unit on
     cfg.smart, cfg.smart_v2 = true, true
     Core.save_config()
 end
 -- Buddha's weapon form rule is on from the start too (it only switches when the chosen form is not the current one).
-if not table.find(FORMS, cfg.buddha_form) then cfg.buddha_form = "Staff" end
+if not table.find(FORMS, cfg.buddha_form) then
+    cfg.buddha_form = "Staff"
+end
 if not cfg.form_v1 then
     cfg.smart_units.buddha_evolved, cfg.form_v1 = true, true
     Core.save_config()
@@ -55,22 +92,33 @@ if not cfg.ark_v1 then
 end
 -- Megumi's Ritual is on from the start too (the toggle on his page turns it off); saved configs predate it.
 local WARLORD_MODES = { "Auto", "Boss", "Defend", "Attack" }
-if not table.find(WARLORD_MODES, cfg.warlord_mode) then cfg.warlord_mode = "Auto" end
+if not table.find(WARLORD_MODES, cfg.warlord_mode) then
+    cfg.warlord_mode = "Auto"
+end
 if not cfg.ritual_v1 then
     cfg.smart_units.megumi2_evolved, cfg.ritual_v1 = true, true
     Core.save_config()
 end
 -- Hunt and Takedown Farm matches: their own smart units (the saved list is not read or written), the player's settings for how a unit is cast.
 local saved = cfg
-local function setBoth(key, v) cfg[key], saved[key] = v, v Core.save_config() end
+local function setBoth(key, v)
+    cfg[key], saved[key] = v, v
+    Core.save_config()
+end
 do
-    local ok, ov = pcall(function() return (Hub.Takedown and Hub.Takedown.pilotAbility(SMART_ORDER)) or (Hub.Summer and Hub.Summer.pilotAbility(SMART_ORDER)) end)
+    local ok, ov = pcall(function()
+        return (Hub.Takedown and Hub.Takedown.pilotAbility(SMART_ORDER)) or (Hub.Summer and Hub.Summer.pilotAbility(SMART_ORDER))
+    end)
     if ok and ov then
-        for _, k in { "gap", "buddha_form", "warlord_mode", "nuke_aim" } do ov[k] = saved[k] end
+        for _, k in { "gap", "buddha_form", "warlord_mode", "nuke_aim" } do
+            ov[k] = saved[k]
+        end
         cfg = ov
     end
 end
-local function smartOn(id) return cfg.smart == true and cfg.smart_units[id] == true end
+local function smartOn(id)
+    return cfg.smart == true and cfg.smart_units[id] == true
+end
 
 local defs = Game.data("Units")
 
@@ -78,12 +126,19 @@ local defs = Game.data("Units")
 -- shared_setup_script (Elfy, Shadowgirl) are not in Units data, only on the placed unit's _stats.
 local function equipped()
     local col
-    pcall(function() col = Game.loader().load_client_service(script, "GUIService").session.collection.collection_profile_data end)
-    if not col then local pd = Game.profile() col = pd and pd.collection end
+    pcall(function()
+        col = Game.loader().load_client_service(script, "GUIService").session.collection.collection_profile_data
+    end)
+    if not col then
+        local pd = Game.profile()
+        col = pd and pd.collection
+    end
     local out = {}
     for _, uuid in (col and col.equipped_units) or {} do
         local u = col.owned_units[uuid]
-        if u and defs[u.unit_id] and not table.find(out, u.unit_id) then table.insert(out, u.unit_id) end
+        if u and defs[u.unit_id] and not table.find(out, u.unit_id) then
+            table.insert(out, u.unit_id)
+        end
     end
     return out
 end
@@ -102,24 +157,65 @@ if Tabs then
     local tip = "Casts this unit by the rule built for it (see the text above)."
     for _, id in SMART_ORDER do
         if defs[id] then
-            local page = Hub.Units and Hub.Units.box(id)
-            ;(page or box):AddToggle("AbilitySmart_" .. id, { Text = page and "Smart Auto Ability" or ("Smart: " .. defs[id].name), Tooltip = tip, Default = cfg.smart_units[id] == true, Callback = function(v)
-                cfg.smart_units[id] = v or nil
-                Core.save_config()
-            end })
+            local page = Hub.Units and Hub.Units.box(id);
+            (page or box):AddToggle("AbilitySmart_" .. id, {
+                Text = page and "Smart Auto Ability" or ("Smart: " .. defs[id].name),
+                Tooltip = tip,
+                Default = cfg.smart_units[id] == true,
+                Callback = function(v)
+                    cfg.smart_units[id] = v or nil
+                    Core.save_config()
+                end,
+            })
         end
     end
-    local boom = Hub.Units and Hub.Units.box("megumin_evolved")
-    ;(boom or box):AddToggle("AbilityNukeAim", { Text = "Explosion Aim", Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.", Default = cfg.nuke_aim ~= false, Callback = function(v) setBoth("nuke_aim", v) end })
-    local bud = Hub.Units and Hub.Units.box("buddha_evolved")
-    ;(bud or box):AddDropdown("AbilityBuddhaForm", { Text = "Buddha Weapon", Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.", Values = FORMS, Default = cfg.buddha_form, Callback = function(v) setBoth("buddha_form", v) end })
-    local meg = Hub.Units and Hub.Units.box("megumi2_evolved")
-    ;(meg or box):AddDropdown("AbilityWarlordMode", { Text = "Holy Warlord Mode", Tooltip = "How the Holy Warlord fights. Auto switches between Boss and Attack.", Values = WARLORD_MODES, Default = cfg.warlord_mode, Callback = function(v) setBoth("warlord_mode", v) end })
-    local shadow = Hub.Units and Hub.Units.box("homura_evolved")
-    ;(shadow or box):AddSlider("AbilityGap", { Text = "Shadowgirl Min Gap", Suffix = " s", Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.", Default = cfg.gap, Min = 0, Max = 30, Rounding = 1, Callback = function(v) setBoth("gap", v) end })
+    local boom = Hub.Units and Hub.Units.box("megumin_evolved");
+    (boom or box):AddToggle("AbilityNukeAim", {
+        Text = "Explosion Aim",
+        Tooltip = "Aims the explosion at the biggest group of enemies in her range when she casts. Off = her own spot.",
+        Default = cfg.nuke_aim ~= false,
+        Callback = function(v)
+            setBoth("nuke_aim", v)
+        end,
+    })
+    local bud = Hub.Units and Hub.Units.box("buddha_evolved");
+    (bud or box):AddDropdown("AbilityBuddhaForm", {
+        Text = "Buddha Weapon",
+        Tooltip = "The weapon Smart Auto Ability keeps every Buddha in. Staff attacks fastest, Sword hits hardest and reaches furthest but attacks slowest.",
+        Values = FORMS,
+        Default = cfg.buddha_form,
+        Callback = function(v)
+            setBoth("buddha_form", v)
+        end,
+    })
+    local meg = Hub.Units and Hub.Units.box("megumi2_evolved");
+    (meg or box):AddDropdown("AbilityWarlordMode", {
+        Text = "Holy Warlord Mode",
+        Tooltip = "How the Holy Warlord fights. Auto switches between Boss and Attack.",
+        Values = WARLORD_MODES,
+        Default = cfg.warlord_mode,
+        Callback = function(v)
+            setBoth("warlord_mode", v)
+        end,
+    })
+    local shadow = Hub.Units and Hub.Units.box("homura_evolved");
+    (shadow or box):AddSlider("AbilityGap", {
+        Text = "Shadowgirl Min Gap",
+        Suffix = " s",
+        Tooltip = "The shortest wait between two of her time stops, so the next stop does not hit enemies that cannot be stopped again yet. Lower it to stop more often.",
+        Default = cfg.gap,
+        Min = 0,
+        Max = 30,
+        Rounding = 1,
+        Callback = function(v)
+            setBoth("gap", v)
+        end,
+    })
 end
 
-if Hub.mode ~= "match" then return Abilities end
+if Hub.mode ~= "match" then
+    return Abilities
+end
 
 -- Runtime ------------------------------------------------------------------------------------------------
 -- Only hotbar units: summons (Erwin's aot_generic scouts) also carry an active_attack stat, and casting
@@ -128,7 +224,12 @@ local hotbarIds = {}
 task.spawn(function() -- the hotbar can be readable only some seconds after the match loads
     while alive() do
         local ok, ids = pcall(equipped)
-        if ok and #ids > 0 then for _, id in ids do hotbarIds[id] = true end return end
+        if ok and #ids > 0 then
+            for _, id in ids do
+                hotbarIds[id] = true
+            end
+            return
+        end
         task.wait(1)
     end
 end)
@@ -140,7 +241,16 @@ local function mine()
         local st = u:FindFirstChild("_stats")
         local owner = st and st:FindFirstChild("player")
         local aa = st and st:FindFirstChild("active_attack")
-        if owner and owner.Value == LP and st:FindFirstChild("id") and hotbarIds[st.id.Value] and aa and aa.Value ~= "" and aa.Value ~= "nil" and not (tostring(aa.Value):find("fusion") and Hub.AutoPlay and Hub.AutoPlay.fusing()) then -- no ability: the game stores the text "nil"; the fusion is Auto Play's (Auto Fuse picks the unit)
+        if
+            owner
+            and owner.Value == LP
+            and st:FindFirstChild("id")
+            and hotbarIds[st.id.Value]
+            and aa
+            and aa.Value ~= ""
+            and aa.Value ~= "nil"
+            and not (tostring(aa.Value):find("fusion") and Hub.AutoPlay and Hub.AutoPlay.fusing())
+        then -- no ability: the game stores the text "nil"; the fusion is Auto Play's (Auto Fuse picks the unit)
             table.insert(out, u)
         end
     end
@@ -164,7 +274,9 @@ local function enemyNear(u, reach)
         local owner = es and es:FindFirstChild("player")
         if owner and owner.Value == nil then
             local h = e:FindFirstChildOfClass("Humanoid")
-            if (not h or h.Health > 0) and (e:GetPivot().Position - p).Magnitude <= r then return true end
+            if (not h or h.Health > 0) and (e:GetPivot().Position - p).Magnitude <= r then
+                return true
+            end
         end
     end
     return false
@@ -173,7 +285,9 @@ end
 local lastPress = {} -- model -> os.clock() of our last press (toggle abilities have a short press cooldown)
 local failedAt = setmetatable({}, { __mode = "k" }) -- model -> os.clock() of the last refused cast; such a unit waits 5 s
 local function cast(u, why)
-    if os.clock() - (failedAt[u] or -99) < 5 then return false end
+    if os.clock() - (failedAt[u] or -99) < 5 then
+        return false
+    end
     lastPress[u] = os.clock()
     local ok, res = pcall(Game.invoke, "use_active_attack", u)
     if not ok or res ~= true then
@@ -181,10 +295,30 @@ local function cast(u, why)
         -- what the unit looked like when the server said no (cooldown stat, time since its last cast, active buffs), to find why
         local st, on = u._stats, {}
         for _, b in u:FindFirstChild("_buffs") and u._buffs:GetChildren() or {} do
-            if b:IsA("ValueBase") and b.Name ~= "damage_buff__magic" and b.Name ~= "damage_buff__physical" and tonumber(b.Value) and b.Value ~= 0 then table.insert(on, b.Name) end
+            if
+                b:IsA("ValueBase")
+                and b.Name ~= "damage_buff__magic"
+                and b.Name ~= "damage_buff__physical"
+                and tonumber(b.Value)
+                and b.Value ~= 0
+            then
+                table.insert(on, b.Name)
+            end
         end
         local last, q = st:FindFirstChild("last_active_cast"), st:FindFirstChild("active_queued_or_using")
-        Core.log("ability", st.id.Value, why, "->", tostring(res), ("cd %.2f since %.1f queued %s buffs %s"):format(cooldown(u), last and tick() - last.Value or -1, tostring(q and q.Value), table.concat(on, ",")))
+        Core.log(
+            "ability",
+            st.id.Value,
+            why,
+            "->",
+            tostring(res),
+            ("cd %.2f since %.1f queued %s buffs %s"):format(
+                cooldown(u),
+                last and tick() - last.Value or -1,
+                tostring(q and q.Value),
+                table.concat(on, ",")
+            )
+        )
         return false
     end
     return true
@@ -205,12 +339,16 @@ end
 task.spawn(function()
     while alive() do
         for u in tracked do
-            if u.Parent ~= workspace._UNITS then tracked[u], onAt[u] = nil, nil
-            elseif buffOn(u) then onAt[u] = onAt[u] or os.clock()
+            if u.Parent ~= workspace._UNITS then
+                tracked[u], onAt[u] = nil, nil
+            elseif buffOn(u) then
+                onAt[u] = onAt[u] or os.clock()
             else
                 -- only a length that is off: the normal 30 s one was 19,809 log lines in 3 days
                 local len = onAt[u] and os.clock() - onAt[u] or 0
-                if len > 1 and math.abs(len - BUFF_LEN) > 1 then Core.log("buff length", ("%.2f"):format(len)) end
+                if len > 1 and math.abs(len - BUFF_LEN) > 1 then
+                    Core.log("buff length", ("%.2f"):format(len))
+                end
                 onAt[u] = nil
             end
         end
@@ -222,7 +360,9 @@ local function holdForExpiry(u, units)
         local at = o ~= u and onAt[o]
         if at then
             local left = at + BUFF_LEN - os.clock()
-            if left < 0.6 and left > -1.0 then return true end -- gives up 1 s past the estimate (estimate wrong)
+            if left < 0.6 and left > -1.0 then
+                return true
+            end -- gives up 1 s past the estimate (estimate wrong)
         end
     end
     return false
@@ -242,14 +382,25 @@ local BUFF_BASE, JITTER = 0.25, 0.3
 local function uptimeOf(offs, cd, eps)
     local periods = 12
     local casts = {}
-    for k = 0, periods - 1 do for i = 1, 4 do casts[#casts + 1] = { offs[i] + cd * k, i } end end
-    table.sort(casts, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
+    for k = 0, periods - 1 do
+        for i = 1, 4 do
+            casts[#casts + 1] = { offs[i] + cd * k, i }
+        end
+    end
+    table.sort(casts, function(a, b)
+        if a[1] ~= b[1] then
+            return a[1] < b[1]
+        end
+        return a[2] < b[2]
+    end)
     local tier, exp, dpsExp, segs = {}, {}, nil, {}
     for _, c in casts do
         local t, i = c[1], c[2]
         local mine = (exp[i] and exp[i] > t) and tier[i] or 0
         for j = 1, 4 do
-            if j ~= i and not (exp[j] and exp[j] + eps > t) then tier[j], exp[j] = mine + 1, t + BUFF_LEN end
+            if j ~= i and not (exp[j] and exp[j] + eps > t) then
+                tier[j], exp[j] = mine + 1, t + BUFF_LEN
+            end
         end
         if not (dpsExp and dpsExp + eps > t) then
             dpsExp = t + BUFF_LEN
@@ -257,18 +408,22 @@ local function uptimeOf(offs, cd, eps)
         end
     end
     local a, z, sum = (periods - 4) * cd, (periods - 1) * cd, 0
-    for _, s in segs do sum += math.max(0, math.min(z, s[2]) - math.max(a, s[1])) * s[3] end
+    for _, s in segs do
+        sum += math.max(0, math.min(z, s[2]) - math.max(a, s[1])) * s[3]
+    end
     return sum / (z - a)
 end
 local function robustScore(offs, cd)
     local tot, n = 0, 0
     for _, eps in { 0, 0.3, 0.6 } do
-        tot += uptimeOf(offs, cd, eps) n += 1
+        tot += uptimeOf(offs, cd, eps)
+        n += 1
         for k = 2, 4 do
             for _, d in { -JITTER, JITTER } do
                 local o = { table.unpack(offs) }
                 o[k] += d
-                tot += uptimeOf(o, cd, eps) n += 1
+                tot += uptimeOf(o, cd, eps)
+                n += 1
             end
         end
     end
@@ -283,19 +438,29 @@ local function computePlan(cd)
                 local offs = { 0, o2, 29.5 + 0.5 * k3, 26 + 0.5 * k4 }
                 table.insert(cands, { uptimeOf(offs, cd, 0.3), offs })
                 n += 1
-                if n % 400 == 0 then task.wait() end -- ~1 s in total: do not hold a frame
+                if n % 400 == 0 then
+                    task.wait()
+                end -- ~1 s in total: do not hold a frame
             end
         end
     end
     table.sort(cands, function(a, b)
-        if a[1] ~= b[1] then return a[1] > b[1] end
-        for k = 2, 4 do if a[2][k] ~= b[2][k] then return a[2][k] > b[2][k] end end
+        if a[1] ~= b[1] then
+            return a[1] > b[1]
+        end
+        for k = 2, 4 do
+            if a[2][k] ~= b[2][k] then
+                return a[2][k] > b[2][k]
+            end
+        end
         return false
     end)
     local best, bestScore
     for i = 1, math.min(60, #cands) do
         local sc = robustScore(cands[i][2], cd)
-        if not bestScore or sc > bestScore then best, bestScore = cands[i][2], sc end
+        if not bestScore or sc > bestScore then
+            best, bestScore = cands[i][2], sc
+        end
         task.wait()
     end
     table.sort(best) -- the copies are interchangeable: slots in time order
@@ -304,7 +469,9 @@ end
 local plans = {} -- cooldown in 0.01 s -> offsets, or false while it is being computed
 -- Offsets for a cooldown; nil while the plan is still being computed (the caller waits a pass).
 local function planFor(cd)
-    if cd <= 60.5 then return PROVEN end
+    if cd <= 60.5 then
+        return PROVEN
+    end
     local key = math.floor(cd * 100 + 0.5)
     local p = plans[key]
     if p == nil then
@@ -313,7 +480,13 @@ local function planFor(cd)
             local ok, offs, score = pcall(computePlan, key / 100)
             if ok then
                 plans[key] = offs
-                Core.log("buff chain plan", ("cooldown %.2f"):format(key / 100), "offsets", table.concat(offs, " / "), ("model %.1f%%"):format(score * 100))
+                Core.log(
+                    "buff chain plan",
+                    ("cooldown %.2f"):format(key / 100),
+                    "offsets",
+                    table.concat(offs, " / "),
+                    ("model %.1f%%"):format(score * 100)
+                )
             else
                 plans[key] = PROVEN
                 Core.log("ERROR buff chain plan", offs)
@@ -325,13 +498,22 @@ end
 local chains = {} -- id -> { units = {4}, key, step, anchor }
 local function runChain(id, units)
     -- Hold until 4 copies (Nousigi too): early base casts lock targets on a weak buff for 30 s (user, 2026-10-23).
-    if #units < 4 then chains[id] = nil return end
+    if #units < 4 then
+        chains[id] = nil
+        return
+    end
     -- Copies share a model name and _stats.uuid (one owned unit); the per-placement _SPAWN_UNIT_UUID
     -- attribute tells them apart, so a sold + replaced copy rebuilds the chain.
-    local function uid(u) return tostring(u:GetAttribute("_SPAWN_UNIT_UUID") or u:GetDebugId()) end
-    table.sort(units, function(a, b) return uid(a) < uid(b) end)
+    local function uid(u)
+        return tostring(u:GetAttribute("_SPAWN_UNIT_UUID") or u:GetDebugId())
+    end
+    table.sort(units, function(a, b)
+        return uid(a) < uid(b)
+    end)
     local four = { table.unpack(units, 1, 4) }
-    for _, u in four do tracked[u] = true end
+    for _, u in four do
+        tracked[u] = true
+    end
     local key = table.concat({ uid(four[1]), uid(four[2]), uid(four[3]), uid(four[4]) }, "|")
     local c = chains[id]
     if not c or c.key ~= key then
@@ -341,21 +523,36 @@ local function runChain(id, units)
         -- One time per copy, taken once: a comparator that reads the clock is inconsistent for copies that
         -- are all ready now (fresh, never cast) and makes table.sort throw "invalid order function".
         local cdMax = 60
-        for _, u in four do cdMax = math.max(cdMax, cooldown(u)) end
+        for _, u in four do
+            cdMax = math.max(cdMax, cooldown(u))
+        end
         local offs = planFor(cdMax)
-        if not offs then return end -- schedule for this cooldown is still being computed: next pass
+        if not offs then
+            return
+        end -- schedule for this cooldown is still being computed: next pass
         local now = os.clock()
         local at = {}
         for _, u in four do
             local last = u._stats:FindFirstChild("last_active_cast")
             at[u] = math.max(now, last and now + (last.Value + cooldown(u) - tick()) or now)
         end
-        table.sort(four, function(a, b) return at[a] < at[b] end)
+        table.sort(four, function(a, b)
+            return at[a] < at[b]
+        end)
         local anchor = now
-        for i, u in four do anchor = math.max(anchor, at[u] - offs[i]) end
+        for i, u in four do
+            anchor = math.max(anchor, at[u] - offs[i])
+        end
         c = { units = four, key = key, step = 1, anchor = anchor, offs = offs, cd = cdMax }
         chains[id] = c
-        Core.log("buff chain", id, ("starts in %.1fs"):format(anchor - now), "offsets", table.concat(offs, " / "), ("cooldown %.2f"):format(cdMax))
+        Core.log(
+            "buff chain",
+            id,
+            ("starts in %.1fs"):format(anchor - now),
+            "offsets",
+            table.concat(offs, " / "),
+            ("cooldown %.2f"):format(cdMax)
+        )
     end
     local u = c.units[c.step]
     local due = c.anchor and c.anchor + c.offs[c.step] or 0
@@ -373,14 +570,20 @@ local function runChain(id, units)
         end
     end
     if done then
-        if c.step == 1 then c.anchor = os.clock() end -- offsets count from the real first cast
+        if c.step == 1 then
+            c.anchor = os.clock()
+        end -- offsets count from the real first cast
         c.step += 1
         if c.step > 4 then
             local period = 60
-            for _, m in c.units do period = math.max(period, cooldown(m)) end
+            for _, m in c.units do
+                period = math.max(period, cooldown(m))
+            end
             if math.abs(period - c.cd) > 0.25 then -- cooldown changed (curse, upgrade): re-plan when ready
                 local o = planFor(period)
-                if o then c.offs, c.cd = o, period end
+                if o then
+                    c.offs, c.cd = o, period
+                end
             end
             c.step, c.anchor = 1, c.anchor + period -- next cycle's first cast is due one period later
         end
@@ -392,18 +595,38 @@ end
 -- if it is not ready, any ready copy takes the turn. Cooldowns are read live (they shrink with upgrades).
 local rotations = {} -- id -> { last = os.clock() of the last cast, i = next index }
 local function runRotation(id, units)
-    table.sort(units, function(a, b) return tostring(a:GetAttribute("_SPAWN_UNIT_UUID")) < tostring(b:GetAttribute("_SPAWN_UNIT_UUID")) end)
+    table.sort(units, function(a, b)
+        return tostring(a:GetAttribute("_SPAWN_UNIT_UUID")) < tostring(b:GetAttribute("_SPAWN_UNIT_UUID"))
+    end)
     local r = rotations[id] or { last = -1e9, i = 1 }
     rotations[id] = r
     local cd = math.huge
-    for _, u in units do cd = math.min(cd, cooldown(u)) end
-    if os.clock() - r.last < math.max(cd / #units, cfg.gap) then return end
+    for _, u in units do
+        cd = math.min(cd, cooldown(u))
+    end
+    if os.clock() - r.last < math.max(cd / #units, cfg.gap) then
+        return
+    end
     local wanted = false
-    for _, u in units do if enemyNear(u) then wanted = true break end end
-    if not wanted then return end
+    for _, u in units do
+        if enemyNear(u) then
+            wanted = true
+            break
+        end
+    end
+    if not wanted then
+        return
+    end
     r.i = (r.i - 1) % #units + 1
     local pick = ready(units[r.i]) and units[r.i]
-    if not pick then for _, u in units do if ready(u) then pick = u break end end end
+    if not pick then
+        for _, u in units do
+            if ready(u) then
+                pick = u
+                break
+            end
+        end
+    end
     if pick and cast(pick, "rotation") then
         r.last = os.clock()
         r.i = table.find(units, pick) % #units + 1
@@ -417,35 +640,52 @@ end
 -- estimated from the newest `last_active_cast` of the copies (it also counts casts we did not make); while a copy still shows the buff we wait
 -- up to 1 s more. Only while an enemy is alive (the buff is wasted on an empty map).
 local COVER_LEN = 30
-local function lastCast(u) local l = u._stats:FindFirstChild("last_active_cast") return l and l.Value or -1e9 end
+local function lastCast(u)
+    local l = u._stats:FindFirstChild("last_active_cast")
+    return l and l.Value or -1e9
+end
 local function anyEnemy()
     for _, e in workspace._UNITS:GetChildren() do
         local es = e:FindFirstChild("_stats")
         local owner = es and es:FindFirstChild("player")
         if owner and owner.Value == nil then
             local h = e:FindFirstChildOfClass("Humanoid")
-            if not h or h.Health > 0 then return true end
+            if not h or h.Health > 0 then
+                return true
+            end
         end
     end
     return false
 end
 local function runCover(id, units)
     local newest = -1e9
-    for _, u in units do newest = math.max(newest, lastCast(u)) end
+    for _, u in units do
+        newest = math.max(newest, lastCast(u))
+    end
     local left = newest + COVER_LEN - tick()
-    if left > 0 then return end -- the buff is still on
+    if left > 0 then
+        return
+    end -- the buff is still on
     if left > -1 then
         for _, u in units do
             local b = u:FindFirstChild("_buffs") and u._buffs:FindFirstChild("range_buff")
-            if b and b.Value ~= 0 then return end -- still shown on the copy: the estimate is early
+            if b and b.Value ~= 0 then
+                return
+            end -- still shown on the copy: the estimate is early
         end
     end
-    if not anyEnemy() then return end
+    if not anyEnemy() then
+        return
+    end
     local pick
     for _, u in units do
-        if ready(u) and (not pick or lastCast(u) < lastCast(pick)) then pick = u end -- the copy that has waited longest
+        if ready(u) and (not pick or lastCast(u) < lastCast(pick)) then
+            pick = u
+        end -- the copy that has waited longest
     end
-    if pick then cast(pick, "cover") end
+    if pick then
+        cast(pick, "cover")
+    end
 end
 
 -- Meter rotation (toggle abilities with a draining bar, e.g. Snow Reaper): one on at a time while enemies
@@ -459,11 +699,19 @@ end
 local SWITCH_AT, MIN_START, PRESS_CD = 12, 30, 4.2
 local function barOf(u)
     local bar = u._stats:FindFirstChild("unit_bar")
-    if bar then return bar.Value end
-    for _, c in u._stats:GetChildren() do if c.Name:find("_active_bar$") then return c.Value end end
+    if bar then
+        return bar.Value
+    end
+    for _, c in u._stats:GetChildren() do
+        if c.Name:find("_active_bar$") then
+            return c.Value
+        end
+    end
     return 100
 end
-local function isOn(u) return tostring(u._stats.active_attack.Value):sub(-4) == ":off" end
+local function isOn(u)
+    return tostring(u._stats.active_attack.Value):sub(-4) == ":off"
+end
 local function canPress(u) -- the live cooldown was 4.28 s: a press at 4.2 s was refused (243 times in ten days)
     local cd = u._stats:FindFirstChild("active_attack_cooldown")
     return os.clock() - (lastPress[u] or -99) >= math.max(PRESS_CD, cd and tonumber(cd.Value) and math.min(cd.Value, 10) + 0.3 or 0)
@@ -472,20 +720,36 @@ local function runMeter(units)
     local on, idle, wanted = {}, {}, false
     for _, u in units do
         table.insert(isOn(u) and on or idle, u)
-        if enemyNear(u) then wanted = true end
+        if enemyNear(u) then
+            wanted = true
+        end
     end
-    table.sort(idle, function(a, b) return barOf(a) > barOf(b) end)
+    table.sort(idle, function(a, b)
+        return barOf(a) > barOf(b)
+    end)
     if not wanted then
-        for _, u in on do if canPress(u) then cast(u, "meter off, no enemies") end end
+        for _, u in on do
+            if canPress(u) then
+                cast(u, "meter off, no enemies")
+            end
+        end
     elseif #on == 0 then
         local b = idle[1]
-        if b and barOf(b) >= MIN_START and canPress(b) then cast(b, "meter start") end
+        if b and barOf(b) >= MIN_START and canPress(b) then
+            cast(b, "meter start")
+        end
     elseif #on == 1 then
         local b = idle[1]
-        if barOf(on[1]) <= SWITCH_AT and b and barOf(b) >= MIN_START and canPress(b) then cast(b, "meter next") end
+        if barOf(on[1]) <= SWITCH_AT and b and barOf(b) >= MIN_START and canPress(b) then
+            cast(b, "meter next")
+        end
     else
-        table.sort(on, function(a, b) return barOf(a) < barOf(b) end)
-        if canPress(on[1]) then cast(on[1], "meter handoff off") end
+        table.sort(on, function(a, b)
+            return barOf(a) < barOf(b)
+        end)
+        if canPress(on[1]) then
+            cast(on[1], "meter handoff off")
+        end
     end
 end
 
@@ -513,7 +777,9 @@ local function nukeSpot(u)
     local fg = u._stats:FindFirstChild("formation_goal")
     local goal = fg and fg.Value or u:GetPivot()
     local own = Vector3.new(goal.Position.X, UnitCore.get_ground(u, goal).Y, goal.Position.Z)
-    if cfg.nuke_aim == false then return own end
+    if cfg.nuke_aim == false then
+        return own
+    end
     local range = u._stats:FindFirstChild("range") and u._stats.range.Value or 18
     local foes = {}
     for _, e in workspace._UNITS:GetChildren() do
@@ -522,15 +788,23 @@ local function nukeSpot(u)
         if owner and owner.Value == nil then
             local h = e:FindFirstChildOfClass("Humanoid")
             local p = e:GetPivot().Position
-            if (not h or h.Health > 0) and (Vector3.new(p.X, 0, p.Z) - Vector3.new(own.X, 0, own.Z)).Magnitude <= range then table.insert(foes, Vector3.new(p.X, own.Y, p.Z)) end
+            if (not h or h.Health > 0) and (Vector3.new(p.X, 0, p.Z) - Vector3.new(own.X, 0, own.Z)).Magnitude <= range then
+                table.insert(foes, Vector3.new(p.X, own.Y, p.Z))
+            end
         end
     end
     local best, bestN, bestD = own, 0, math.huge
     for _, c in foes do
         local n = 0
-        for _, f in foes do if (Vector3.new(f.X, 0, f.Z) - Vector3.new(c.X, 0, c.Z)).Magnitude <= AIM_R then n += 1 end end
+        for _, f in foes do
+            if (Vector3.new(f.X, 0, f.Z) - Vector3.new(c.X, 0, c.Z)).Magnitude <= AIM_R then
+                n += 1
+            end
+        end
         local d = (Vector3.new(c.X, 0, c.Z) - Vector3.new(own.X, 0, own.Z)).Magnitude
-        if n > bestN or (n == bestN and d < bestD) then best, bestN, bestD = c, n, d end
+        if n > bestN or (n == bestN and d < bestD) then
+            best, bestN, bestD = c, n, d
+        end
     end
     return best
 end
@@ -538,22 +812,36 @@ local function runNuke()
     for _, u in workspace._UNITS:GetChildren() do
         local st = u:FindFirstChild("_stats")
         local owner = st and st:FindFirstChild("player")
-        if owner and owner.Value == LP and st:FindFirstChild("id") and st.id.Value == NUKE_ID
-            and st:FindFirstChild("active_attack") and st.active_attack.Value ~= "nil" and st.active_attack.Value ~= "" -- her active unlocks with an upgrade (live: still "nil" at upgrade 5)
-            and os.clock() - (nukeAt[u] or -99) >= 5 and ready(u) then
+        if
+            owner
+            and owner.Value == LP
+            and st:FindFirstChild("id")
+            and st.id.Value == NUKE_ID
+            and st:FindFirstChild("active_attack")
+            and st.active_attack.Value ~= "nil"
+            and st.active_attack.Value ~= "" -- her active unlocks with an upgrade (live: still "nil" at upgrade 5)
+            and os.clock() - (nukeAt[u] or -99) >= 5
+            and ready(u)
+        then
             nukeAt[u] = os.clock()
             local ok, spot = pcall(nukeSpot, u)
             local res = spot
-            if ok then ok, res = pcall(Game.invoke, "use_active_attack", u, { aoe_point = spot }) end
+            if ok then
+                ok, res = pcall(Game.invoke, "use_active_attack", u, { aoe_point = spot })
+            end
             if ok and res == true then
                 nukeOk[u] = (nukeOk[u] or 0) + 1
                 if nukeOk[u] <= 3 then
                     Core.log("ability", NUKE_ID, "spot", tostring(spot), "-> true")
-                    task.delay(1, function() Core.log("ability", NUKE_ID, "server spot after 1 s:", tostring(u:GetAttribute("_aoe_point"))) end)
+                    task.delay(1, function()
+                        Core.log("ability", NUKE_ID, "server spot after 1 s:", tostring(u:GetAttribute("_aoe_point")))
+                    end)
                 end
             else
                 nukeFails[u] = (nukeFails[u] or 0) + 1
-                if nukeFails[u] <= 3 then Core.log("ability", NUKE_ID, "spot refused:", tostring(spot), "->", tostring(res)) end
+                if nukeFails[u] <= 3 then
+                    Core.log("ability", NUKE_ID, "spot refused:", tostring(spot), "->", tostring(res))
+                end
             end
         end
     end
@@ -573,19 +861,27 @@ function Abilities.spread(def, scale, maxCopies, upMul, have)
     have = have or {}
     maxCopies = math.max(maxCopies, #have)
     local place, step = math.ceil(def.cost * scale), {}
-    for i, up in def.upgrade do step[i] = math.ceil(up.cost * scale * (upMul or 1)) end -- rounded like the game's own price tag
+    for i, up in def.upgrade do
+        step[i] = math.ceil(up.cost * scale * (upMul or 1))
+    end -- rounded like the game's own price tag
     local best, bestSum
     local function walk(levels, from, sum)
         if sum >= SAC_YEN and #levels >= #have then
-            if not bestSum or sum < bestSum then best, bestSum = table.clone(levels), sum end
+            if not bestSum or sum < bestSum then
+                best, bestSum = table.clone(levels), sum
+            end
             return
         end
-        if #levels == maxCopies then return end
+        if #levels == maxCopies then
+            return
+        end
         local own = have[#levels + 1]
         local low = own and own.lvl or 0
         for l = math.max(from, low), low, -1 do
             local total = own and own.spent or place
-            for i = low + 1, l do total += step[i] end
+            for i = low + 1, l do
+                total += step[i]
+            end
             table.insert(levels, l)
             walk(levels, l, sum + total)
             table.remove(levels)
@@ -599,37 +895,61 @@ local function allMine()
     for _, m in workspace._UNITS:GetChildren() do
         local st = m:FindFirstChild("_stats")
         local p = st and st:FindFirstChild("player")
-        if p and p.Value == LP and st:FindFirstChild("id") then table.insert(out, m) end
+        if p and p.Value == LP and st:FindFirstChild("id") then
+            table.insert(out, m)
+        end
     end
     return out
 end
 local sacPlan, sacAt, sacHeld, sacMax, sacCount, sacSince = nil, 0, nil, 6, 0, 0
-local function sacReset() Abilities.sacrificed, Abilities.sacReady, Abilities.sacNeed, sacPlan, sacHeld, sacMax, sacCount = nil, nil, nil, nil, nil, 6, 0 end
+local function sacReset()
+    Abilities.sacrificed, Abilities.sacReady, Abilities.sacNeed, sacPlan, sacHeld, sacMax, sacCount = nil, nil, nil, nil, nil, 6, 0
+end
 Abilities.SAC_IDS, Abilities.smart = SAC_IDS, smartOn
 -- He has his final form (buff or damage) this round: no second one is placed or fed.
 local function finalForm()
     for _, m in allMine() do
         local id = m._stats.id.Value
-        if id == "griffith_reincarnation" or id == "femto" then return true end
+        if id == "griffith_reincarnation" or id == "femto" then
+            return true
+        end
     end
     return false
 end
-function Abilities.ascended() return Abilities.sacrificed == true or finalForm() end
+function Abilities.ascended()
+    return Abilities.sacrificed == true or finalForm()
+end
 local function sacNote(text) -- once per reason: log and tell the player
-    if sacHeld == text then return end
+    if sacHeld == text then
+        return
+    end
     sacHeld = text
     Core.log("ability griffin:", text)
-    if Hub.UI then Hub.UI.Library:Notify("Griffin: " .. text, 8) end
+    if Hub.UI then
+        Hub.UI.Library:Notify("Griffin: " .. text, 8)
+    end
 end
 local function runSacrifice()
-    if os.clock() - sacAt < 1 then return end
+    if os.clock() - sacAt < 1 then
+        return
+    end
     sacAt = os.clock()
-    if Abilities.ascended() then Abilities.sacReady = false return end -- a second egg would eat the team's new buffers
+    if Abilities.ascended() then
+        Abilities.sacReady = false
+        return
+    end -- a second egg would eat the team's new buffers
     Abilities.sacReady = false -- read by Auto Play: true = a buff unit stands in his range, nothing else does, and 100k yen can be reached
     local units = allMine()
     local g
-    for _, m in units do if m._stats.id.Value == GRIFFIN then g = m break end end
-    if not g then return end
+    for _, m in units do
+        if m._stats.id.Value == GRIFFIN then
+            g = m
+            break
+        end
+    end
+    if not g then
+        return
+    end
     local range, gp = g._stats.range.Value, g:GetPivot().Position
     local near, spent, foreign = {}, 0, nil
     for _, m in units do
@@ -639,11 +959,16 @@ local function runSacrifice()
             if SAC_IDS[id] and hotbarIds[id] then
                 table.insert(near, m)
                 spent += m._stats.total_spent.Value
-            elseif hotbarIds[id] or m._stats.total_spent.Value > 0 then foreign = id end
+            elseif hotbarIds[id] or m._stats.total_spent.Value > 0 then
+                foreign = id
+            end
         end
     end
     if spent >= SAC_YEN then
-        if foreign then sacNote(("waiting, %s is in his range"):format(defs[foreign] and defs[foreign].name or foreign)) return end
+        if foreign then
+            sacNote(("waiting, %s is in his range"):format(defs[foreign] and defs[foreign].name or foreign))
+            return
+        end
         Core.log(("ability griffin: sacrifice, %d yen in range (%d units)"):format(spent, #near))
         Abilities.sacrificed = true -- read by Takedown Farm and Auto Play: the buffers vanish a moment before his new model appears (one was re-placed at his spot, live)
         local ok, res = pcall(Game.invoke, "use_active_attack", g)
@@ -656,32 +981,59 @@ local function runSacrifice()
         end)
         return
     end
-    if #near == 0 then return end
-    if #near ~= sacCount then sacCount, sacSince = #near, os.clock() end
+    if #near == 0 then
+        return
+    end
+    if #near ~= sacCount then
+        sacCount, sacSince = #near, os.clock()
+    end
     -- Planned again every second: prices change in a match (Idol, High Cost, cards) and so do the levels. The highest copies get the highest planned levels.
     table.sort(near, function(a, b)
         local x, y = a._stats, b._stats
-        if x.upgrade.Value ~= y.upgrade.Value then return x.upgrade.Value > y.upgrade.Value end
+        if x.upgrade.Value ~= y.upgrade.Value then
+            return x.upgrade.Value > y.upgrade.Value
+        end
         return x.total_spent.Value > y.total_spent.Value
     end)
     sacMax = math.max(sacMax, #near)
     local scale, have = Game.spawnScale(), {}
-    for i, m in near do have[i] = { lvl = m._stats.upgrade.Value, spent = m._stats.total_spent.Value } end
-    local plan, total = Abilities.spread(defs[near[1]._stats.id.Value], scale, sacMax, Game.upgradeScale(near[1]) / math.max(scale, 0.01), have)
+    for i, m in near do
+        have[i] = { lvl = m._stats.upgrade.Value, spent = m._stats.total_spent.Value }
+    end
+    local plan, total =
+        Abilities.spread(defs[near[1]._stats.id.Value], scale, sacMax, Game.upgradeScale(near[1]) / math.max(scale, 0.01), have)
     Abilities.sacNeed = plan and #plan
     Abilities.sacReady = plan ~= nil and not foreign
-    if Hub.AutoPlay and Hub.AutoPlay.sacWait and Hub.AutoPlay.sacWait() then sacSince = os.clock() return end -- Auto Play still needs the money for the team
-    if not plan then sacNote(("needs more buff units in his range, %d are not enough"):format(#near)) return end
+    if Hub.AutoPlay and Hub.AutoPlay.sacWait and Hub.AutoPlay.sacWait() then
+        sacSince = os.clock()
+        return
+    end -- Auto Play still needs the money for the team
+    if not plan then
+        sacNote(("needs more buff units in his range, %d are not enough"):format(#near))
+        return
+    end
     local text = table.concat(plan, " ")
     if text ~= sacPlan then
         sacPlan = text
-        Core.log("ability griffin: buffer levels", text, "=", math.floor(total), "yen", ("price x%.2f, upgrades x%.2f"):format(scale, Game.upgradeScale(near[1])))
+        Core.log(
+            "ability griffin: buffer levels",
+            text,
+            "=",
+            math.floor(total),
+            "yen",
+            ("price x%.2f, upgrades x%.2f"):format(scale, Game.upgradeScale(near[1]))
+        )
     end
     for i, m in near do
-        if m._stats.upgrade.Value < plan[i] then pcall(Game.invoke, "upgrade_unit_ingame", m) return end -- refused for money costs nothing: tried again next second
+        if m._stats.upgrade.Value < plan[i] then
+            pcall(Game.invoke, "upgrade_unit_ingame", m)
+            return
+        end -- refused for money costs nothing: tried again next second
     end
     -- Every copy is at its planned level and no other came for 15 s (a player who places fewer): plan with the ones that stand.
-    if os.clock() - sacSince >= 15 then sacMax = #near end
+    if os.clock() - sacSince >= 15 then
+        sacMax = #near
+    end
 end
 
 -- Weapon form (Buddha): each cast moves to the next weapon, so the copies that are not in the chosen form get one cast per pass (1.5 s apart, his
@@ -705,15 +1057,22 @@ local function arkOut()
     for _, e in workspace._UNITS:GetChildren() do
         local st = e:FindFirstChild("_stats")
         local id, owner = st and st:FindFirstChild("id"), st and st:FindFirstChild("player")
-        if id and id.Value == "enel_ship" and owner and owner.Value == LP then return true end
+        if id and id.Value == "enel_ship" and owner and owner.Value == LP then
+            return true
+        end
     end
     return false
 end
 local arkAt = -99
 local function runArk(units)
-    if os.clock() - arkAt < 3 or arkOut() then return end
+    if os.clock() - arkAt < 3 or arkOut() then
+        return
+    end
     for _, u in units do
-        if ready(u) and cast(u, "storm ark") then arkAt = os.clock() return end
+        if ready(u) and cast(u, "storm ark") then
+            arkAt = os.clock()
+            return
+        end
     end
 end
 
@@ -722,8 +1081,14 @@ end
 local RITUAL, WARLORD = "megumi2_evolved", "mahoraga"
 local ritualAt = -99
 local function runRitual(units)
-    if os.clock() - ritualAt < 10 then return end
-    for _, m in allMine() do if m._stats.id.Value == WARLORD then return end end
+    if os.clock() - ritualAt < 10 then
+        return
+    end
+    for _, m in allMine() do
+        if m._stats.id.Value == WARLORD then
+            return
+        end
+    end
     for _, u in units do
         if ready(u) and cast(u, "ritual") then
             ritualAt = os.clock()
@@ -742,7 +1107,9 @@ local function runWarlord()
             local now = os.clock()
             local want = ({ Boss = 1, Defend = 2, Attack = 3 })[cfg.warlord_mode]
             if not want then
-                if enemyNear(u, (u:GetAttribute("_mahoraga_baserange") or 30) / 2) then closeAt[u] = now end
+                if enemyNear(u, (u:GetAttribute("_mahoraga_baserange") or 30) / 2) then
+                    closeAt[u] = now
+                end
                 want = now - (closeAt[u] or -99) < 3 and 1 or 3
             end
             local mode = u:GetAttribute("_mahoragamode")
@@ -751,7 +1118,11 @@ local function runWarlord()
                 stepAt[u] = os.clock() -- after the answer: counted from the send, a slow server refused the next press (and cast() then waits 5 s)
             end
             -- the game offers a choice at 50 takedowns until `_mahoraga_completed`
-            if (u:GetAttribute("_mahoraga_takedowns") or 0) >= 50 and not u:GetAttribute("_mahoraga_completed") and now - (adaptAt[u] or -99) >= 3 then
+            if
+                (u:GetAttribute("_mahoraga_takedowns") or 0) >= 50
+                and not u:GetAttribute("_mahoraga_completed")
+                and now - (adaptAt[u] or -99) >= 3
+            then
                 adaptAt[u] = now
                 for _, name in ADAPT do
                     if not u:GetAttribute(name) then
@@ -770,15 +1141,21 @@ end
 local function pass()
     if smartOn(GRIFFIN) then -- own scan: the sacrifice reads every unit in his range, not only ones with an ability
         local ok, err = pcall(runSacrifice)
-        if not ok then Core.log("ERROR ability griffin", err) end
+        if not ok then
+            Core.log("ERROR ability griffin", err)
+        end
     end
     if smartOn(NUKE_ID) then -- own scan: mine() only lists units whose active_attack stat is set, which is unknown for her
         local ok, err = pcall(runNuke)
-        if not ok then Core.log("ERROR ability nuke", err) end
+        if not ok then
+            Core.log("ERROR ability nuke", err)
+        end
     end
     if smartOn(RITUAL) then -- own scan: the Warlord is a summon, not a hotbar unit
         local ok, err = pcall(runWarlord)
-        if not ok then Core.log("ERROR ability warlord", err) end
+        if not ok then
+            Core.log("ERROR ability warlord", err)
+        end
     end
     local byId = {}
     for _, u in mine() do
@@ -788,32 +1165,55 @@ local function pass()
     end
     for id, units in byId do
         local ok, err = pcall(function()
-            if id == NUKE_ID then return end -- only the nuke rule casts her: a cast without a spot is refused
-            if id == GRIFFIN then return end -- only the Sacrifice rule casts him: a cast throws away whatever stands in his range
+            if id == NUKE_ID then
+                return
+            end -- only the nuke rule casts her: a cast without a spot is refused
+            if id == GRIFFIN then
+                return
+            end -- only the Sacrifice rule casts him: a cast throws away whatever stands in his range
             if id == "buddha_evolved" then -- every cast changes his weapon: only the form rule casts him
-                if smartOn(id) then runForm(units) end
+                if smartOn(id) then
+                    runForm(units)
+                end
                 return
             end
             if id == RITUAL then -- his cast sacrifices him: only the Ritual rule does it
-                if smartOn(id) then runRitual(units) end
+                if smartOn(id) then
+                    runRitual(units)
+                end
                 return
             end
-            if id == "enel_ship" then return end
+            if id == "enel_ship" then
+                return
+            end
             if id == "enel_evolved" then -- Normal Auto Ability would burn the cooldown on casts that spawn nothing: both modes use the ship rule
-                if smartOn(id) or normalOn() then runArk(units) end
+                if smartOn(id) or normalOn() then
+                    runArk(units)
+                end
                 return
             end
             if smartOn(id) then
                 local rule = SMART[id]
-                if rule == "Buff chain" then runChain(id, units)
-                elseif rule == "Buff cover" then runCover(id, units)
-                elseif rule == "Rotation (spaced)" then runRotation(id, units)
-                else runMeter(units) end
+                if rule == "Buff chain" then
+                    runChain(id, units)
+                elseif rule == "Buff cover" then
+                    runCover(id, units)
+                elseif rule == "Rotation (spaced)" then
+                    runRotation(id, units)
+                else
+                    runMeter(units)
+                end
             elseif normalOn() then
-                for _, u in units do if ready(u) then cast(u, "normal") end end
+                for _, u in units do
+                    if ready(u) then
+                        cast(u, "normal")
+                    end
+                end
             end
         end)
-        if not ok then Core.log("ERROR ability", id, err) end
+        if not ok then
+            Core.log("ERROR ability", id, err)
+        end
     end
 end
 -- a seamless replay starts a new round in the same match: Griffin is placed and sacrificed again
@@ -823,7 +1223,10 @@ task.spawn(function()
     while alive() do
         if cfg.smart or normalOn() then
             local ok, err = pcall(pass)
-            if not ok and tostring(err) ~= lastErr then lastErr = tostring(err) Core.log("ERROR ability loop", lastErr) end
+            if not ok and tostring(err) ~= lastErr then
+                lastErr = tostring(err)
+                Core.log("ERROR ability loop", lastErr)
+            end
         end
         task.wait(0.25)
     end

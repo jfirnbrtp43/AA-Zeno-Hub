@@ -6,14 +6,20 @@ local user = game:GetService("Players").LocalPlayer.Name
 
 local RunLog = {}
 local dir = Core.paths.data .. "/runs"
-if not isfolder(dir) then makefolder(dir) end
+if not isfolder(dir) then
+    makefolder(dir)
+end
 RunLog.file = ("%s/%s.jsonl"):format(dir, user)
 
 -- The account's profile: the lobby service, in a match the unit service (a copy from when the server loaded).
 function RunLog.profile()
     local ok, pd = pcall(Game.profile)
-    if ok and pd then return pd end
-    local ok2, svc = pcall(function() return Game.loader().load_client_service(script, "UnitServiceClient") end)
+    if ok and pd then
+        return pd
+    end
+    local ok2, svc = pcall(function()
+        return Game.loader().load_client_service(script, "UnitServiceClient")
+    end)
     return ok2 and svc and svc.session and svc.session.profile_data or nil
 end
 
@@ -26,10 +32,19 @@ local function data(name)
     end
     return cache[name] or {}
 end
-local CURRENCY = { gems = "Gems", gold = "Gold", units = "Units", GemsLegacy = "Legacy Gems", AprilCoins = "April Coins", HalloweenCandies = "Halloween Candies" } -- not in the Items data
+local CURRENCY = {
+    gems = "Gems",
+    gold = "Gold",
+    units = "Units",
+    GemsLegacy = "Legacy Gems",
+    AprilCoins = "April Coins",
+    HalloweenCandies = "Halloween Candies",
+} -- not in the Items data
 local function readable(id)
     id = tostring(id):gsub("^_+", ""):gsub("__.*$", ""):gsub("_", " "):gsub("(%l)(%u)", "%1 %2")
-    return (id:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
+    return (id:gsub("(%a)([%w']*)", function(a, b)
+        return a:upper() .. b
+    end))
 end
 local function itemName(id)
     id = tostring(id)
@@ -45,32 +60,48 @@ RunLog.data, RunLog.readable, RunLog.itemName, RunLog.unitName = data, readable,
 -- Drop payload shapes are not verified; keep them as sent, minus anything JSON cannot hold (Instances, functions).
 local function plain(v, depth)
     local t = type(v)
-    if t == "number" or t == "string" or t == "boolean" then return v end
-    if v == nil then return nil end
-    if t ~= "table" or depth > 6 then return tostring(v) end
+    if t == "number" or t == "string" or t == "boolean" then
+        return v
+    end
+    if v == nil then
+        return nil
+    end
+    if t ~= "table" or depth > 6 then
+        return tostring(v)
+    end
     local out = {}
     -- keep number keys so lists stay JSON arrays
-    for k, x in v do out[type(k) == "number" and k or tostring(k)] = plain(x, depth + 1) end
+    for k, x in v do
+        out[type(k) == "number" and k or tostring(k)] = plain(x, depth + 1)
+    end
     return out
 end
 
 -- new_units holds unit uuids; keep the matching unit ids beside them so the log and the webhook can name the unit.
 local function unit_ids(list)
-    if type(list) ~= "table" then return nil end
+    if type(list) ~= "table" then
+        return nil
+    end
     local out = {}
-    for _, uuid in list do out[#out + 1] = type(uuid) == "string" and Game.unit_id(uuid) or false end
+    for _, uuid in list do
+        out[#out + 1] = type(uuid) == "string" and Game.unit_id(uuid) or false
+    end
     return out
 end
 
 -- Portal / dungeon details come from the joiner and dungeon modules (loaded after this one, so looked up at call time); a failure leaves the field out.
 local function details(mod, fn)
-    local ok, r = pcall(function() return Hub[mod] and Hub[mod][fn]() end)
+    local ok, r = pcall(function()
+        return Hub[mod] and Hub[mod][fn]()
+    end)
     return ok and plain(r, 0) or nil
 end
 
 function RunLog.record(result)
     local stats = result.stats or {}
-    local ok, ld = pcall(function() return Game.loader().LevelData end)
+    local ok, ld = pcall(function()
+        return Game.loader().LevelData
+    end)
     ld = ok and ld or {}
     local sok, stage = pcall(Game.stage, ld)
     return {
@@ -105,11 +136,19 @@ function RunLog.record(result)
 end
 
 local unsub = Core.on("game_finished", function(result)
-    if type(result) ~= "table" then return Core.log("runlog: game_finished without a table") end
+    if type(result) ~= "table" then
+        return Core.log("runlog: game_finished without a table")
+    end
     local rec = RunLog.record(result)
     local line = HttpService:JSONEncode(rec) .. "\n"
-    if isfile(RunLog.file) then appendfile(RunLog.file, line) else writefile(RunLog.file, line) end
-    local what = rec.arena and ("heavens_arena %s floor %s"):format(tostring(rec.arena.mode), tostring(rec.arena.floor)) or rec.level or ("%s %s"):format(tostring(rec.stage), tostring(rec.map))
+    if isfile(RunLog.file) then
+        appendfile(RunLog.file, line)
+    else
+        writefile(RunLog.file, line)
+    end
+    local what = rec.arena and ("heavens_arena %s floor %s"):format(tostring(rec.arena.mode), tostring(rec.arena.floor))
+        or rec.level
+        or ("%s %s"):format(tostring(rec.stage), tostring(rec.map))
     Core.log("runlog:", what, rec.victory and "win" or "loss", "waves", rec.waves)
     Core.emit("run_finished", rec)
 end)

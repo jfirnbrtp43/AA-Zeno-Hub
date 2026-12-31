@@ -15,17 +15,23 @@ Core.paths = {
 }
 -- makefolder is not always recursive, so build one level at a time.
 for _, p in { ROOT, ROOT .. "/Macro", Core.paths.macro, ROOT .. "/Config", Core.paths.config, Core.paths.data, Core.paths.logs } do
-    if not isfolder(p) then makefolder(p) end
+    if not isfolder(p) then
+        makefolder(p)
+    end
 end
 
 -- Log: one file per account per day (several accounts can run at once).
 function Core.log(...)
     local logFile = ("%s/%s_%s.log"):format(Core.paths.logs, user, os.date("%Y-%m-%d")) -- per line: a replay session runs past midnight
     local parts = table.pack(...)
-    for i = 1, parts.n do parts[i] = tostring(parts[i]) end
+    for i = 1, parts.n do
+        parts[i] = tostring(parts[i])
+    end
     local line = ("[%s] [%s] %s\n"):format(os.date("%H:%M:%S"), Hub.mode, table.concat(parts, " ", 1, parts.n))
     -- appendfile errors on a missing file; writefile only then (as a fallback for any failure it would replace the whole day's log with one line)
-    if not pcall(appendfile, logFile, line) and not isfile(logFile) then pcall(writefile, logFile, line) end
+    if not pcall(appendfile, logFile, line) and not isfile(logFile) then
+        pcall(writefile, logFile, line)
+    end
 end
 
 -- Config: hub state that is not a UI option (UI options go through Obsidian's SaveManager).
@@ -42,18 +48,33 @@ if isfile(configFile) then
         pcall(writefile, lastGood, raw)
     else
         pcall(writefile, ("%s/hub.corrupt-%d.json"):format(Core.paths.config, os.time()), raw)
-        local gok, good = pcall(function() return HttpService:JSONDecode(readfile(lastGood)) end)
-        if gok and type(good) == "table" then Core.config = good end
-        Core.log("config unreadable, kept as hub.corrupt-*.json;", gok and type(good) == "table" and "loaded hub.last-good.json" or "no good copy, starting empty")
+        local gok, good = pcall(function()
+            return HttpService:JSONDecode(readfile(lastGood))
+        end)
+        if gok and type(good) == "table" then
+            Core.config = good
+        end
+        Core.log(
+            "config unreadable, kept as hub.corrupt-*.json;",
+            gok and type(good) == "table" and "loaded hub.last-good.json" or "no good copy, starting empty"
+        )
     end
 end
 function Core.save_config()
     local live = getgenv().ZenoHub
-    if live and live ~= Hub then return end -- an unloaded hub's last loop must not write over the new one's file
-    local ok, err = pcall(function() writefile(configFile, HttpService:JSONEncode(Core.config)) end)
-    if not ok then Core.log("ERROR save_config:", err) end
+    if live and live ~= Hub then
+        return
+    end -- an unloaded hub's last loop must not write over the new one's file
+    local ok, err = pcall(function()
+        writefile(configFile, HttpService:JSONEncode(Core.config))
+    end)
+    if not ok then
+        Core.log("ERROR save_config:", err)
+    end
 end
-if not isfile(configFile) then Core.save_config() end
+if not isfile(configFile) then
+    Core.save_config()
+end
 
 -- Event bus: on() returns an unsubscribe function; handler errors are logged, not raised.
 local handlers = {}
@@ -62,13 +83,17 @@ function Core.on(name, fn)
     table.insert(handlers[name], fn)
     return function()
         local i = table.find(handlers[name], fn)
-        if i then table.remove(handlers[name], i) end
+        if i then
+            table.remove(handlers[name], i)
+        end
     end
 end
 function Core.emit(name, ...)
     for _, fn in table.clone(handlers[name] or {}) do
         local ok, err = pcall(fn, ...)
-        if not ok then Core.log("ERROR event", name, err) end
+        if not ok then
+            Core.log("ERROR event", name, err)
+        end
     end
 end
 
@@ -77,17 +102,29 @@ function Core.commas(n)
     return (tostring(math.floor(n)):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^(%-?),", "%1"))
 end
 function Core.short(n) -- 20.5M / 56.0K
-    if type(n) ~= "number" then return tostring(n or "-") end
-    if n >= 1e9 then return ("%.1fB"):format(n / 1e9) end
-    if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
-    if n >= 1e4 then return ("%.1fK"):format(n / 1e3) end
+    if type(n) ~= "number" then
+        return tostring(n or "-")
+    end
+    if n >= 1e9 then
+        return ("%.1fB"):format(n / 1e9)
+    end
+    if n >= 1e6 then
+        return ("%.1fM"):format(n / 1e6)
+    end
+    if n >= 1e4 then
+        return ("%.1fK"):format(n / 1e3)
+    end
     return tostring(math.floor(n + 0.5))
 end
 
 -- Keys of a set ({name = true}) as a list: multi-select dropdowns store sets but take a list as Default.
 function Core.keys(set)
     local out = {}
-    for k, v in set or {} do if v then table.insert(out, k) end end
+    for k, v in set or {} do
+        if v then
+            table.insert(out, k)
+        end
+    end
     return out
 end
 

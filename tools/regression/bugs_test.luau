@@ -202,7 +202,7 @@ case("watchdog: the Hunt summary counts this account's rounds only", function()
     end
     local function round(user, pearls) -- the real run logger of src/summer.lua
         local Core = core()
-        run(cut("src/summer.lua", "    table.insert(Hub.connections, { Disconnect = Core.on(\"game_finished\", function(result)", "\nend\n\nfunction Summer.pilot("), globals(user, {
+        run(cut("src/summer.lua", "    table.insert(Hub.connections, {\n        Disconnect = Core.on(\"game_finished\", function(result)", "\nend\n\nfunction Summer.pilot("), globals(user, {
             Core = Core, Hub = { connections = {} }, pilotOn = function() return true end, hotbarRecord = function() return {} end, run = { cards = {}, debuffs = 0 },
             Summer = { weather = function() return "clear" end }, Game = { loader = function() return { LevelData = { map = "m" } } end }, cfg = { tune = { L = 1 }, cardMode = "Easy" } }))
         Core.emit("game_finished", { victory = true, stats = { time_taken = 600 }, resource_reward = { SummerPearls = pearls } })
@@ -243,7 +243,7 @@ case("auto play: the stats line covers one match, not every round since the hub 
     local g = table.clone(io)
     for k, v in { Hub = { connections = {} }, game = { ReplicatedStorage = chain }, cfg = { enable = true }, counts = counts, LP = { Name = "Someone" }, HttpService = json, stageKey = noop, mapKey = noop, workspace = { _wave_num = val(15) },
         t0 = 0, trailSeen = 5, trailOff = 1, trail = {}, Core = core(), os = setmetatable({ clock = function() return now end }, { __index = os }) } do g[k] = v end
-    run(cut("src/autoplay.lua", "-- One stats line per match", "if cfg.enable then AutoPlay.start() end"), g)
+    run(cut("src/autoplay.lua", "-- One stats line per match", "if cfg.enable then\n    AutoPlay.start()"), g)
     counts.placed = 10 fire({ victory = true })
     now = 160 counts.placed += 7 fire({ victory = true })
     local lines = files["Data/autoplay_runs_" .. os.date("%Y-%m") .. ".log"]:split("\n")
@@ -292,7 +292,7 @@ case("joiner: a mode with something to join leaves the Stadium lobby, one withou
     local Core = core()
     local cfg = { team = {}, raid = {} }
     function Core.save_config() saved = table.clone(cfg) end
-    local try = run(cut("src/joiner.lua", "local function leaveArena(", "    if Hub.Cycle then pcall(Hub.Cycle.mark, mode) end -- Cycle Farmer: this match") .. "return 'main' end\nreturn try", {
+    local try = run(cut("src/joiner.lua", "local function leaveArena(", "    table.clear(answers)") .. "return 'main' end\nreturn try", {
         Core = Core, cfg = cfg, modes = modes, os = { time = function() return now end }, task = { wait = function() error("teleport") end }, workspace = { GetServerTimeNow = function() return now end },
         Hub = { Summer = { join = function() return true end }, Stadium = { blocked = function() return blocked end, join = function() return true end } },
         equipTeam = function() teams += 1 end, Game = { loader = function() return { IsArenaLobby = arena } end, invoke = function(n, a) table.insert(calls, n .. " " .. tostring(a)) end } })
@@ -395,7 +395,7 @@ case("match: a match restarted by hand during the finish delay is not left", fun
         local fire, calls, gf, delayed = nil, {}, val(true), nil
         gf.Changed = { Connect = function() return { Disconnect = noop } end }
         local s2c = { WaitForChild = function() return { OnClientEvent = { Connect = function(_, fn) fire = fn return {} end } } end }
-        run(cut("src/match.lua", "table.insert(Hub.connections, s2c:WaitForChild(\"game_finished\")", "-- Auto Skip: the game's own setting"), {
+        run(cut("src/match.lua", "table.insert(\n    Hub.connections,\n    s2c:WaitForChild(\"game_finished\")", "-- Auto Skip: the game's own setting"), {
             s2c = s2c, Hub = { connections = {} }, Core = core(), cfg = { finish_delay = 3 }, Match = { finish_chain = function() return { { "replay" }, { "lobby" } } end }, alive = function() return true end,
             call = function(n) table.insert(calls, n) end, workspace = folder({ _DATA = folder({ GameFinished = gf }) }), task = { delay = function(_, f) delayed = f end, wait = noop } })
         fire({ victory = true })

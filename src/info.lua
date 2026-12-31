@@ -8,7 +8,9 @@ local env = getgenv()
 local Info = {}
 
 local UI = Hub.UI
-if not (UI and UI.Tabs and UI.Tabs.Info) then return Info end
+if not (UI and UI.Tabs and UI.Tabs.Info) then
+    return Info
+end
 
 local okDefs, defs = pcall(Game.data, "Units")
 defs = okDefs and type(defs) == "table" and defs or {}
@@ -16,22 +18,26 @@ defs = okDefs and type(defs) == "table" and defs or {}
 -- ---- Styling helpers (matches src/native_ui.lua AA look) ---------------------------------------------------------------------------------------
 local FONT = Font.new("rbxasset://fonts/families/FredokaOne.json")
 local CARD_DARK = Color3.fromRGB(23, 18, 37)
-local CARD_BG   = Color3.fromRGB(33, 26, 51)
-local WHITE     = Color3.new(1, 1, 1)
-local BLACK     = Color3.new(0, 0, 0)
-local DIM       = Color3.fromRGB(184, 176, 204)
-local GREEN     = Color3.fromRGB(0, 232, 88)
-local PURPLE    = Color3.fromRGB(154, 86, 245)
+local CARD_BG = Color3.fromRGB(33, 26, 51)
+local WHITE = Color3.new(1, 1, 1)
+local BLACK = Color3.new(0, 0, 0)
+local DIM = Color3.fromRGB(184, 176, 204)
+local GREEN = Color3.fromRGB(0, 232, 88)
+local PURPLE = Color3.fromRGB(154, 86, 245)
 local WORTH_COL = Color3.new(1, 0.914, 0.573)
-local TD_COL    = Color3.new(1, 0.663, 0.667)
+local TD_COL = Color3.new(1, 0.663, 0.667)
 
 local function new(class, props, parent)
     local o = Instance.new(class)
-    for k, v in props do o[k] = v end
+    for k, v in props do
+        o[k] = v
+    end
     o.Parent = parent
     return o
 end
-local function corner(o, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o) end
+local function corner(o, r)
+    return new("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o)
+end
 local function border(o, th, col)
     return new("UIStroke", { Color = col or BLACK, Thickness = th or 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
 end
@@ -45,7 +51,9 @@ local function label(parent, props, strokeTh)
     props.TextColor3 = props.TextColor3 or WHITE
     props.TextSize = props.TextSize or 14
     local l = new("TextLabel", props, parent)
-    if strokeTh ~= false then outline(l, strokeTh or 1.5) end
+    if strokeTh ~= false then
+        outline(l, strokeTh or 1.5)
+    end
     return l
 end
 
@@ -53,7 +61,9 @@ end
 local function keepIdentity(fn, ...)
     local ident = getthreadidentity and getthreadidentity() or 8
     local res = table.pack(pcall(fn, ...))
-    if setthreadidentity then pcall(setthreadidentity, math.max(ident, 8)) end
+    if setthreadidentity then
+        pcall(setthreadidentity, math.max(ident, 8))
+    end
     return table.unpack(res, 1, res.n)
 end
 
@@ -64,15 +74,21 @@ local GUI, HAC
 
 local function getGUI()
     if not GUI then
-        keepIdentity(function() GUI = Game.loader().load_client_service(script, "GUIService") end)
+        keepIdentity(function()
+            GUI = Game.loader().load_client_service(script, "GUIService")
+        end)
     end
     return GUI
 end
 
 local function getHAC()
     if not HAC then
-        local ok, core = pcall(function() return Game.loader().load_core_service(script, "HeavensArenaCore") end)
-        if ok and core then HAC = core end
+        local ok, core = pcall(function()
+            return Game.loader().load_core_service(script, "HeavensArenaCore")
+        end)
+        if ok and core then
+            HAC = core
+        end
     end
     return HAC
 end
@@ -83,7 +99,9 @@ local function collection()
     local col
     local g = getGUI()
     if g then
-        keepIdentity(function() col = g.session.collection.collection_profile_data end)
+        keepIdentity(function()
+            col = g.session.collection.collection_profile_data
+        end)
     end
     if not col then
         local pd = profile()
@@ -105,8 +123,12 @@ local function itemVal(pd, id)
     local ok, v = pcall(function()
         local items = pd and pd.inventory and pd.inventory.normal_items
         local raw = type(items) == "table" and items[id] or nil
-        if type(raw) == "number" then return raw end
-        if type(raw) == "table" then return tonumber(raw.amount or raw.count or raw.quantity) or 0 end
+        if type(raw) == "number" then
+            return raw
+        end
+        if type(raw) == "table" then
+            return tonumber(raw.amount or raw.count or raw.quantity) or 0
+        end
         return 0
     end)
     return ok and v or 0
@@ -155,18 +177,18 @@ end
 -- LEFT COLUMN: Account & Currencies
 -- ================================================================================================================================================
 local CURRENCIES = {
-    { label = "Gems",            kind = "stat", key = "gem_amount",                accent = Color3.fromRGB(56, 189, 248) },
-    { label = "Gold",            kind = "stat", key = "gold_amount",               accent = Color3.fromRGB(250, 204, 21) },
-    { label = "Candies",         kind = "stat", key = "_resourceHalloweenCandies", accent = Color3.fromRGB(251, 146, 60) },
-    { label = "Stadium Tickets", kind = "item", key = "arena_ticket",              accent = Color3.fromRGB(239, 68, 68) },
-    { label = "Dawn Coins",      kind = "item", key = "swordsmith_dawn_coin",      accent = Color3.fromRGB(245, 158, 11) },
-    { label = "Summer Pearls",   kind = "stat", key = "_resourceSummerPearls",     accent = Color3.fromRGB(103, 232, 249) },
-    { label = "Star Remnants",   kind = "item", key = "star_remnant_limited",      accent = Color3.fromRGB(192, 132, 252) },
-    { label = "Summon Tickets",  kind = "item", key = "summon_ticket",             accent = Color3.fromRGB(96, 165, 250) },
-    { label = "Dungeon Keys",    kind = "item", key = "dungeon_key",               accent = Color3.fromRGB(52, 211, 153) },
-    { label = "Texture Gum",     kind = "item", key = "arena_stretchy_band",       accent = Color3.fromRGB(244, 114, 182) },
-    { label = "Candy Buckets",   kind = "item", key = "arena_candy_bucket",        accent = Color3.fromRGB(234, 179, 8) },
-    { label = "Fortune Teacups", kind = "item", key = "arena_fortune_teacup",      accent = Color3.fromRGB(45, 212, 191) },
+    { label = "Gems", kind = "stat", key = "gem_amount", accent = Color3.fromRGB(56, 189, 248) },
+    { label = "Gold", kind = "stat", key = "gold_amount", accent = Color3.fromRGB(250, 204, 21) },
+    { label = "Candies", kind = "stat", key = "_resourceHalloweenCandies", accent = Color3.fromRGB(251, 146, 60) },
+    { label = "Stadium Tickets", kind = "item", key = "arena_ticket", accent = Color3.fromRGB(239, 68, 68) },
+    { label = "Dawn Coins", kind = "item", key = "swordsmith_dawn_coin", accent = Color3.fromRGB(245, 158, 11) },
+    { label = "Summer Pearls", kind = "stat", key = "_resourceSummerPearls", accent = Color3.fromRGB(103, 232, 249) },
+    { label = "Star Remnants", kind = "item", key = "star_remnant_limited", accent = Color3.fromRGB(192, 132, 252) },
+    { label = "Summon Tickets", kind = "item", key = "summon_ticket", accent = Color3.fromRGB(96, 165, 250) },
+    { label = "Dungeon Keys", kind = "item", key = "dungeon_key", accent = Color3.fromRGB(52, 211, 153) },
+    { label = "Texture Gum", kind = "item", key = "arena_stretchy_band", accent = Color3.fromRGB(244, 114, 182) },
+    { label = "Candy Buckets", kind = "item", key = "arena_candy_bucket", accent = Color3.fromRGB(234, 179, 8) },
+    { label = "Fortune Teacups", kind = "item", key = "arena_fortune_teacup", accent = Color3.fromRGB(45, 212, 191) },
 }
 
 local curBox = UI.Tabs.Info:AddLeftGroupbox("Account & Currencies", "coins")
@@ -203,9 +225,9 @@ new("UIGridLayout", {
 }, stadGrid)
 
 local stadClimb = makeTile(stadGrid, 1, "Climb Floor", Color3.fromRGB(239, 68, 68), 42)
-local stadFight = makeTile(stadGrid, 2, "Fight Top",   Color3.fromRGB(245, 158, 11), 42)
-local stadHP    = makeTile(stadGrid, 3, "Saved / Max HP", Color3.fromRGB(34, 197, 94), 42)
-local stadKeys  = makeTile(stadGrid, 4, "Host Keys",   Color3.fromRGB(250, 204, 21), 42)
+local stadFight = makeTile(stadGrid, 2, "Fight Top", Color3.fromRGB(245, 158, 11), 42)
+local stadHP = makeTile(stadGrid, 3, "Saved / Max HP", Color3.fromRGB(34, 197, 94), 42)
+local stadKeys = makeTile(stadGrid, 4, "Host Keys", Color3.fromRGB(250, 204, 21), 42)
 
 local charmBar = new("Frame", {
     BackgroundColor3 = CARD_DARK,
@@ -242,7 +264,9 @@ local stadCharms = label(charmBar, {
 stadBox:AddUIPassthrough("InfoStadium", { Instance = stadRoot, Height = 128 })
 
 local function safeHAC(fn, ha, now)
-    if type(fn) ~= "function" then return nil end
+    if type(fn) ~= "function" then
+        return nil
+    end
     local ok, v = pcall(fn, ha, now)
     return ok and v or nil
 end
@@ -287,7 +311,9 @@ local function refreshStadium()
     local charmCount = 0
     if type(eq) == "table" then
         for _, v in eq do
-            if v ~= nil and v ~= false and v ~= "" then charmCount += 1 end
+            if v ~= nil and v ~= false and v ~= "" then
+                charmCount += 1
+            end
         end
     end
     stadCharms.Text = tostring(charmCount)
@@ -302,20 +328,32 @@ new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.Layou
 
 local function buildPortrait(unitId)
     local g = getGUI()
-    if not g then return nil, true end
+    if not g then
+        return nil, true
+    end
     local ok, f = keepIdentity(g.make_unit_frame, unitId, 0, nil, {}, true, { hide_extra_info = true, _from_moving_ui = true })
-    if not (ok and typeof(f) == "Instance") then return nil, true end
+    if not (ok and typeof(f) == "Instance") then
+        return nil, true
+    end
     for _, k in f:GetChildren() do
-        if k:IsA("UIScale") or k:IsA("UIAspectRatioConstraint") then k:Destroy() end
+        if k:IsA("UIScale") or k:IsA("UIAspectRatioConstraint") then
+            k:Destroy()
+        end
     end
     for _, n in { "TradeIcon", "BlackedOut", "EquippedList", "LockIcon", "Cost", "SellIcon", "FuseIcon", "EvolveArrow", "NEW", "name" } do
         local o = f:FindFirstChild(n)
-        if o then o.Visible = false end
+        if o then
+            o.Visible = false
+        end
     end
     for _, c in f:GetChildren() do
-        if c:IsA("TextLabel") then c.Visible = false end
+        if c:IsA("TextLabel") then
+            c.Visible = false
+        end
     end
-    pcall(function() f.AutoButtonColor = false end)
+    pcall(function()
+        f.AutoButtonColor = false
+    end)
     f.Active = false
     f.Size = UDim2.fromScale(1, 1)
     f.Position = UDim2.new()
@@ -422,9 +460,18 @@ for slot = 1, 6 do
     }, 1.2)
 
     unitRows[slot] = {
-        pSlot = pSlot, badge = badge, pic = nil, picId = nil, picPlaceholder = false,
-        name = nameLbl, worthPill = worthPill, worth = worthLbl,
-        barBg = barBg, barFill = barFill, barTxt = barTxt, td = tdLbl,
+        pSlot = pSlot,
+        badge = badge,
+        pic = nil,
+        picId = nil,
+        picPlaceholder = false,
+        name = nameLbl,
+        worthPill = worthPill,
+        worth = worthLbl,
+        barBg = barBg,
+        barFill = barFill,
+        barTxt = barTxt,
+        td = tdLbl,
     }
 end
 
@@ -432,24 +479,36 @@ unitBox:AddUIPassthrough("InfoEquippedUnits", { Instance = unitList, Height = 6 
 
 local function setRowPortrait(r, unitId)
     if not unitId then
-        if r.pic then r.pic:Destroy() r.pic = nil end
+        if r.pic then
+            r.pic:Destroy()
+            r.pic = nil
+        end
         r.picId, r.picPlaceholder = nil, false
         r.badge.Visible = true
         return
     end
-    if r.picId == unitId and not r.picPlaceholder then return end
+    if r.picId == unitId and not r.picPlaceholder then
+        return
+    end
     local f, placeholder = buildPortrait(unitId)
     if f and not placeholder then
-        if r.pic then r.pic:Destroy() end
+        if r.pic then
+            r.pic:Destroy()
+        end
         r.pic = f
         r.picId = unitId
         r.picPlaceholder = false
         r.badge.Visible = false
         f.Parent = r.pSlot
     else
-        if f then f:Destroy() end
+        if f then
+            f:Destroy()
+        end
         if r.picId ~= unitId then
-            if r.pic then r.pic:Destroy() r.pic = nil end
+            if r.pic then
+                r.pic:Destroy()
+                r.pic = nil
+            end
             r.picId = unitId
         end
         r.picPlaceholder = true
@@ -464,7 +523,9 @@ local function progress(u, uuid)
     local total = (tonumber(u.total_takedowns) or 0) + live
     local ev = d and d.evolve and (u.shiny and d.evolve.shiny or d.evolve.normal)
     local need = ev and tonumber(ev._takedown_requirement)
-    if need and need > 0 and total >= need and Hub.Webhook then Hub.Webhook.evolveReady(u.uuid or uuid, d.name or u.unit_id, total, need) end
+    if need and need > 0 and total >= need and Hub.Webhook then
+        Hub.Webhook.evolveReady(u.uuid or uuid, d.name or u.unit_id, total, need)
+    end
     return total, need, live
 end
 
@@ -472,7 +533,9 @@ local function checkEvolve() -- the only part of this tab that matters while the
     local col = collection()
     for _, uuid in col and type(col.equipped_units) == "table" and col.equipped_units or {} do
         local u = type(col.owned_units) == "table" and col.owned_units[uuid]
-        if u then progress(u, uuid) end
+        if u then
+            progress(u, uuid)
+        end
     end
 end
 
@@ -538,7 +601,9 @@ local lifeLabel = life:AddLabel("Loading...", true)
 
 local function refreshLife()
     local pd = profile()
-    if not pd then return end
+    if not pd then
+        return
+    end
     local normal, shiny = 0, 0
     for _, s in type(pd._hatched_unit_stats) == "table" and pd._hatched_unit_stats or {} do
         normal += tonumber(s.normal) or 0
@@ -550,14 +615,24 @@ local function refreshLife()
     }
     local rows = {}
     for id, p in type(pd.pity_data) == "table" and pd.pity_data or {} do
-        if (tonumber(p.opens) or 0) > 0 then rows[#rows + 1] = { Hub.RunLog.readable(id), tonumber(p.opens) } end
+        if (tonumber(p.opens) or 0) > 0 then
+            rows[#rows + 1] = { Hub.RunLog.readable(id), tonumber(p.opens) }
+        end
     end
     for id, p in type(pd.capsule_pity_data) == "table" and pd.capsule_pity_data or {} do
-        if (tonumber(p.total_opens) or 0) > 0 then rows[#rows + 1] = { Hub.RunLog.readable((tostring(id):gsub("^capsule_", ""))), tonumber(p.total_opens) } end
+        if (tonumber(p.total_opens) or 0) > 0 then
+            rows[#rows + 1] = { Hub.RunLog.readable((tostring(id):gsub("^capsule_", ""))), tonumber(p.total_opens) }
+        end
     end
-    table.sort(rows, function(a, b) return a[2] > b[2] end)
-    if #rows > 0 then lines[#lines + 1] = "Opens per banner:" end
-    for _, r in rows do lines[#lines + 1] = ("  %s: %s"):format(r[1], commas(r[2])) end
+    table.sort(rows, function(a, b)
+        return a[2] > b[2]
+    end)
+    if #rows > 0 then
+        lines[#lines + 1] = "Opens per banner:"
+    end
+    for _, r in rows do
+        lines[#lines + 1] = ("  %s: %s"):format(r[1], commas(r[2]))
+    end
     lifeLabel:SetText(table.concat(lines, "\n"))
 end
 

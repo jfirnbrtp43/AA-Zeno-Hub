@@ -10,9 +10,15 @@ local Loader
 -- from our thread fails ("Cannot require a non-RobloxScript module"), so retry for up to 30 s.
 function Game.loader()
     for _ = 1, 30 do
-        if Loader then break end
+        if Loader then
+            break
+        end
         local ok, res = pcall(require, RS:WaitForChild("src"):WaitForChild("Loader"))
-        if ok then Loader = res else task.wait(1) end
+        if ok then
+            Loader = res
+        else
+            task.wait(1)
+        end
     end
     return assert(Loader, "Loader not available")
 end
@@ -23,7 +29,9 @@ function Game.data(name)
     local L = Game.loader()
     for _ = 1, 29 do
         local ok, res = pcall(L.load_data, script, name)
-        if ok then return res end
+        if ok then
+            return res
+        end
         task.wait(1)
     end
     return L.load_data(script, name)
@@ -40,12 +48,23 @@ function Game.worlds(kind)
     local out, seen = {}, {}
     local ok, lists = pcall(Game.data, "WorldLevelOrder")
     for _, id in ok and lists[ORDER_LISTS[kind]] or {} do
-        if Worlds[id] and Game.world_kind(Worlds[id]) == kind and not seen[id] then seen[id] = true table.insert(out, id) end
+        if Worlds[id] and Game.world_kind(Worlds[id]) == kind and not seen[id] then
+            seen[id] = true
+            table.insert(out, id)
+        end
     end
     local rest = {}
-    for id, w in Worlds do if not seen[id] and Game.world_kind(w) == kind then table.insert(rest, id) end end
-    table.sort(rest, function(a, b) return Worlds[a].name < Worlds[b].name end)
-    for _, id in rest do table.insert(out, id) end
+    for id, w in Worlds do
+        if not seen[id] and Game.world_kind(w) == kind then
+            table.insert(rest, id)
+        end
+    end
+    table.sort(rest, function(a, b)
+        return Worlds[a].name < Worlds[b].name
+    end)
+    for _, id in rest do
+        table.insert(out, id)
+    end
     return out
 end
 
@@ -55,14 +74,25 @@ end
 function Game.artifact_worlds(all)
     local out, seen = {}, {}
     local ok, cur = false, nil
-    if not all then ok, cur = pcall(Game.invoke, "get_current_artifacts") end
+    if not all then
+        ok, cur = pcall(Game.invoke, "get_current_artifacts")
+    end
     if ok and type(cur) == "table" then
         for _, list in { cur.bonus_world_ids or {}, cur.world_ids or {} } do
-            for _, id in list do if not seen[id] then seen[id] = true table.insert(out, id) end end
+            for _, id in list do
+                if not seen[id] then
+                    seen[id] = true
+                    table.insert(out, id)
+                end
+            end
         end
     end
     if #out == 0 then
-        for id, w in Game.data("Worlds") do if w._artifact_stage then table.insert(out, id) end end
+        for id, w in Game.data("Worlds") do
+            if w._artifact_stage then
+                table.insert(out, id)
+            end
+        end
         table.sort(out)
     end
     return out
@@ -71,23 +101,57 @@ end
 -- Stage type (Nousigi's list) and map display name of a match's LevelData.
 -- Verified: Story, Legend, Raid, Challenge, Daily Challenge, Infinity Mansion. From flags only (UNVERIFIED):
 -- Infinite (id suffix), Portal, Dungeon Run.
-Game.STAGE_TYPES = { "Story", "Infinite", "Legend", "Raid", "Artifact", "Infinity Mansion", "Challenge", "Daily Challenge", "Portal", "Dungeon Run", "Event" }
+Game.STAGE_TYPES = {
+    "Story",
+    "Infinite",
+    "Legend",
+    "Raid",
+    "Artifact",
+    "Infinity Mansion",
+    "Challenge",
+    "Daily Challenge",
+    "Portal",
+    "Dungeon Run",
+    "Event",
+}
 function Game.stage(ld)
-    if not ld then return end
+    if not ld then
+        return
+    end
     local Worlds, Maps = Game.data("Worlds"), Game.data("Maps")
     local w = ld.world and Worlds[ld.world]
     local mapName = Maps[ld.map or ""] and Maps[ld.map].name or ld._location_name
     local id = tostring(ld.id or "")
-    if id == "__DAILY_CHALLENGE" then return "Daily Challenge", mapName end
-    if ld._gamemode == "infinite_tower" then return "Infinity Mansion", mapName end
-    if ld._gamemode == "challenge" then return "Challenge", w and w.name or mapName end
-    if ld._dungeon then return "Dungeon Run", mapName end
-    if ld._is_map_or_portal_level then return "Portal", mapName end
-    if w and w.legend_stage then return "Legend", w.name end
-    if w and w._artifact_stage then return "Artifact", w.name end
-    if w and w._event_tower then return "Event", w.name end -- Misty Tower (update 21.5); it read as "Story" before (live log: "autoplay start Story | Misty Tower")
-    if w and w.raid_world then return "Raid", w.name end
-    if w then return id:find("_infinite$") and "Infinite" or "Story", w.name end
+    if id == "__DAILY_CHALLENGE" then
+        return "Daily Challenge", mapName
+    end
+    if ld._gamemode == "infinite_tower" then
+        return "Infinity Mansion", mapName
+    end
+    if ld._gamemode == "challenge" then
+        return "Challenge", w and w.name or mapName
+    end
+    if ld._dungeon then
+        return "Dungeon Run", mapName
+    end
+    if ld._is_map_or_portal_level then
+        return "Portal", mapName
+    end
+    if w and w.legend_stage then
+        return "Legend", w.name
+    end
+    if w and w._artifact_stage then
+        return "Artifact", w.name
+    end
+    if w and w._event_tower then
+        return "Event", w.name
+    end -- Misty Tower (update 21.5); it read as "Story" before (live log: "autoplay start Story | Misty Tower")
+    if w and w.raid_world then
+        return "Raid", w.name
+    end
+    if w then
+        return id:find("_infinite$") and "Infinite" or "Story", w.name
+    end
     -- No world: the current event (verified: april2_event, _gamemode "raid", Future City).
     return "Event", mapName
 end
@@ -119,36 +183,58 @@ end
 -- seamless replays (live 2026-11-29). A finished round's units stand until the next one starts, so they are banked once.
 local banked, isBanked, live, liveAt = {}, false, {}, -1
 local function roundTakedowns()
-    if os.clock() - liveAt < 0.9 then return live end
+    if os.clock() - liveAt < 0.9 then
+        return live
+    end
     live, liveAt = {}, os.clock()
     local folder = workspace:FindFirstChild("_UNITS")
     for _, m in folder and folder:GetChildren() or {} do
         local st = m:FindFirstChild("_stats")
         local id, td = st and st:FindFirstChild("uuid"), st and st:FindFirstChild("takedown_count")
-        if id and td then live[id.Value] = (live[id.Value] or 0) + (tonumber(td.Value) or 0) end
+        if id and td then
+            live[id.Value] = (live[id.Value] or 0) + (tonumber(td.Value) or 0)
+        end
     end
     return live
 end
 function Game.takedowns(uuid)
-    if Hub.mode ~= "match" or not uuid then return 0 end
+    if Hub.mode ~= "match" or not uuid then
+        return 0
+    end
     return (banked[uuid] or 0) + (isBanked and 0 or roundTakedowns()[uuid] or 0)
 end
 if Hub.mode == "match" then
-    table.insert(Hub.connections, { Disconnect = Hub.Core.on("game_finished", function()
-        if isBanked then return end
-        liveAt = -1
-        for id, n in roundTakedowns() do banked[id] = (banked[id] or 0) + n end
-        isBanked = true
-    end) })
+    table.insert(
+        Hub.connections,
+        {
+            Disconnect = Hub.Core.on("game_finished", function()
+                if isBanked then
+                    return
+                end
+                liveAt = -1
+                for id, n in roundTakedowns() do
+                    banked[id] = (banked[id] or 0) + n
+                end
+                isBanked = true
+            end),
+        }
+    )
     task.spawn(function()
         local d = workspace:WaitForChild("_DATA", 60)
         local fin = d and d:WaitForChild("GameFinished", 60)
-        if fin then table.insert(Hub.connections, fin.Changed:Connect(function(v)
-            if v then return end
-            isBanked = false
-            -- Seamless replay: the match restarts in place and nothing reloads. Per-match state is reset on this event.
-            Hub.Core.emit("match_restarted")
-        end)) end
+        if fin then
+            table.insert(
+                Hub.connections,
+                fin.Changed:Connect(function(v)
+                    if v then
+                        return
+                    end
+                    isBanked = false
+                    -- Seamless replay: the match restarts in place and nothing reloads. Per-match state is reset on this event.
+                    Hub.Core.emit("match_restarted")
+                end)
+            )
+        end
     end)
 end
 
@@ -169,8 +255,11 @@ end
 -- Match-only values are nil in the lobby.
 function Game.state()
     local base = workspace:FindFirstChild("_BASES")
-    local hum = base and base:FindFirstChild("player") and base.player:FindFirstChild("base")
-        and base.player.base:FindFirstChild("fake_unit") and base.player.base.fake_unit:FindFirstChild("Humanoid")
+    local hum = base
+        and base:FindFirstChild("player")
+        and base.player:FindFirstChild("base")
+        and base.player.base:FindFirstChild("fake_unit")
+        and base.player.base.fake_unit:FindFirstChild("Humanoid")
     local level = Hub.mode == "match" and Game.loader().LevelData
     return {
         money = value(LP:FindFirstChild("_stats"), "resource"),
@@ -190,13 +279,21 @@ function Game.modifier(name)
     return value(d and d:FindFirstChild("GameModifiers"), name) or 1
 end
 -- Idol standing: the game sets this on the player and no cost scale goes above 1 (High Cost negated).
-local function negated() return (LP:GetAttribute("_negate_high_cost") or 0) > 0 end
+local function negated()
+    return (LP:GetAttribute("_negate_high_cost") or 0) > 0
+end
 local function costScale(mul)
     local v = Game.modifier("player_cost_scale") * mul
     return math.max(0, negated() and math.min(v, 1) or v)
 end
-function Game.spawnScale() return costScale(1) end
-function Game.upgradeScale(u) return costScale(value(u:FindFirstChild("_stats"), "upgrade_cost_multiplier") or 1) end -- per unit: Idol's upgrade discount is in it
-function Game.highCost() return Game.spawnScale() > 1 end -- costs are raised right now (false once Idol stands)
+function Game.spawnScale()
+    return costScale(1)
+end
+function Game.upgradeScale(u)
+    return costScale(value(u:FindFirstChild("_stats"), "upgrade_cost_multiplier") or 1)
+end -- per unit: Idol's upgrade discount is in it
+function Game.highCost()
+    return Game.spawnScale() > 1
+end -- costs are raised right now (false once Idol stands)
 
 return Game

@@ -6,15 +6,29 @@ local Core = Hub.Core
 Core.config.ui = Core.config.ui or {}
 
 local TAB_LIST = {
-    { "Plan", "list-checks" }, { "Lobby", "house" }, { "Joiner", "door-open" }, { "Macro", "play" }, { "Webhook", "webhook" },
-    { "Summer", "sun" }, { "Misty", "moon" }, { "Stadium", "castle" }, { "Halloween", "ghost" }, { "Dungeon", "skull" },
-    { "Game", "swords" }, { "Units", "sparkles" }, { "Auto Play", "bot", "AutoPlay" },
-    { "Misc", "ellipsis" }, { "Info", "info" }, { "Settings", "settings" },
+    { "Plan", "list-checks" },
+    { "Lobby", "house" },
+    { "Joiner", "door-open" },
+    { "Macro", "play" },
+    { "Webhook", "webhook" },
+    { "Summer", "sun" },
+    { "Misty", "moon" },
+    { "Stadium", "castle" },
+    { "Halloween", "ghost" },
+    { "Dungeon", "skull" },
+    { "Game", "swords" },
+    { "Units", "sparkles" },
+    { "Auto Play", "bot", "AutoPlay" },
+    { "Misc", "ellipsis" },
+    { "Info", "info" },
+    { "Settings", "settings" },
 }
 
 local res = Hub.require("native_ui")
 assert(type(res) == "table" and res.Library and res.Window, "ui: native_ui did not return Library/Window")
-res.Library:OnUnload(function() Core.log("ui unloaded") end)
+res.Library:OnUnload(function()
+    Core.log("ui unloaded")
+end)
 
 local Tabs = {}
 for _, t in TAB_LIST do

@@ -6,7 +6,9 @@ local Core, Game = Hub.Core, Hub.Game
 local Units = {}
 
 local UI = Hub.UI
-if not (UI and UI.Tabs.Units) then return Units end -- safe mode (no window): Units.box returns nil and callers use their old box
+if not (UI and UI.Tabs.Units) then
+    return Units
+end -- safe mode (no window): Units.box returns nil and callers use their old box
 
 local Kit = Hub.UIKit
 local defs = Game.data("Units")
@@ -19,26 +21,67 @@ local ENTRIES = {
     { id = "erwin", tag = "Buff chain", text = "Casts a team damage buff. Smart casts four copies in a chain to keep it up." },
     { id = "wendy", tag = "Buff chain", text = "Casts a team buff. Smart casts four copies in a chain to keep it up." },
     { id = "leafa_evolved", tag = "Buff chain", text = "Casts a team buff. Smart casts four copies in a chain to keep it up." },
-    { id = "kisuke_evolved", tag = "Team buff", text = "Buffs every unit for 30 s: +20% range, 10% faster attacks. Smart casts a copy as soon as the buff ends." },
+    {
+        id = "kisuke_evolved",
+        tag = "Team buff",
+        text = "Buffs every unit for 30 s: +20% range, 10% faster attacks. Smart casts a copy as soon as the buff ends.",
+    },
     { id = "homura_evolved", tag = "Time stop", text = "Stops time. Smart takes turns between copies while enemies are in range." },
-    { id = "rukia_bankai_evolved", tag = "Freeze meter", text = "Freezes enemies while on, until her meter runs out. Smart keeps one copy on at a time." },
-    { id = "femto_egg", tag = "Sacrifice", text = "Sacrifices every unit in his range and ascends once they cost 100k yen. Smart feeds him the buff unit you have equipped, and Auto Play keeps everyone else out of his range." },
-    { id = "megumin_evolved", tag = "Nuke", text = "Picks where she attacks. Smart sets it to her own spot as soon as she is placed, and again whenever it is off cooldown." },
-    { id = "vegito", look = "goku_ssj3_evolved", title = "Vegito (Fusion)", tag = "Fusion", status = "Made in a match by fusing Carrot and Vego", text = "Fuses Carrot and Vego. Auto Fuse casts the fusion on the better one; Auto Upgrade does the upgrading." },
-    { id = "buddha_evolved", tag = "Weapon forms", text = "From upgrade 3 his ability switches his weapon: Staff attacks every 3.4 s, Scythe is 1.5x slower, Sword hits 50% harder and reaches 50% further but is 2x slower. Smart keeps every copy in the weapon you pick." },
-    { id = "enel_evolved", tag = "Storm Ark", text = "Calls the Storm Ark, a ship that fights beside him (one at a time, 60 s cooldown). Smart casts it as soon as he is placed and again whenever the ship is gone." },
-    { id = "megumi2_evolved", tag = "Ritual", text = "At upgrade 8 his ability sacrifices him and summons the Holy Warlord, one at a time. Smart casts it, picks the Warlord's mode and his adaptations." },
+    {
+        id = "rukia_bankai_evolved",
+        tag = "Freeze meter",
+        text = "Freezes enemies while on, until her meter runs out. Smart keeps one copy on at a time.",
+    },
+    {
+        id = "femto_egg",
+        tag = "Sacrifice",
+        text = "Sacrifices every unit in his range and ascends once they cost 100k yen. Smart feeds him the buff unit you have equipped, and Auto Play keeps everyone else out of his range.",
+    },
+    {
+        id = "megumin_evolved",
+        tag = "Nuke",
+        text = "Picks where she attacks. Smart sets it to her own spot as soon as she is placed, and again whenever it is off cooldown.",
+    },
+    {
+        id = "vegito",
+        look = "goku_ssj3_evolved",
+        title = "Vegito (Fusion)",
+        tag = "Fusion",
+        status = "Made in a match by fusing Carrot and Vego",
+        text = "Fuses Carrot and Vego. Auto Fuse casts the fusion on the better one; Auto Upgrade does the upgrading.",
+    },
+    {
+        id = "buddha_evolved",
+        tag = "Weapon forms",
+        text = "From upgrade 3 his ability switches his weapon: Staff attacks every 3.4 s, Scythe is 1.5x slower, Sword hits 50% harder and reaches 50% further but is 2x slower. Smart keeps every copy in the weapon you pick.",
+    },
+    {
+        id = "enel_evolved",
+        tag = "Storm Ark",
+        text = "Calls the Storm Ark, a ship that fights beside him (one at a time, 60 s cooldown). Smart casts it as soon as he is placed and again whenever the ship is gone.",
+    },
+    {
+        id = "megumi2_evolved",
+        tag = "Ritual",
+        text = "At upgrade 8 his ability sacrifices him and summons the Holy Warlord, one at a time. Smart casts it, picks the Warlord's mode and his adaptations.",
+    },
     { id = "marco_evolved", tag = "Reincarnation", text = "Sells units when one of them reaches max level." },
 }
 
 local function new(class, props, parent)
     local o = Instance.new(class)
-    for k, v in props do o[k] = v end
+    for k, v in props do
+        o[k] = v
+    end
     o.Parent = parent
     return o
 end
-local function nameOf(e) return e.title or (defs[e.id] and defs[e.id].name) or e.id end
-local function shortName(e) return (nameOf(e):gsub("%s*%b()", "")) end
+local function nameOf(e)
+    return e.title or (defs[e.id] and defs[e.id].name) or e.id
+end
+local function shortName(e)
+    return (nameOf(e):gsub("%s*%b()", ""))
+end
 
 local tab = UI.Tabs.Units
 local gridBox = tab:AddLeftGroupbox("Units", "users")
@@ -50,28 +93,59 @@ local function refreshOwned()
     local col
     local pd = Game.profile()
     col = pd and pd.collection
-    if not col then Kit.keepIdentity(function() col = Kit.gui().session.collection.collection_profile_data end) end
-    if not col then return end
+    if not col then
+        Kit.keepIdentity(function()
+            col = Kit.gui().session.collection.collection_profile_data
+        end)
+    end
+    if not col then
+        return
+    end
     local out = {}
-    for _, u in col.owned_units do out[u.unit_id] = true end
+    for _, u in col.owned_units do
+        out[u.unit_id] = true
+    end
     owned = out
 end
 pcall(refreshOwned)
 
 -- A scrolling frame: the number of columns depends on the window width and the list grows with every unit added.
-local holder = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-    ScrollingDirection = Enum.ScrollingDirection.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = S.AccentColor })
+local holder = new(
+    "ScrollingFrame",
+    {
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 4,
+        ScrollBarImageColor3 = S.AccentColor,
+    }
+)
 local COLS, GAP = 3, 10
-local layout = new("UIGridLayout", { CellSize = UDim2.fromOffset(76, 76), CellPadding = UDim2.fromOffset(GAP, GAP), SortOrder = Enum.SortOrder.LayoutOrder,
-    HorizontalAlignment = Enum.HorizontalAlignment.Center }, holder)
+local layout = new(
+    "UIGridLayout",
+    {
+        CellSize = UDim2.fromOffset(76, 76),
+        CellPadding = UDim2.fromOffset(GAP, GAP),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    },
+    holder
+)
 new("UIPadding", { PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4) }, holder)
 
 local pages, cells, heroes, selected = {}, {}, {}, nil
 
-local function buildPicture(e) return Kit.unitPicture(e.look or e.id) end
+local function buildPicture(e)
+    return Kit.unitPicture(e.look or e.id)
+end
 local function iconButton(e)
     local image = Kit.savedPicture(e.look or e.id)
-    if not image then return nil end
+    if not image then
+        return nil
+    end
     local b = new("ImageButton", { Image = image, ScaleType = Enum.ScaleType.Fit, BackgroundColor3 = S.MainColor, AutoButtonColor = false })
     new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
     return b
@@ -81,15 +155,21 @@ end
 local placeholders = {} -- id -> true while the cell still shows the placeholder (or a saved picture) instead of the game's own
 local function paint(id)
     local line = cells[id]
-    if line then line.Thickness, line.Color = id == selected and 3 or 2, id == selected and S.AccentColor or S.OutlineColor end
+    if line then
+        line.Thickness, line.Color = id == selected and 3 or 2, id == selected and S.AccentColor or S.OutlineColor
+    end
 end
 local function makeCell(e, order, built, builtPlaceholder)
     local f, placeholder = built, builtPlaceholder
-    if not built then f, placeholder = buildPicture(e) end
+    if not built then
+        f, placeholder = buildPicture(e)
+    end
     if not f or placeholder then
         local ic = iconButton(e)
         if ic then
-            if f then f:Destroy() end
+            if f then
+                f:Destroy()
+            end
             f = ic
         end
     end
@@ -100,16 +180,50 @@ local function makeCell(e, order, built, builtPlaceholder)
     f.Name, f.LayoutOrder = e.id, order
     -- the game's evolved glow (the colored halo its own frames get): Mythic and Secret units, and whatever the game itself counts as evolved
     local def, gui = defs[e.look or e.id], Kit.gui()
-    if gui and def and (def.rarity == "Mythic" or def.rarity == "Secret" or select(2, Kit.keepIdentity(gui._is_unit_evolved, def)) == true) then
+    if
+        gui
+        and def
+        and (def.rarity == "Mythic" or def.rarity == "Secret" or select(2, Kit.keepIdentity(gui._is_unit_evolved, def)) == true)
+    then
         local old = f:FindFirstChild("EvolvedGlow")
-        if old then old.Visible = true else Kit.keepIdentity(gui.add_glow_border, f, def.rarity) end
+        if old then
+            old.Visible = true
+        else
+            Kit.keepIdentity(gui.add_glow_border, f, def.rarity)
+        end
     end
-    new("TextLabel", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 0.3,
-        BorderSizePixel = 0, Text = shortName(e), TextWrapped = true, TextSize = 12, FontFace = S.Font, TextColor3 = Color3.new(1, 1, 1), ZIndex = 20 }, f)
+    new(
+        "TextLabel",
+        {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.fromScale(0, 1),
+            Size = UDim2.new(1, 0, 0, 22),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BackgroundTransparency = 0.3,
+            BorderSizePixel = 0,
+            Text = shortName(e),
+            TextWrapped = true,
+            TextSize = 12,
+            FontFace = S.Font,
+            TextColor3 = Color3.new(1, 1, 1),
+            ZIndex = 20,
+        },
+        f
+    )
     cells[e.id] = new("UIStroke", { Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = S.OutlineColor }, f)
-    f.MouseButton1Click:Connect(function() Units.select(e.id) end)
-    f.MouseEnter:Connect(function() if e.id ~= selected then cells[e.id].Color = S.AccentColor cells[e.id].Transparency = 0.45 end end)
-    f.MouseLeave:Connect(function() cells[e.id].Transparency = 0 paint(e.id) end)
+    f.MouseButton1Click:Connect(function()
+        Units.select(e.id)
+    end)
+    f.MouseEnter:Connect(function()
+        if e.id ~= selected then
+            cells[e.id].Color = S.AccentColor
+            cells[e.id].Transparency = 0.45
+        end
+    end)
+    f.MouseLeave:Connect(function()
+        cells[e.id].Transparency = 0
+        paint(e.id)
+    end)
     f.Parent = holder
     placeholders[e.id] = placeholder or nil
     paint(e.id)
@@ -118,43 +232,103 @@ end
 
 -- Page header: a bigger picture, the name, the tagline, and whether the account owns the unit.
 local function statusText(e)
-    if e.status then return e.status, S.FontColor end
-    if owned[e.id] then return "In your collection", S.AccentColor end
+    if e.status then
+        return e.status, S.FontColor
+    end
+    if owned[e.id] then
+        return "In your collection", S.AccentColor
+    end
     return "You don't own this unit yet. Picture unavailable.", S.FontColor
 end
 local function makeHero(e)
     local frame = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
-    local slot = new("Frame", { BackgroundColor3 = S.MainColor, Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(0, 4), ClipsDescendants = true }, frame)
+    local slot = new(
+        "Frame",
+        { BackgroundColor3 = S.MainColor, Size = UDim2.fromOffset(76, 76), Position = UDim2.fromOffset(0, 4), ClipsDescendants = true },
+        frame
+    )
     new("UICorner", { CornerRadius = UDim.new(0, 10) }, slot)
     new("UIStroke", { Thickness = 2, Color = S.OutlineColor }, slot)
-    new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(90, 4), Size = UDim2.new(1, -90, 0, 24), Text = nameOf(e), TextSize = 18, FontFace = S.Font,
-        TextColor3 = S.FontColor, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd }, frame)
-    new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(90, 30), Size = UDim2.new(1, -90, 0, 16), Text = e.tag or "", TextSize = 13, FontFace = S.Font,
-        TextColor3 = S.AccentColor, TextXAlignment = Enum.TextXAlignment.Left }, frame)
-    local state = new("TextLabel", { BackgroundTransparency = 1, Position = UDim2.fromOffset(90, 50), Size = UDim2.new(1, -90, 0, 32), TextSize = 11, FontFace = S.Font,
-        TextTransparency = 0.25, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Text = "" }, frame)
+    new(
+        "TextLabel",
+        {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(90, 4),
+            Size = UDim2.new(1, -90, 0, 24),
+            Text = nameOf(e),
+            TextSize = 18,
+            FontFace = S.Font,
+            TextColor3 = S.FontColor,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        },
+        frame
+    )
+    new(
+        "TextLabel",
+        {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(90, 30),
+            Size = UDim2.new(1, -90, 0, 16),
+            Text = e.tag or "",
+            TextSize = 13,
+            FontFace = S.Font,
+            TextColor3 = S.AccentColor,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        },
+        frame
+    )
+    local state = new(
+        "TextLabel",
+        {
+            BackgroundTransparency = 1,
+            Position = UDim2.fromOffset(90, 50),
+            Size = UDim2.new(1, -90, 0, 32),
+            TextSize = 11,
+            FontFace = S.Font,
+            TextTransparency = 0.25,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            Text = "",
+        },
+        frame
+    )
     heroes[e.id] = { slot = slot, state = state, e = e }
     return frame
 end
 -- The big picture is built when its page is first opened (a viewport costs rendering), and again when the model turns up.
 local function fillHero(id, force)
     local h = heroes[id]
-    if not h then return end
+    if not h then
+        return
+    end
     local text, color = statusText(h.e)
     h.state.Text, h.state.TextColor3 = text, color
-    if h.built and not force then return end
-    if h.pic then h.pic:Destroy() h.pic = nil end
+    if h.built and not force then
+        return
+    end
+    if h.pic then
+        h.pic:Destroy()
+        h.pic = nil
+    end
     local f, placeholder = buildPicture(h.e)
     if not f or placeholder then
         local ic = iconButton(h.e)
         if ic then
-            if f then f:Destroy() end
+            if f then
+                f:Destroy()
+            end
             f = ic
         end
     end
     if f then
         f.Size, f.Position, f.AnchorPoint, f.Active = UDim2.fromScale(1, 1), UDim2.new(), Vector2.zero, false
-        for _, c in f:GetChildren() do if c:IsA("TextLabel") then c.Visible = false end end
+        for _, c in f:GetChildren() do
+            if c:IsA("TextLabel") then
+                c.Visible = false
+            end
+        end
         f.Parent = h.slot
     end
     h.pic, h.built = f, f ~= nil -- a failed build is tried again at the next refresh (this used to store `true` and then crashed on :Destroy())
@@ -164,16 +338,24 @@ function Units.select(id)
     local prev = selected
     selected = id
     for _, e in ENTRIES do
-        if pages[e.id] and pages[e.id].SetVisible then pages[e.id]:SetVisible(e.id == id) end
-        if e.id == id then picked:SetText(nameOf(e)) end
+        if pages[e.id] and pages[e.id].SetVisible then
+            pages[e.id]:SetVisible(e.id == id)
+        end
+        if e.id == id then
+            picked:SetText(nameOf(e))
+        end
     end
-    if prev then paint(prev) end
+    if prev then
+        paint(prev)
+    end
     paint(id)
     fillHero(id)
 end
 
 -- The groupbox of a unit's page: modules add its controls there.
-function Units.box(id) return pages[id] end
+function Units.box(id)
+    return pages[id]
+end
 
 for i, e in ENTRIES do
     makeCell(e, i)
@@ -187,7 +369,9 @@ end
 local gridHeight = 260
 local pass = gridBox:AddUIPassthrough("UnitsGrid", { Instance = holder, Height = gridHeight })
 local function fit()
-    if holder.AbsoluteSize.Y <= 0 or holder.AbsoluteSize.X <= 0 then return end
+    if holder.AbsoluteSize.Y <= 0 or holder.AbsoluteSize.X <= 0 then
+        return
+    end
     local sc = holder.AbsoluteSize.Y / gridHeight -- the window's UI scale (the passthrough is gridHeight layout units high)
     local cell = math.clamp(math.floor((holder.AbsoluteSize.X / sc - 8 - (COLS - 1) * GAP) / COLS), 56, 120)
     layout.CellSize = UDim2.fromOffset(cell, cell)
@@ -209,7 +393,9 @@ task.spawn(function()
     local started = os.clock()
     while not lib.Unloaded do
         task.wait((os.clock() - started < 60 or not lib:IsShown()) and 3 or 10)
-        if not lib:IsShown() then continue end -- nobody sees the pictures
+        if not lib:IsShown() then
+            continue
+        end -- nobody sees the pictures
         pcall(refreshOwned)
         for i, e in ENTRIES do
             local ok, err = pcall(function()
@@ -217,18 +403,30 @@ task.spawn(function()
                     local f, placeholder = buildPicture(e)
                     if f and not placeholder then
                         local old = holder:FindFirstChild(e.id)
-                        if old then old:Destroy() end
+                        if old then
+                            old:Destroy()
+                        end
                         makeCell(e, i, f, false)
-                        if heroes[e.id] and heroes[e.id].built then fillHero(e.id, true) end
+                        if heroes[e.id] and heroes[e.id].built then
+                            fillHero(e.id, true)
+                        end
                     elseif f then
                         f:Destroy()
                     end
                 end
             end)
-            if not ok then Core.log("ERROR units picture", e.id, err) end
+            if not ok then
+                Core.log("ERROR units picture", e.id, err)
+            end
         end
-        local ok, err = pcall(function() if selected then fillHero(selected) end end)
-        if not ok then Core.log("ERROR units hero", err) end
+        local ok, err = pcall(function()
+            if selected then
+                fillHero(selected)
+            end
+        end)
+        if not ok then
+            Core.log("ERROR units hero", err)
+        end
     end
 end)
 

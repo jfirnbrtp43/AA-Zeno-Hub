@@ -7,23 +7,33 @@ local env = getgenv()
 
 local cfg = Core.config.skins or {}
 Core.config.skins = cfg
-if cfg.all == nil then cfg.all = false end -- also the older *_summer skins
+if cfg.all == nil then
+    cfg.all = false
+end -- also the older *_summer skins
 
 local Skins = {}
 local Units, SkinData, Items = Game.data("Units"), Game.data("Skins"), Game.data("Items")
 local busy = false
-local function alive() return env.ZenoHub == Hub end
-local function profile() return Game.loader().load_client_service(script, "LobbyServiceClient").session.profile_data end
+local function alive()
+    return env.ZenoHub == Hub
+end
+local function profile()
+    return Game.loader().load_client_service(script, "LobbyServiceClient").session.profile_data
+end
 
 local function isSummer(sk)
-    if sk._skin_set == "summer2" then return true end
+    if sk._skin_set == "summer2" then
+        return true
+    end
     return cfg.all and (sk._skin_set == "summer" or sk.id:find("_summer$") ~= nil)
 end
 
 -- A unit fits a skin when it, or the unit it evolved from, is the skin's unit.
 local function fits(sk, unitId)
     while unitId do
-        if sk.for_unit == unitId or (sk.for_units and sk.for_units[unitId]) then return true end
+        if sk.for_unit == unitId or (sk.for_units and sk.for_units[unitId]) then
+            return true
+        end
         local ev = Units[unitId] and Units[unitId].evolved
         unitId = ev and ev.from
     end
@@ -32,20 +42,32 @@ end
 
 local function depth(unitId)
     local n = 0
-    while Units[unitId] and Units[unitId].evolved do unitId = Units[unitId].evolved.from n += 1 end
+    while Units[unitId] and Units[unitId].evolved do
+        unitId = Units[unitId].evolved.from
+        n += 1
+    end
     return n
 end
 
 -- Evolved first, then more traits, then more xp.
-local function score(o) return depth(o.unit_id) * 1e9 + #(o.traits or {}) * 1e7 + (o.xp or 0) end
+local function score(o)
+    return depth(o.unit_id) * 1e9 + #(o.traits or {}) * 1e7 + (o.xp or 0)
+end
 
 Skins.score = score
 Skins.fits = fits -- src/summer.lua (a saved team's unit that has evolved)
-Skins.wearsSummer = function(o) local sk = o.skin and SkinData[o.skin._skin_id] return sk ~= nil and isSummer(sk) end
+Skins.wearsSummer = function(o)
+    local sk = o.skin and SkinData[o.skin._skin_id]
+    return sk ~= nil and isSummer(sk)
+end
 
 -- A unit that still has an evolved form gets nothing from a skin (user, 2026-11-02): the skin only counts on evolved units and on units that never evolve.
 local evolvesTo = {}
-for _, d in Units do if d.evolved and d.evolved.from then evolvesTo[d.evolved.from] = true end end
+for _, d in Units do
+    if d.evolved and d.evolved.from then
+        evolvesTo[d.evolved.from] = true
+    end
+end
 
 -- Summer Pearl bonus of a worn summer skin by its rarity (user: Bulby's Epic skin +5%, Homura's Legendary +25%, Giselle's Mythic skin +40% (2026-11-04,
 -- was 50); Rare and Common are not known and count 0).
@@ -53,7 +75,9 @@ local PEARL = { Epic = 5, Legendary = 25, Mythic = 40 }
 function Skins.pearlBoost(o)
     local id = o.skin and o.skin._skin_id
     local sk = id and SkinData[id]
-    if not (sk and isSummer(sk)) or evolvesTo[o.unit_id] then return 0 end
+    if not (sk and isSummer(sk)) or evolvesTo[o.unit_id] then
+        return 0
+    end
     return PEARL[sk._skin_rarity] or 0
 end
 
@@ -76,7 +100,9 @@ function Skins.plan(match, keep)
     local list = Core.keys(bySkin)
     table.sort(list, function(a, b)
         local x, y = bySkin[a].sk._damage_boost or 0, bySkin[b].sk._damage_boost or 0
-        if x ~= y then return x > y end
+        if x ~= y then
+            return x > y
+        end
         return a < b
     end)
     local taken, plan = {}, {}
@@ -84,7 +110,9 @@ function Skins.plan(match, keep)
         local e = bySkin[id]
         local best
         for uuid, o in owned do
-            if not taken[uuid] and fits(e.sk, o.unit_id) and not evolvesTo[o.unit_id] and (not best or score(o) > score(owned[best])) then best = uuid end
+            if not taken[uuid] and fits(e.sk, o.unit_id) and not evolvesTo[o.unit_id] and (not best or score(o) > score(owned[best])) then
+                best = uuid
+            end
         end
         if best then
             taken[best] = true
@@ -101,7 +129,9 @@ end
 local function waitFor(pred, sec)
     local t = os.clock()
     while os.clock() - t < sec do
-        if pred() then return true end
+        if pred() then
+            return true
+        end
         task.wait(0.25)
     end
     return false
@@ -122,38 +152,57 @@ function Skins.toSell(set, rarity)
     end
     local list = {}
     for _, e in by do
-        for i = 2, #e.uuids do table.insert(list, e.uuids[i]) end
+        for i = 2, #e.uuids do
+            table.insert(list, e.uuids[i])
+        end
     end
     return list
 end
 local selling = false -- a tab's loop and its banner summon both call it
 function Skins.sell(set, rarity, tag)
-    if selling then return 0 end
+    if selling then
+        return 0
+    end
     selling = true
     local ok, res = pcall(function()
         local list = Skins.toSell(set, rarity)
         local pd = profile()
-        local function have() local n = 0 for _ in pd.inventory.unique_items do n += 1 end return n end
+        local function have()
+            local n = 0
+            for _ in pd.inventory.unique_items do
+                n += 1
+            end
+            return n
+        end
         for i = 1, #list, 50 do
             local chunk = { table.unpack(list, i, math.min(i + 49, #list)) }
             local before = have()
             Game.invoke("delete_unique_items", chunk)
-            waitFor(function() return have() < before end, 4)
+            waitFor(function()
+                return have() < before
+            end, 4)
             Core.log(tag .. ": sold skins", before - have(), "of", #chunk, "items left", have())
         end
         return #list
     end)
     selling = false
-    if not ok then error(res, 0) end
+    if not ok then
+        error(res, 0)
+    end
     return res
 end
 
 -- The Sell Duplicate Skins toggle both tabs use: saved with the config, no confirmation; one copy of every skin always stays.
 function Skins.addSellToggle(box, id, sell, tip)
-    box:AddToggle(id, { Text = "Sell Duplicate Skins", Tooltip = tip, Default = sell.enable == true, Callback = function(v)
-        sell.enable = v and true or false
-        Core.save_config()
-    end })
+    box:AddToggle(id, {
+        Text = "Sell Duplicate Skins",
+        Tooltip = tip,
+        Default = sell.enable == true,
+        Callback = function(v)
+            sell.enable = v and true or false
+            Core.save_config()
+        end,
+    })
 end
 
 -- One unit, always put back on its slot. Returns true when the skin is on.
@@ -163,29 +212,45 @@ local function apply(step)
     local ok = pcall(function()
         if slot then
             Game.invoke("unequip_unit", step.unit)
-            waitFor(function() return not o.equipped_slot end, 5)
+            waitFor(function()
+                return not o.equipped_slot
+            end, 5)
         end
         if o.skin then
             Game.invoke("remove_skin", step.unit)
-            waitFor(function() return not o.skin end, 5)
+            waitFor(function()
+                return not o.skin
+            end, 5)
         end
         Game.invoke("use_unique_item", step.item, { unit_uuid = step.unit })
     end)
-    local done = ok and waitFor(function() return o.skin and o.skin._skin_id == step.skin end, 5)
-    if slot then pcall(Game.invoke, "equip_unit", step.unit, tostring(slot)) end
+    local done = ok and waitFor(function()
+        return o.skin and o.skin._skin_id == step.skin
+    end, 5)
+    if slot then
+        pcall(Game.invoke, "equip_unit", step.unit, tostring(slot))
+    end
     return done
 end
 
-function Skins.busy() return busy end -- a unit is off the hotbar while its skin is put on
+function Skins.busy()
+    return busy
+end -- a unit is off the hotbar while its skin is put on
 function Skins.run(match, keep, label)
-    if busy or Hub.mode ~= "lobby" then return end
+    if busy or Hub.mode ~= "lobby" then
+        return
+    end
     busy = true
     local ok, err = pcall(function()
         local plan = Skins.plan(match, keep)
-        if #plan == 0 then return end -- also called before every Hunt: say nothing when there is nothing to do
+        if #plan == 0 then
+            return
+        end -- also called before every Hunt: say nothing when there is nothing to do
         local done = 0
         for _, step in plan do
-            if not alive() then break end
+            if not alive() then
+                break
+            end
             local name = (Units[step.unitId] and Units[step.unitId].name) or step.unitId
             if apply(step) then
                 done += 1
@@ -194,24 +259,54 @@ function Skins.run(match, keep, label)
                 Core.log("ERROR skins: could not put", step.skin, "on", name)
             end
         end
-        if Hub.UI then Hub.UI.Library:Notify(("%s skins: %d of %d applied"):format(label or "Summer", done, #plan), 6) end
+        if Hub.UI then
+            Hub.UI.Library:Notify(("%s skins: %d of %d applied"):format(label or "Summer", done, #plan), 6)
+        end
     end)
     busy = false
-    if not ok then Core.log("ERROR skins", err) end
+    if not ok then
+        Core.log("ERROR skins", err)
+    end
 end
 
 if Hub.UI and Hub.UI.Tabs then
     local box = Hub.UI.Tabs.Summer:AddRightGroupbox("Summer Skins", "shirt")
-    if Hub.mode ~= "lobby" then box:AddLabel("Works in the lobby only.", true) end
-    box:AddToggle("SkinsAll", { Text = "Include older summer skins", Tooltip = "Off: only this event's skins. On: every owned *_summer skin too.", Default = cfg.all, Callback = function(v) cfg.all = v Core.save_config() end })
-    box:AddButton({ Text = "Show Plan", Tooltip = "Lists which skin would go on which unit. Changes nothing.", Func = function()
-        if not Game.profile() then return Hub.UI.Library:Notify("Needs the lobby: your profile is not readable here", 5) end
-        local ok, plan = pcall(Skins.plan)
-        if not ok then return Core.log("ERROR skins plan", plan) end
-        for _, s in plan do Core.log("skins plan:", s.skin, "->", s.unitId, s.wearing and ("(replaces " .. s.wearing .. ")") or "") end
-        Hub.UI.Library:Notify(#plan == 0 and "Nothing to equip" or (#plan .. " skins to equip, the list is in the log"), 5)
-    end })
-    box:AddButton({ Text = "Equip Summer Skins", Tooltip = "Puts each owned summer skin on the best copy of its unit (evolved first, then traits, then xp). Hotbar units are taken off and put back in the same slot.", Func = function() task.spawn(Skins.run) end })
+    if Hub.mode ~= "lobby" then
+        box:AddLabel("Works in the lobby only.", true)
+    end
+    box:AddToggle("SkinsAll", {
+        Text = "Include older summer skins",
+        Tooltip = "Off: only this event's skins. On: every owned *_summer skin too.",
+        Default = cfg.all,
+        Callback = function(v)
+            cfg.all = v
+            Core.save_config()
+        end,
+    })
+    box:AddButton({
+        Text = "Show Plan",
+        Tooltip = "Lists which skin would go on which unit. Changes nothing.",
+        Func = function()
+            if not Game.profile() then
+                return Hub.UI.Library:Notify("Needs the lobby: your profile is not readable here", 5)
+            end
+            local ok, plan = pcall(Skins.plan)
+            if not ok then
+                return Core.log("ERROR skins plan", plan)
+            end
+            for _, s in plan do
+                Core.log("skins plan:", s.skin, "->", s.unitId, s.wearing and ("(replaces " .. s.wearing .. ")") or "")
+            end
+            Hub.UI.Library:Notify(#plan == 0 and "Nothing to equip" or (#plan .. " skins to equip, the list is in the log"), 5)
+        end,
+    })
+    box:AddButton({
+        Text = "Equip Summer Skins",
+        Tooltip = "Puts each owned summer skin on the best copy of its unit (evolved first, then traits, then xp). Hotbar units are taken off and put back in the same slot.",
+        Func = function()
+            task.spawn(Skins.run)
+        end,
+    })
 end
 
 return Skins

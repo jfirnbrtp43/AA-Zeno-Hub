@@ -8,17 +8,29 @@ local CS = game:GetService("CollectionService")
 local LP = game:GetService("Players").LocalPlayer
 
 local SmartLog = {}
-if Hub.mode ~= "match" or not Hub.dev then return SmartLog end -- research data for this machine only, 62 MB in five weeks
+if Hub.mode ~= "match" or not Hub.dev then
+    return SmartLog
+end -- research data for this machine only, 62 MB in five weeks
 
 local dir = Core.paths.data .. "/smartlog"
-if not isfolder(dir) then makefolder(dir) end
+if not isfolder(dir) then
+    makefolder(dir)
+end
 SmartLog.file = ("%s/%s_%s.jsonl"):format(dir, LP.Name, os.date("%Y-%m")) -- one file a month; the old single files stay readable
 local function write(rec)
     rec.user, rec.at = LP.Name, os.time()
     local ok, line = pcall(HttpService.JSONEncode, HttpService, rec)
-    if not ok then return end
+    if not ok then
+        return
+    end
     line ..= "\n"
-    pcall(function() if isfile(SmartLog.file) then appendfile(SmartLog.file, line) else writefile(SmartLog.file, line) end end)
+    pcall(function()
+        if isfile(SmartLog.file) then
+            appendfile(SmartLog.file, line)
+        else
+            writefile(SmartLog.file, line)
+        end
+    end)
 end
 
 -- Static side: the stage's Waves entry (LevelData.waves is a key; infinite stages point at a template).
@@ -28,7 +40,9 @@ local function staticWave(ld, n)
         local entry = type(ld.waves) == "string" and all[ld.waves]
         local tpl = entry and (entry.template and all[entry.template] or entry)
         local w = tpl and tpl.waves and (tpl.waves[n] or tpl.waves[tostring(n)])
-        if not w then return nil end
+        if not w then
+            return nil
+        end
         local out = { diff = w.wave_diff_scale, boss = w.boss_wave, entries = {} }
         for _, e in w.wave or {} do
             local cfg = tpl.initial_unit_configs and tpl.initial_unit_configs[e.unit]
@@ -51,12 +65,27 @@ local seenAll = setmetatable({}, { __mode = "k" })
 local cur -- the wave being watched: { n, t0, seen = { [enemy] = true }, count, sumHp, maxHp, maxSpeed, flying, reward, minBase, money }
 local function begin(n)
     local hp = baseHp()
-    cur = { n = n, t0 = os.clock(), seen = seenAll, count = 0, sumHp = 0, maxHp = 0, maxSpeed = 0, flying = 0, reward = 0, startBase = hp, minBase = hp, money = Game.state().money }
+    cur = {
+        n = n,
+        t0 = os.clock(),
+        seen = seenAll,
+        count = 0,
+        sumHp = 0,
+        maxHp = 0,
+        maxSpeed = 0,
+        flying = 0,
+        reward = 0,
+        startBase = hp,
+        minBase = hp,
+        money = Game.state().money,
+    }
 end
 
 local function sample()
     local s = Game.state()
-    if s.hp and (not cur.minBase or s.hp < cur.minBase) then cur.minBase = s.hp end
+    if s.hp and (not cur.minBase or s.hp < cur.minBase) then
+        cur.minBase = s.hp
+    end
     local folder = workspace:FindFirstChild("_UNITS")
     for _, e in folder and folder:GetChildren() or {} do
         local st = e:FindFirstChild("_stats")
@@ -68,10 +97,18 @@ local function sample()
             local sp, rw = st:FindFirstChild("speed"), st:FindFirstChild("resource_reward")
             cur.count += 1
             cur.sumHp += hp
-            if hp > cur.maxHp then cur.maxHp = hp end
-            if sp and tonumber(sp.Value) and sp.Value > cur.maxSpeed then cur.maxSpeed = sp.Value end
-            if rw and tonumber(rw.Value) then cur.reward += rw.Value end
-            if CS:HasTag(e, "units_with_passive__Flying") then cur.flying += 1 end
+            if hp > cur.maxHp then
+                cur.maxHp = hp
+            end
+            if sp and tonumber(sp.Value) and sp.Value > cur.maxSpeed then
+                cur.maxSpeed = sp.Value
+            end
+            if rw and tonumber(rw.Value) then
+                cur.reward += rw.Value
+            end
+            if CS:HasTag(e, "units_with_passive__Flying") then
+                cur.flying += 1
+            end
         end
     end
 end
@@ -92,18 +129,39 @@ local function ownUnits()
 end
 
 local function finish(extra)
-    if not cur or cur.count == 0 and not extra then cur = nil return end
-    local ok, ld = pcall(function() return Game.loader().LevelData end)
+    if not cur or cur.count == 0 and not extra then
+        cur = nil
+        return
+    end
+    local ok, ld = pcall(function()
+        return Game.loader().LevelData
+    end)
     ld = ok and ld or {}
     local hp, maxHp = baseHp()
     local rec = {
-        type = "wave", level = ld.id, name = ld.name, key = type(ld.waves) == "string" and ld.waves or nil, wave = cur.n,
+        type = "wave",
+        level = ld.id,
+        name = ld.name,
+        key = type(ld.waves) == "string" and ld.waves or nil,
+        wave = cur.n,
         secs = math.floor((os.clock() - cur.t0) * 10) / 10,
-        enemies = cur.count, sum_hp = cur.sumHp, max_hp = cur.maxHp, max_speed = cur.maxSpeed, flying = cur.flying, reward = cur.reward,
-        base_start = cur.startBase, base_min = cur.minBase, base_end = hp, base_max = maxHp, money = cur.money,
-        units = ownUnits(), static = staticWave(ld, cur.n),
+        enemies = cur.count,
+        sum_hp = cur.sumHp,
+        max_hp = cur.maxHp,
+        max_speed = cur.maxSpeed,
+        flying = cur.flying,
+        reward = cur.reward,
+        base_start = cur.startBase,
+        base_min = cur.minBase,
+        base_end = hp,
+        base_max = maxHp,
+        money = cur.money,
+        units = ownUnits(),
+        static = staticWave(ld, cur.n),
     }
-    for k, v in extra or {} do rec[k] = v end
+    for k, v in extra or {} do
+        rec[k] = v
+    end
     write(rec)
     cur = nil
 end
@@ -119,12 +177,19 @@ task.spawn(function()
         local ok, err = pcall(function()
             local n = Game.state().wave
             if type(n) == "number" and n >= 1 then
-                if cur and cur.n ~= n then finish() end
-                if not cur then begin(n) end
+                if cur and cur.n ~= n then
+                    finish()
+                end
+                if not cur then
+                    begin(n)
+                end
                 sample()
             end
         end)
-        if not ok and not failed then failed = true Core.log("smartlog:", tostring(err)) end -- once, a bad read must not flood the log
+        if not ok and not failed then
+            failed = true
+            Core.log("smartlog:", tostring(err))
+        end -- once, a bad read must not flood the log
         task.wait(0.5)
     end
 end)

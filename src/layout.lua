@@ -6,7 +6,9 @@
 local Hub = ...
 local Core = Hub.Core
 local UI = Hub.UI
-if not UI then return {} end
+if not UI then
+    return {}
+end
 
 -- left / right = box titles, top first. height = max height in px. collapsed = start closed.
 local SPEC = {
@@ -23,8 +25,25 @@ local SPEC = {
         right = { "Auto Summon Banner", "Auto Summoner - Special", "Auto Summoner - Legacy", "Auto Summoner - Event" },
     },
     Joiner = {
-        left = { "Auto Join Setting", "World Joiner", "Legend Joiner", "Raid Joiner", "Challenge Joiner", "Daily Challenge Joiner", "Team Loadout" },
-        right = { "Cycle Farmer", "Infinity Mansion Joiner", "Portal Joiner", "Artifact Joiner", "Party Farming", "Server", "Relic Farm", "Takedown Farm" },
+        left = {
+            "Auto Join Setting",
+            "World Joiner",
+            "Legend Joiner",
+            "Raid Joiner",
+            "Challenge Joiner",
+            "Daily Challenge Joiner",
+            "Team Loadout",
+        },
+        right = {
+            "Cycle Farmer",
+            "Infinity Mansion Joiner",
+            "Portal Joiner",
+            "Artifact Joiner",
+            "Party Farming",
+            "Server",
+            "Relic Farm",
+            "Takedown Farm",
+        },
         height = { ["Auto Join Setting"] = 300 },
         collapsed = { ["Team Loadout"] = true },
     },
@@ -71,8 +90,14 @@ local SPEC = {
 
 -- a named groupbox, or a tabbox that has a Name (set by its module)
 local function find(tab, n)
-    if tab.Groupboxes[n] then return tab.Groupboxes[n] end
-    for _, tb in tab.Tabboxes or {} do if tb.Name == n then return tb end end
+    if tab.Groupboxes[n] then
+        return tab.Groupboxes[n]
+    end
+    for _, tb in tab.Tabboxes or {} do
+        if tb.Name == n then
+            return tb
+        end
+    end
 end
 
 local function arrange(tab, spec)
@@ -81,23 +106,31 @@ local function arrange(tab, spec)
     for _, list in { spec.left or {}, spec.right or {} } do
         for _, n in list do
             local gb = find(tab, n)
-            if gb then named[gb.BoxHolder] = true end
+            if gb then
+                named[gb.BoxHolder] = true
+            end
         end
     end
     -- boxes nobody named (a tabbox, a new module's box) are collected before anything moves; they stay on their side, after the named ones
     local rest = { {}, {} }
     for i = 1, 2 do
         for _, c in sides[i]:GetChildren() do
-            if c:IsA("Frame") and c.LayoutOrder == 0 and not named[c] then table.insert(rest[i], c) end
+            if c:IsA("Frame") and c.LayoutOrder == 0 and not named[c] then
+                table.insert(rest[i], c)
+            end
         end
     end
     for i, list in { spec.left or {}, spec.right or {} } do
         local order = {}
         for _, n in list do
             local gb = find(tab, n)
-            if gb then table.insert(order, gb.BoxHolder) end
+            if gb then
+                table.insert(order, gb.BoxHolder)
+            end
         end
-        for _, c in rest[i] do table.insert(order, c) end
+        for _, c in rest[i] do
+            table.insert(order, c)
+        end
         -- leaving and re-entering the parent puts a box last among equal LayoutOrders, so doing it in order sorts the column
         for _, holder in order do
             holder.Parent = nil
@@ -106,11 +139,16 @@ local function arrange(tab, spec)
     end
     for n, h in spec.height or {} do
         local gb = tab.Groupboxes[n]
-        if gb then gb.MaxHeight = h gb:Resize() end
+        if gb then
+            gb.MaxHeight = h
+            gb:Resize()
+        end
     end
     for n in spec.collapsed or {} do
         local gb = tab.Groupboxes[n]
-        if gb then gb:SetCollapsed(true) end
+        if gb then
+            gb:SetCollapsed(true)
+        end
     end
 end
 
@@ -118,7 +156,9 @@ for key, spec in SPEC do
     local tab = UI.Tabs[key]
     if tab and tab.Groupboxes and tab.Sides then
         local ok, err = pcall(arrange, tab, spec)
-        if not ok then Core.log("ERROR layout", key, err) end
+        if not ok then
+            Core.log("ERROR layout", key, err)
+        end
     end
 end
 

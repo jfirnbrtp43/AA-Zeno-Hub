@@ -104,8 +104,12 @@ function Funnel.map(attrs)
     end
     m._pblock = pblock
     m._baseDist = baseDist
-    for _, r in Funnel.rects(attrs._cover) do addRect(m, r, 1) end
-    for _, r in Funnel.rects(attrs._walls) do addRect(m, r, 1) end
+    for _, r in Funnel.rects(attrs._cover) do
+        addRect(m, r, 1)
+    end
+    for _, r in Funnel.rects(attrs._walls) do
+        addRect(m, r, 1)
+    end
     m.goal = (0 - m.i0) + (0 - m.j0) * W + 1
     m._pgoal = (1 - m.i0) + (1 - m.j0) * PW + 1
 
@@ -128,7 +132,9 @@ function Funnel.map(attrs)
                             doorTag[pk] = d
                         elseif prev > 0 then
                             if prev ~= d then
-                                if not doorMulti then doorMulti = {} end
+                                if not doorMulti then
+                                    doorMulti = {}
+                                end
                                 local idx = #doorMulti + 1
                                 doorMulti[idx] = { prev, d }
                                 doorTag[pk] = -idx
@@ -147,7 +153,9 @@ function Funnel.map(attrs)
     -- Reusable solver workspace (zero per-solve heap/table allocations).
     m._dist = table_create(PN, -1)
     local buckets = table_create(32)
-    for i = 1, 32 do buckets[i] = table_create(256) end
+    for i = 1, 32 do
+        buckets[i] = table_create(256)
+    end
     m._buckets = buckets
     m._blen = table_create(32, 0)
     m._doorStart = table_create(#m.doors, 0)
@@ -172,10 +180,16 @@ local function solve(m)
     local numDoors = #m.doors
 
     table_move(m._baseDist, 1, m._PN, 1, dist)
-    for i = 1, 32 do blen[i] = 0 end
-    for d = 1, numDoors do doorStart[d] = 0 end
+    for i = 1, 32 do
+        blen[i] = 0
+    end
+    for d = 1, numDoors do
+        doorStart[d] = 0
+    end
 
-    if numDoors == 0 then return dist, 0 end
+    if numDoors == 0 then
+        return dist, 0
+    end
 
     local pgoal = m._pgoal
     dist[pgoal] = 0
@@ -221,7 +235,9 @@ local function solve(m)
                             doorStart[tag] = pk
                             doorDist[tag] = curD
                             remaining -= 1
-                            if remaining == 0 then break end
+                            if remaining == 0 then
+                                break
+                            end
                         end
                     else
                         local list = doorMulti[-tag]
@@ -233,7 +249,9 @@ local function solve(m)
                                 remaining -= 1
                             end
                         end
-                        if remaining == 0 then break end
+                        if remaining == 0 then
+                            break
+                        end
                     end
                 end
 
@@ -308,7 +326,9 @@ local function solve(m)
             end
         end
 
-        if remaining == 0 then break end
+        if remaining == 0 then
+            break
+        end
         blen[b1i] = l1
         blen[b2i] = l2
         queued += (l1 - l1_0) + (l2 - l2_0)
@@ -329,11 +349,15 @@ function Funnel.evaluate(m)
 
     for d = 1, numDoors do
         local pk = doorStart[d]
-        if pk == 0 then continue end
+        if pk == 0 then
+            continue
+        end
         totalLength += doorDist[d] * STUD_SCALE
         local crossed = false
         for _ = 1, 5000 do
-            if pk == pgoal then break end
+            if pk == pgoal then
+                break
+            end
             local pm1 = pk - 1
             local pj = pm1 // PW
             local pi = pm1 - pj * PW
@@ -358,33 +382,63 @@ function Funnel.evaluate(m)
 
             if openR then
                 local dc = dist[kR]
-                if dc < dk then local v = dc + ORTHO if v < nv then nk, nv = kR, v end end
+                if dc < dk then
+                    local v = dc + ORTHO
+                    if v < nv then
+                        nk, nv = kR, v
+                    end
+                end
             end
             if openL then
                 local dc = dist[kL]
-                if dc < dk then local v = dc + ORTHO if v < nv then nk, nv = kL, v end end
+                if dc < dk then
+                    local v = dc + ORTHO
+                    if v < nv then
+                        nk, nv = kL, v
+                    end
+                end
             end
             if openD then
                 local dc = dist[kD]
-                if dc < dk then local v = dc + ORTHO if v < nv then nk, nv = kD, v end end
+                if dc < dk then
+                    local v = dc + ORTHO
+                    if v < nv then
+                        nk, nv = kD, v
+                    end
+                end
             end
             if openU then
                 local dc = dist[kU]
-                if dc < dk then local v = dc + ORTHO if v < nv then nk, nv = kU, v end end
+                if dc < dk then
+                    local v = dc + ORTHO
+                    if v < nv then
+                        nk, nv = kU, v
+                    end
+                end
             end
             if openR then
                 if openD then
                     local c = kD + 1
                     if pblock[c] == 0 then
                         local dc = dist[c]
-                        if dc < dk then local v = dc + DIAG if v < nv then nk, nv = c, v end end
+                        if dc < dk then
+                            local v = dc + DIAG
+                            if v < nv then
+                                nk, nv = c, v
+                            end
+                        end
                     end
                 end
                 if openU then
                     local c = kU + 1
                     if pblock[c] == 0 then
                         local dc = dist[c]
-                        if dc < dk then local v = dc + DIAG if v < nv then nk, nv = c, v end end
+                        if dc < dk then
+                            local v = dc + DIAG
+                            if v < nv then
+                                nk, nv = c, v
+                            end
+                        end
                     end
                 end
             end
@@ -393,18 +447,30 @@ function Funnel.evaluate(m)
                     local c = kD - 1
                     if pblock[c] == 0 then
                         local dc = dist[c]
-                        if dc < dk then local v = dc + DIAG if v < nv then nk, nv = c, v end end
+                        if dc < dk then
+                            local v = dc + DIAG
+                            if v < nv then
+                                nk, nv = c, v
+                            end
+                        end
                     end
                 end
                 if openU then
                     local c = kU - 1
                     if pblock[c] == 0 then
                         local dc = dist[c]
-                        if dc < dk then local v = dc + DIAG if v < nv then nk, nv = c, v end end
+                        if dc < dk then
+                            local v = dc + DIAG
+                            if v < nv then
+                                nk, nv = c, v
+                            end
+                        end
                     end
                 end
             end
-            if nk == 0 then break end
+            if nk == 0 then
+                break
+            end
             pk = nk
         end
     end
@@ -412,22 +478,30 @@ function Funnel.evaluate(m)
     -- entries: runs of neighbouring bins count as one gap
     local entries = 0
     for b = 0, NUM_BINS - 1 do
-        if bins[b] and not bins[(b - 1) % NUM_BINS] then entries += 1 end
+        if bins[b] and not bins[(b - 1) % NUM_BINS] then
+            entries += 1
+        end
     end
-    if entries == 0 and next(bins) then entries = 1 end
+    if entries == 0 and next(bins) then
+        entries = 1
+    end
     return { cells = cells, length = totalLength, unreachable = unreachable, bins = bins, entries = entries }
 end
 
 -- Fewer entries first (one gap = one group of units), then longer paths (more time under fire). A door cut off is never allowed.
 function Funnel.score(res)
-    if res.unreachable > 0 then return -math.huge end
+    if res.unreachable > 0 then
+        return -math.huge
+    end
     return -res.entries * 1e6 + res.length
 end
 
 -- Wall rect of a spot (PlacementCore.arena_wall_cells with offset 0: 8 cells of 2 studs from the grid line, 2 studs thick).
 function Funnel.wallRect(m, along, gx, gz)
     local x0, z0 = m.ox + gx * 16, m.oz + gz * 16
-    if along == "x" then return { x0, z0, x0 + 16, z0 + 2 } end
+    if along == "x" then
+        return { x0, z0, x0 + 16, z0 + 2 }
+    end
     return { x0, z0, x0 + 2, z0 + 16 }
 end
 
@@ -463,14 +537,21 @@ function Funnel.plan(m, spots, count, yield)
         local best, bestRes, bestScore = nil, nil, Funnel.score(cur) + 1
         local curCells = cur.cells
         for idx = 1, nSpots do
-            if used[idx] then continue end
+            if used[idx] then
+                continue
+            end
             local ks = spotK[idx]
             local n = #ks
             local touches = false
             for t = 1, n do
-                if curCells[ks[t]] then touches = true break end
+                if curCells[ks[t]] then
+                    touches = true
+                    break
+                end
             end
-            if not touches then continue end
+            if not touches then
+                continue
+            end
 
             local pks = spotPK[idx]
             for t = 1, n do
@@ -485,14 +566,22 @@ function Funnel.plan(m, spots, count, yield)
                 block[ks[t]] -= 1
                 local nv = pblock[pk] - 1
                 pblock[pk] = nv
-                if nv == 0 then baseDist[pk] = INF end
+                if nv == 0 then
+                    baseDist[pk] = INF
+                end
             end
 
             local sc = Funnel.score(res)
-            if sc > bestScore then best, bestRes, bestScore = idx, res, sc end
-            if yield then yield() end
+            if sc > bestScore then
+                best, bestRes, bestScore = idx, res, sc
+            end
+            if yield then
+                yield()
+            end
         end
-        if not best then break end
+        if not best then
+            break
+        end
         used[best] = true
         local ks, pks = spotK[best], spotPK[best]
         for t = 1, #ks do

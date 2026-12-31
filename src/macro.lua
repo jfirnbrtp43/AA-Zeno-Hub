@@ -9,12 +9,27 @@ local env = getgenv()
 
 local cfg = Core.config.macro or {}
 Core.config.macro = cfg
-local defaults = { play = false, retries = 10, overlay = true, ignore_timing = false, sell_timing = true, first_delay = 0, after_losses = 0, streak = {} }
-for k, v in defaults do if cfg[k] == nil then cfg[k] = v end end
+local defaults = {
+    play = false,
+    retries = 10,
+    overlay = true,
+    ignore_timing = false,
+    sell_timing = true,
+    first_delay = 0,
+    after_losses = 0,
+    streak = {},
+}
+for k, v in defaults do
+    if cfg[k] == nil then
+        cfg[k] = v
+    end
+end
 
 local Macro = {}
 local TOLERANCE = 3 -- studs (XZ) when matching a step's Pos to a placed unit
-local function alive() return env.ZenoHub == Hub end
+local function alive()
+    return env.ZenoHub == Hub
+end
 
 -- Nousigi step names -> ours (older Zeno recordings use the right-hand names).
 local ALIAS = { sell_unit_ingame = "sell_unit", change_priority = "set_target", use_active_attack = "use_ability" }
@@ -24,7 +39,9 @@ function Macro.list()
     local names = {}
     for _, f in listfiles(Core.paths.macro) do
         local n = f:match("([^/\\]+)%.json$")
-        if n then table.insert(names, n) end
+        if n then
+            table.insert(names, n)
+        end
     end
     table.sort(names)
     return names
@@ -36,15 +53,26 @@ function Macro.load(name)
     for k, s in data do
         local w, t = tostring(s.Time or "0 0"):match("(%S+)%s+(%S+)")
         local nums = s.Pos and tostring(s.Pos):split(",")
-        for i, v in nums or {} do nums[i] = tonumber(v) end
+        for i, v in nums or {} do
+            nums[i] = tonumber(v)
+        end
         table.insert(steps, {
-            n = tonumber(k), type = ALIAS[s.Type] or s.Type, unit = s.Unit, id = s.UnitId, key = s.UnitKey,
-            priority = s.Prio or s.Priority, value = s.Value, upgrade = tonumber(s.Upgrade),
-            wave = tonumber(w) or 0, time = tonumber(t) or 0,
+            n = tonumber(k),
+            type = ALIAS[s.Type] or s.Type,
+            unit = s.Unit,
+            id = s.UnitId,
+            key = s.UnitKey,
+            priority = s.Prio or s.Priority,
+            value = s.Value,
+            upgrade = tonumber(s.Upgrade),
+            wave = tonumber(w) or 0,
+            time = tonumber(t) or 0,
             cf = nums and #nums == 12 and CFrame.new(table.unpack(nums)) or nil,
         })
     end
-    table.sort(steps, function(a, b) return a.n < b.n end)
+    table.sort(steps, function(a, b)
+        return a.n < b.n
+    end)
     return steps
 end
 
@@ -85,23 +113,33 @@ do
             dragging, start, origin = true, i.Position, frame.AbsolutePosition
         end
     end)
-    table.insert(Hub.connections, UIS.InputChanged:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-            local d = i.Position - start
-            frame.Position = UDim2.fromOffset(origin.X + d.X, origin.Y + d.Y)
-        end
-    end))
-    table.insert(Hub.connections, UIS.InputEnded:Connect(function(i)
-        if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-            dragging = false
-            cfg.overlay_pos = { frame.Position.X.Offset, frame.Position.Y.Offset }
-            Core.save_config()
-        end
-    end))
+    table.insert(
+        Hub.connections,
+        UIS.InputChanged:Connect(function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                local d = i.Position - start
+                frame.Position = UDim2.fromOffset(origin.X + d.X, origin.Y + d.Y)
+            end
+        end)
+    )
+    table.insert(
+        Hub.connections,
+        UIS.InputEnded:Connect(function(i)
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+                dragging = false
+                cfg.overlay_pos = { frame.Position.X.Offset, frame.Position.Y.Offset }
+                Core.save_config()
+            end
+        end)
+    )
     gui.Enabled = false
     gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
     overlay.gui = gui
-    table.insert(Hub.connections, { Disconnect = function() gui:Destroy() end })
+    table.insert(Hub.connections, {
+        Disconnect = function()
+            gui:Destroy()
+        end,
+    })
 end
 
 local function status(key, text)
@@ -112,7 +150,9 @@ local function status(key, text)
         overlay.gui.Enabled = cfg.overlay and active
     end
 end
-status("last", "-") status("next", "-") status("wait", Hub.mode == "match" and "idle" or "lobby")
+status("last", "-")
+status("next", "-")
+status("wait", Hub.mode == "match" and "idle" or "lobby")
 
 -- UI
 local Tabs = Hub.UI and Hub.UI.Tabs
@@ -120,7 +160,9 @@ local Tabs = Hub.UI and Hub.UI.Tabs
 local level
 for _ = 1, 30 do
     level = Hub.mode == "match" and Game.loader().LevelData
-    if level or Hub.mode ~= "match" then break end
+    if level or Hub.mode ~= "match" then
+        break
+    end
     task.wait(1)
 end
 local levelId = level and level.id
@@ -129,12 +171,20 @@ local levelId = level and level.id
 local Worlds, Maps = Game.data("Worlds"), Game.data("Maps")
 local function worldNames(kind)
     local out = {}
-    for _, id in Game.worlds(kind) do if not Worlds[id]._artifact_stage and not table.find(out, Worlds[id].name) then table.insert(out, Worlds[id].name) end end
+    for _, id in Game.worlds(kind) do
+        if not Worlds[id]._artifact_stage and not table.find(out, Worlds[id].name) then
+            table.insert(out, Worlds[id].name)
+        end
+    end
     return out
 end
 local function allMaps()
     local out = {}
-    for _, m in Maps do if m.name and m.name ~= "" and not table.find(out, m.name) then table.insert(out, m.name) end end
+    for _, m in Maps do
+        if m.name and m.name ~= "" and not table.find(out, m.name) then
+            table.insert(out, m.name)
+        end
+    end
     table.sort(out)
     return out
 end
@@ -148,11 +198,17 @@ for _, d in Game.data("Items") do
 end
 local function portalKeys()
     local out = {}
-    for _, name in portalByLevel do if not table.find(out, name) then table.insert(out, name) end end
+    for _, name in portalByLevel do
+        if not table.find(out, name) then
+            table.insert(out, name)
+        end
+    end
     for _, l in Game.data("Levels") do
         if l._portal_only_level or l.portal_group or l.override_portal then
             local name = Maps[l.map or ""] and Maps[l.map].name or l._location_name
-            if name and not table.find(out, name) then table.insert(out, name) end
+            if name and not table.find(out, name) then
+                table.insert(out, name)
+            end
         end
     end
     table.sort(out)
@@ -160,7 +216,9 @@ local function portalKeys()
 end
 local function artifactNames()
     local out = {}
-    for _, id in Game.artifact_worlds(true) do table.insert(out, Worlds[id].name) end
+    for _, id in Game.artifact_worlds(true) do
+        table.insert(out, Worlds[id].name)
+    end
     return out
 end
 -- shortcut: Infinity Mansion and Daily list every map (no pool data found); narrow if the lists get unwieldy.
@@ -175,12 +233,16 @@ local SECTIONS = {
     { mode = "Portal", maps = portalKeys() },
 }
 cfg.stage = cfg.stage or {}
-for _, sec in SECTIONS do cfg.stage[sec.mode] = cfg.stage[sec.mode] or {} end
+for _, sec in SECTIONS do
+    cfg.stage[sec.mode] = cfg.stage[sec.mode] or {}
+end
 
 -- Mode + map of a match (Game.stage); Infinite story stages use the Story section.
 local function stageOf(ld)
     local mode, map = Game.stage(ld)
-    if mode == "Portal" and portalByLevel[ld.id] then map = portalByLevel[ld.id] end
+    if mode == "Portal" and portalByLevel[ld.id] then
+        map = portalByLevel[ld.id]
+    end
     return mode == "Infinite" and "Story" or mode, map
 end
 Macro.stageOf = stageOf
@@ -190,7 +252,9 @@ if cfg.maps then
     local Levels = Game.data("Levels")
     for id, name in cfg.maps do
         local mode, map = stageOf(Levels[id])
-        if mode and map and cfg.stage[mode] then cfg.stage[mode][map] = name end
+        if mode and map and cfg.stage[mode] then
+            cfg.stage[mode][map] = name
+        end
     end
     cfg.maps = nil
     Core.save_config()
@@ -199,7 +263,12 @@ end
 local options = {}
 if Tabs then
     local lib = Hub.UI.Library
-    local function set(key) return function(v) cfg[key] = v Core.save_config() end end
+    local function set(key)
+        return function(v)
+            cfg[key] = v
+            Core.save_config()
+        end
+    end
     local function withNone()
         local n = Macro.list()
         table.insert(n, 1, "None")
@@ -219,61 +288,186 @@ if Tabs then
     local manage = Tabs.Macro:AddLeftGroupbox("Manage", "folder")
     -- cfg.file keeps the choice across teleports; it also plays on maps that have no macro assigned below.
     local saved = cfg.file and isfile(("%s/%s.json"):format(Core.paths.macro, cfg.file)) and cfg.file or nil
-    options.file = manage:AddDropdown("MacroRecordFile", { Text = "Select Macro", Tooltip = "Plays on any map with no macro assigned on the right.", Values = Macro.list(), AllowNull = true, Default = saved,
-        Callback = function(v) cfg.file = v Core.save_config() end })
-    manage:AddInput("MacroNewName", { Text = "Create Macro", Default = "", Placeholder = "name, then Enter", Finished = true, Callback = function(v)
-        local n = (v or ""):gsub("[\\/:*?\"<>|]", ""):match("^%s*(.-)%s*$")
-        if n == "" then return end
-        if #n > 26 then lib:Notify("Name must be 1 to 26 characters") return end
-        local path = ("%s/%s.json"):format(Core.paths.macro, n)
-        if isfile(path) then lib:Notify(n .. " already exists") else writefile(path, "{}") end
-        refresh()
-        options.file:SetValue(n)
-    end })
-    manage:AddButton({ Text = "Delete Selected Macro (double-click)", Risky = true, DoubleClick = true, Func = function()
-        local n = options.file.Value
-        if not n then lib:Notify("Select a macro first") return end
-        delfile(("%s/%s.json"):format(Core.paths.macro, n))
-        for _, maps in cfg.stage do for map, m in maps do if m == n then maps[map] = nil end end end
-        Core.save_config()
-        options.file:SetValue(nil)
-        refresh()
-        lib:Notify("Deleted " .. n)
-    end })
+    options.file = manage:AddDropdown("MacroRecordFile", {
+        Text = "Select Macro",
+        Tooltip = "Plays on any map with no macro assigned on the right.",
+        Values = Macro.list(),
+        AllowNull = true,
+        Default = saved,
+        Callback = function(v)
+            cfg.file = v
+            Core.save_config()
+        end,
+    })
+    manage:AddInput("MacroNewName", {
+        Text = "Create Macro",
+        Default = "",
+        Placeholder = "name, then Enter",
+        Finished = true,
+        Callback = function(v)
+            local n = (v or ""):gsub('[\\/:*?"<>|]', ""):match("^%s*(.-)%s*$")
+            if n == "" then
+                return
+            end
+            if #n > 26 then
+                lib:Notify("Name must be 1 to 26 characters")
+                return
+            end
+            local path = ("%s/%s.json"):format(Core.paths.macro, n)
+            if isfile(path) then
+                lib:Notify(n .. " already exists")
+            else
+                writefile(path, "{}")
+            end
+            refresh()
+            options.file:SetValue(n)
+        end,
+    })
+    manage:AddButton({
+        Text = "Delete Selected Macro (double-click)",
+        Risky = true,
+        DoubleClick = true,
+        Func = function()
+            local n = options.file.Value
+            if not n then
+                lib:Notify("Select a macro first")
+                return
+            end
+            delfile(("%s/%s.json"):format(Core.paths.macro, n))
+            for _, maps in cfg.stage do
+                for map, m in maps do
+                    if m == n then
+                        maps[map] = nil
+                    end
+                end
+            end
+            Core.save_config()
+            options.file:SetValue(nil)
+            refresh()
+            lib:Notify("Deleted " .. n)
+        end,
+    })
     manage:AddButton("Refresh list", refresh)
 
     local main = Tabs.Macro:AddLeftGroupbox("Macro", "play")
-    main:AddToggle("MacroPlay", { Text = "Play Macro", Default = cfg.play, Callback = function(v)
-        set("play")(v)
-        if v and Macro.start then Macro.start() elseif not v and Macro.stop then Macro.stop() end
-    end })
-    options.record = main:AddToggle("MacroRecord", { Text = "Record Macro", Default = false, Callback = function(v)
-        if Macro.record then Macro.record(v) elseif v then lib:Notify("Record inside a match") end
-    end })
+    main:AddToggle("MacroPlay", {
+        Text = "Play Macro",
+        Default = cfg.play,
+        Callback = function(v)
+            set("play")(v)
+            if v and Macro.start then
+                Macro.start()
+            elseif not v and Macro.stop then
+                Macro.stop()
+            end
+        end,
+    })
+    options.record = main:AddToggle("MacroRecord", {
+        Text = "Record Macro",
+        Default = false,
+        Callback = function(v)
+            if Macro.record then
+                Macro.record(v)
+            elseif v then
+                lib:Notify("Record inside a match")
+            end
+        end,
+    })
     main:AddLabel("Records into Select Macro: place, upgrade, sell, target, ability, wave skip. Stops and saves at match end.", true)
 
     local conf = Tabs.Macro:AddRightGroupbox("Play Macro Config", "sliders-horizontal")
-    conf:AddToggle("MacroIgnoreTiming", { Text = "Ignore Macro Timing", Tooltip = "Run each step as soon as its wave is reached and it is affordable; recorded wave skips are not sent.", Default = cfg.ignore_timing, Callback = set("ignore_timing") })
-    conf:AddToggle("MacroSellTiming", { Text = "No Ignore Sell Timing", Tooltip = "Keep the recorded seconds for sell steps even with Ignore Macro Timing on.", Default = cfg.sell_timing, Callback = set("sell_timing") })
-    conf:AddSlider("MacroFirstDelay", { Text = "First Placement Delay", Tooltip = "How long to wait after the match starts before the first step. 0 = off.", Default = cfg.first_delay, Min = 0, Max = 30, Rounding = 1, Suffix = "s", Callback = set("first_delay") })
-    conf:AddSlider("MacroAfterLosses", { Text = "Auto Play After Losses", Suffix = " losses", Tooltip = "After this many lost matches in a row with a stage's macro, Auto Play takes over that stage (Enable Auto Play must be on). 0 = off.", Default = cfg.after_losses, Min = 0, Max = 10, Rounding = 0, Callback = set("after_losses") })
-    conf:AddButton({ Text = "Reset Loss Streaks", Tooltip = "Gives every stage its macro back.", Func = function() cfg.streak = {} Core.save_config() lib:Notify("Loss streaks reset") end })
-    conf:AddSlider("MacroRetries", { Text = "Macro Retry Limit", Suffix = " tries", Tooltip = "Failed tries before a step is skipped. 0 = never skip.", Default = cfg.retries, Min = 0, Max = 100, Rounding = 0, Callback = set("retries") })
-    conf:AddToggle("MacroOverlay", { Text = "Show status bar", Default = cfg.overlay, Callback = function(v)
-        set("overlay")(v)
-        overlay.gui.Enabled = v and overlay._active == true
-    end })
+    conf:AddToggle(
+        "MacroIgnoreTiming",
+        {
+            Text = "Ignore Macro Timing",
+            Tooltip = "Run each step as soon as its wave is reached and it is affordable; recorded wave skips are not sent.",
+            Default = cfg.ignore_timing,
+            Callback = set("ignore_timing"),
+        }
+    )
+    conf:AddToggle(
+        "MacroSellTiming",
+        {
+            Text = "No Ignore Sell Timing",
+            Tooltip = "Keep the recorded seconds for sell steps even with Ignore Macro Timing on.",
+            Default = cfg.sell_timing,
+            Callback = set("sell_timing"),
+        }
+    )
+    conf:AddSlider(
+        "MacroFirstDelay",
+        {
+            Text = "First Placement Delay",
+            Tooltip = "How long to wait after the match starts before the first step. 0 = off.",
+            Default = cfg.first_delay,
+            Min = 0,
+            Max = 30,
+            Rounding = 1,
+            Suffix = "s",
+            Callback = set("first_delay"),
+        }
+    )
+    conf:AddSlider(
+        "MacroAfterLosses",
+        {
+            Text = "Auto Play After Losses",
+            Suffix = " losses",
+            Tooltip = "After this many lost matches in a row with a stage's macro, Auto Play takes over that stage (Enable Auto Play must be on). 0 = off.",
+            Default = cfg.after_losses,
+            Min = 0,
+            Max = 10,
+            Rounding = 0,
+            Callback = set("after_losses"),
+        }
+    )
+    conf:AddButton({
+        Text = "Reset Loss Streaks",
+        Tooltip = "Gives every stage its macro back.",
+        Func = function()
+            cfg.streak = {}
+            Core.save_config()
+            lib:Notify("Loss streaks reset")
+        end,
+    })
+    conf:AddSlider(
+        "MacroRetries",
+        {
+            Text = "Macro Retry Limit",
+            Suffix = " tries",
+            Tooltip = "Failed tries before a step is skipped. 0 = never skip.",
+            Default = cfg.retries,
+            Min = 0,
+            Max = 100,
+            Rounding = 0,
+            Callback = set("retries"),
+        }
+    )
+    conf:AddToggle("MacroOverlay", {
+        Text = "Show status bar",
+        Default = cfg.overlay,
+        Callback = function(v)
+            set("overlay")(v)
+            overlay.gui.Enabled = v and overlay._active == true
+        end,
+    })
 
     local info = Tabs.Macro:AddRightGroupbox("This Match", "info")
     local cur = Hub.mode == "match" and { stageOf(level) } or {}
-    info:AddLabel(cur[1] and ("This match: %s, %s"):format(cur[1], tostring(cur[2])) or "Pick a macro per map in Stage Macros; it plays whenever that mode and map loads.", true)
+    info:AddLabel(
+        cur[1] and ("This match: %s, %s"):format(cur[1], tostring(cur[2]))
+            or "Pick a macro per map in Stage Macros; it plays whenever that mode and map loads.",
+        true
+    )
 
     -- Stage Macros: one Mode / Map / Macro picker and the list of what is assigned (it was one dropdown per map, 252 widgets).
     -- The data is unchanged: cfg.stage[mode][map name] = macro name.
     local S = lib.Scheme
     local box = Tabs.Macro:AddRightGroupbox("Stage Macros", "map")
     local modes, secOf = {}, {}
-    for _, sec in SECTIONS do table.insert(modes, sec.mode) secOf[sec.mode] = sec end
+    for _, sec in SECTIONS do
+        table.insert(modes, sec.mode)
+        secOf[sec.mode] = sec
+    end
     local pick = { mode = modes[1], map = secOf[modes[1]].maps[1] }
     local syncing = false
     local function ownMacro() -- the macro assigned to the picked mode and map; "None" when there is none or its file is gone
@@ -294,28 +488,50 @@ if Tabs then
         syncing = false
         syncPick()
     end
-    options.mode = box:AddDropdown("MacroStageMode", { Text = "Mode", Values = modes, Default = pick.mode, Callback = function(v)
-        if syncing then return end
-        local maps = secOf[v].maps
-        pick.mode, pick.map = v, maps[1]
-        syncing = true
-        options.map:SetValues(maps)
-        options.map:SetValue(maps[1])
-        syncing = false
-        syncPick()
-    end })
-    options.map = box:AddDropdown("MacroStageMap", { Text = "Map", Searchable = true, Values = secOf[pick.mode].maps, Default = pick.map, Callback = function(v)
-        if syncing then return end
-        pick.map = v
-        syncPick()
-    end })
-    options.assign = box:AddDropdown("MacroStageMacro", { Text = "Macro", Tooltip = "Plays whenever this mode and map loads. None = no macro for it (Select Macro plays instead).",
-        Values = withNone(), Default = ownMacro(), Callback = function(v)
-            if syncing or not pick.map then return end
+    options.mode = box:AddDropdown("MacroStageMode", {
+        Text = "Mode",
+        Values = modes,
+        Default = pick.mode,
+        Callback = function(v)
+            if syncing then
+                return
+            end
+            local maps = secOf[v].maps
+            pick.mode, pick.map = v, maps[1]
+            syncing = true
+            options.map:SetValues(maps)
+            options.map:SetValue(maps[1])
+            syncing = false
+            syncPick()
+        end,
+    })
+    options.map = box:AddDropdown("MacroStageMap", {
+        Text = "Map",
+        Searchable = true,
+        Values = secOf[pick.mode].maps,
+        Default = pick.map,
+        Callback = function(v)
+            if syncing then
+                return
+            end
+            pick.map = v
+            syncPick()
+        end,
+    })
+    options.assign = box:AddDropdown("MacroStageMacro", {
+        Text = "Macro",
+        Tooltip = "Plays whenever this mode and map loads. None = no macro for it (Select Macro plays instead).",
+        Values = withNone(),
+        Default = ownMacro(),
+        Callback = function(v)
+            if syncing or not pick.map then
+                return
+            end
             cfg.stage[pick.mode][pick.map] = v ~= "None" and v or nil
             Core.save_config()
             paintList()
-        end })
+        end,
+    })
 
     local list = Instance.new("ScrollingFrame")
     list.BackgroundTransparency, list.BorderSizePixel, list.Size = 1, 0, UDim2.fromScale(1, 1)
@@ -325,35 +541,54 @@ if Tabs then
     lay.Parent = list
     local count = box:AddLabel("-", true)
     function paintList()
-        for _, c in list:GetChildren() do if c:IsA("GuiObject") then c:Destroy() end end
+        for _, c in list:GetChildren() do
+            if c:IsA("GuiObject") then
+                c:Destroy()
+            end
+        end
         local have, n = {}, 0
-        for _, name in Macro.list() do have[name] = true end
+        for _, name in Macro.list() do
+            have[name] = true
+        end
         for _, mode in modes do
             local t, maps = cfg.stage[mode], {}
-            for map in t do table.insert(maps, map) end
+            for map in t do
+                table.insert(maps, map)
+            end
             table.sort(maps)
             for _, map in maps do
                 n += 1
                 local row = Instance.new("TextButton")
-                row.Size, row.BackgroundColor3, row.BorderSizePixel, row.Text, row.AutoButtonColor, row.LayoutOrder = UDim2.new(1, -6, 0, 26), S.MainColor, 0, "", false, n
+                row.Size, row.BackgroundColor3, row.BorderSizePixel, row.Text, row.AutoButtonColor, row.LayoutOrder =
+                    UDim2.new(1, -6, 0, 26), S.MainColor, 0, "", false, n
                 local rc = Instance.new("UICorner")
                 rc.CornerRadius, rc.Parent = UDim.new(0, 6), row
                 local text = Instance.new("TextLabel")
                 text.BackgroundTransparency, text.Position, text.Size = 1, UDim2.fromOffset(8, 0), UDim2.new(1, -36, 1, 0)
                 text.Text = ("%s: %s  >  %s%s"):format(mode, map, t[map], have[t[map]] and "" or " (file missing)")
-                text.TextColor3, text.TextSize, text.FontFace, text.TextXAlignment, text.TextTruncate = have[t[map]] and S.FontColor or Color3.fromRGB(240, 120, 130), 13, S.Font, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
+                text.TextColor3, text.TextSize, text.FontFace, text.TextXAlignment, text.TextTruncate =
+                    have[t[map]] and S.FontColor or Color3.fromRGB(240, 120, 130),
+                    13,
+                    S.Font,
+                    Enum.TextXAlignment.Left,
+                    Enum.TextTruncate.AtEnd
                 text.Parent = row
                 local x = Instance.new("TextButton")
-                x.AnchorPoint, x.Position, x.Size, x.Text, x.TextSize, x.FontFace = Vector2.new(1, 0.5), UDim2.new(1, -4, 0.5, 0), UDim2.fromOffset(22, 20), "x", 14, S.Font
+                x.AnchorPoint, x.Position, x.Size, x.Text, x.TextSize, x.FontFace =
+                    Vector2.new(1, 0.5), UDim2.new(1, -4, 0.5, 0), UDim2.fromOffset(22, 20), "x", 14, S.Font
                 x.BackgroundColor3, x.TextColor3, x.BorderSizePixel, x.AutoButtonColor = S.OutlineColor, S.FontColor, 0, false
                 local xc = Instance.new("UICorner")
                 xc.CornerRadius, xc.Parent = UDim.new(0, 5), x
                 x.Parent = row
-                row.MouseButton1Click:Connect(function() pickStage(mode, map) end)
+                row.MouseButton1Click:Connect(function()
+                    pickStage(mode, map)
+                end)
                 x.MouseButton1Click:Connect(function()
                     cfg.stage[mode][map] = nil
                     Core.save_config()
-                    if pick.mode == mode and pick.map == map then syncPick() end
+                    if pick.mode == mode and pick.map == map then
+                        syncPick()
+                    end
                     paintList()
                 end)
                 row.Parent = list
@@ -361,27 +596,42 @@ if Tabs then
         end
         if n == 0 then
             local none = Instance.new("TextLabel")
-            none.BackgroundTransparency, none.Size, none.Text, none.TextColor3, none.TextSize, none.FontFace = 1, UDim2.new(1, 0, 0, 26), "No stage macro assigned yet.", S.FontColor, 13, S.Font
+            none.BackgroundTransparency, none.Size, none.Text, none.TextColor3, none.TextSize, none.FontFace =
+                1, UDim2.new(1, 0, 0, 26), "No stage macro assigned yet.", S.FontColor, 13, S.Font
             none.TextTransparency, none.Parent = 0.4, list
         end
         count:SetText(("%d assigned. Click a row to edit it, x removes it."):format(n))
     end
     box:AddUIPassthrough("MacroStageList", { Instance = list, Height = 190 })
     paintList()
-    box:AddButton({ Text = "Clear Macros Of This Mode (double-click)", Risky = true, DoubleClick = true, Func = function()
-        for map in cfg.stage[pick.mode] do cfg.stage[pick.mode][map] = nil end
-        Core.save_config()
-        syncPick()
-        paintList()
-    end })
+    box:AddButton({
+        Text = "Clear Macros Of This Mode (double-click)",
+        Risky = true,
+        DoubleClick = true,
+        Func = function()
+            for map in cfg.stage[pick.mode] do
+                cfg.stage[pick.mode][map] = nil
+            end
+            Core.save_config()
+            syncPick()
+            paintList()
+        end,
+    })
 end
 
-if Hub.mode ~= "match" then return Macro end
+if Hub.mode ~= "match" then
+    return Macro
+end
 
 -- Wave clock: Nousigi times are seconds since the wave started. Loaded mid-wave, the clock starts at load.
 local waveVal = workspace:WaitForChild("_wave_num")
 local waveStart = os.clock()
-table.insert(Hub.connections, waveVal.Changed:Connect(function() waveStart = os.clock() end))
+table.insert(
+    Hub.connections,
+    waveVal.Changed:Connect(function()
+        waveStart = os.clock()
+    end)
+)
 
 local defs = Game.data("Units")
 local function hotbar()
@@ -391,7 +641,10 @@ local function hotbar()
     for _, uuid in col.equipped_units do
         local u = col.owned_units[uuid]
         local d = u and defs[u.unit_id]
-        if d then byName[d.name] = { uuid = uuid, id = u.unit_id, def = d } byName[u.unit_id] = byName[d.name] end
+        if d then
+            byName[d.name] = { uuid = uuid, id = u.unit_id, def = d }
+            byName[u.unit_id] = byName[d.name]
+        end
     end
     return byName
 end
@@ -403,14 +656,18 @@ local function unitAt(cf, tol, id)
         if s and s:FindFirstChild("player") and s.player.Value == LP and (not id or s.id.Value == id) then
             local p = u:GetPivot().Position
             local d = Vector2.new(p.X - cf.X, p.Z - cf.Z).Magnitude
-            if d <= (tol or TOLERANCE) and (not bestD or d < bestD) then best, bestD = u, d end
+            if d <= (tol or TOLERANCE) and (not bestD or d < bestD) then
+                best, bestD = u, d
+            end
         end
     end
     return best
 end
 
 local function describe(s)
-    if not s then return "done" end
+    if not s then
+        return "done"
+    end
     return ("#%d %s%s (w%d %.0fs)"):format(s.n, s.type, s.unit and (" " .. s.unit) or "", s.wave, s.time)
 end
 
@@ -419,7 +676,9 @@ local actions = {}
 local function waitMoney(cost, run)
     while run.live() do
         local money = LP._stats.resource.Value
-        if money >= cost then return true end
+        if money >= cost then
+            return true
+        end
         status("wait", ("money %d / %d"):format(money, cost))
         task.wait(0.25)
     end
@@ -427,26 +686,42 @@ end
 -- The unit a step acts on: the model its UnitKey's spawn step placed, else ours nearest Pos (same id if known).
 local function target(s, run)
     local u = s.key and run.keys[s.key]
-    if u and u.Parent == workspace._UNITS then return u end
+    if u and u.Parent == workspace._UNITS then
+        return u
+    end
     return s.cf and unitAt(s.cf, nil, s.id)
 end
 function actions.spawn_unit(s, run)
     local h = run.hotbar[s.id or ""] or run.hotbar[s.unit or ""]
-    if not h then return "skip", "unit not on hotbar" end
-    if not s.cf then return "skip", "no Pos" end
+    if not h then
+        return "skip", "unit not on hotbar"
+    end
+    if not s.cf then
+        return "skip", "no Pos"
+    end
     -- Already standing there (hub reloaded or started mid-match): take it over instead of placing again.
     local here = unitAt(s.cf, 1.5, h.id)
     if here and not table.find(run.taken, here) then
         table.insert(run.taken, here)
-        if s.key then run.keys[s.key] = here end
+        if s.key then
+            run.keys[s.key] = here
+        end
         return "ok"
     end
-    if not waitMoney(h.def.cost * Game.spawnScale(), run) then return "fail" end
-    if Game.invoke("spawn_unit", h.uuid, s.cf) ~= true then return "fail" end
+    if not waitMoney(h.def.cost * Game.spawnScale(), run) then
+        return "fail"
+    end
+    if Game.invoke("spawn_unit", h.uuid, s.cf) ~= true then
+        return "fail"
+    end
     if s.key then
         for _ = 1, 10 do
             local u = unitAt(s.cf, 0.5, h.id)
-            if u then run.keys[s.key] = u table.insert(run.taken, u) break end
+            if u then
+                run.keys[s.key] = u
+                table.insert(run.taken, u)
+                break
+            end
             task.wait(0.1)
         end
     end
@@ -454,33 +729,53 @@ function actions.spawn_unit(s, run)
 end
 function actions.upgrade_unit_ingame(s, run)
     local u = target(s, run)
-    if not u then return "fail", "no unit at Pos" end
+    if not u then
+        return "fail", "no unit at Pos"
+    end
     local st = u._stats
-    if s.upgrade and st.upgrade.Value >= s.upgrade then return "ok" end -- already at the recorded level
-    if st.upgrade.Value >= st.max_upgrade.Value then return "skip", "already max" end
+    if s.upgrade and st.upgrade.Value >= s.upgrade then
+        return "ok"
+    end -- already at the recorded level
+    if st.upgrade.Value >= st.max_upgrade.Value then
+        return "skip", "already max"
+    end
     local up = defs[st.id.Value] and defs[st.id.Value].upgrade
     local nextUp = up and up[st.upgrade.Value + 1]
-    if nextUp and not waitMoney(nextUp.cost * Game.upgradeScale(u), run) then return "fail" end
+    if nextUp and not waitMoney(nextUp.cost * Game.upgradeScale(u), run) then
+        return "fail"
+    end
     return Game.invoke("upgrade_unit_ingame", u) == true and "ok" or "fail"
 end
 function actions.sell_unit(s, run)
     local u = target(s, run)
-    if not u then return "fail", "no unit at Pos" end
+    if not u then
+        return "fail", "no unit at Pos"
+    end
     local d = defs[u._stats.id.Value]
-    if d and d.unsellable then return "skip", "unsellable" end
+    if d and d.unsellable then
+        return "skip", "unsellable"
+    end
     return Game.invoke("sell_unit_ingame", u) == true and "ok" or "fail"
 end
 function actions.set_target(s, run)
     local u = target(s, run)
-    if not u then return "fail", "no unit at Pos" end
-    if not s.priority then return "skip", "no Priority" end
+    if not u then
+        return "fail", "no unit at Pos"
+    end
+    if not s.priority then
+        return "skip", "no Priority"
+    end
     Game.invoke("change_priority", u, s.priority)
     return u._stats.priority.Value == s.priority and "ok" or "fail"
 end
 function actions.use_ability(s, run)
     local u = target(s, run)
-    if not u then return "fail", "no unit at Pos" end
-    if Hub.Abilities and Hub.Abilities.handles(u) then return "ok" end -- Smart Auto Ability casts this unit
+    if not u then
+        return "fail", "no unit at Pos"
+    end
+    if Hub.Abilities and Hub.Abilities.handles(u) then
+        return "ok"
+    end -- Smart Auto Ability casts this unit
     -- Like money, a cooldown is a wait, not a failure. last_active_cast is on the tick() clock (verified).
     local st = u._stats
     local last, cd = st:FindFirstChild("last_active_cast"), st:FindFirstChild("active_attack_cooldown")
@@ -493,8 +788,12 @@ end
 -- Our extension: the auto loop in Macro.start casts for units whose toggle is on (setting the attribute does not).
 function actions.toggle_auto_ability(s, run)
     local u = target(s, run)
-    if not u then return "fail", "no unit at Pos" end
-    if Hub.Abilities and Hub.Abilities.handles(u) then return "ok" end -- Smart Auto Ability casts this unit
+    if not u then
+        return "fail", "no unit at Pos"
+    end
+    if Hub.Abilities and Hub.Abilities.handles(u) then
+        return "ok"
+    end -- Smart Auto Ability casts this unit
     run.auto[u] = s.value == true or nil
     return "ok"
 end
@@ -504,32 +803,48 @@ function actions.vote_wave_skip()
 end
 
 local runId = 0
-function Macro.stop() runId += 1 status("wait", "stopped") end
+function Macro.stop()
+    runId += 1
+    status("wait", "stopped")
+end
 
 -- Switch to Auto Play after X losses (CartiHub parity, 2026-12-03): a stage's macro that lost X matches in a row steps aside and Auto Play places the
 -- units instead (only when Enable Auto Play is on). The streak counts the macro's own matches (a win resets it); Auto Play matches leave it alone, so the
 -- stage stays on Auto Play until the streak is reset (Macro tab button) or the setting is changed.
-local function streakKey() local m, p = stageOf(level) return tostring(m) .. "|" .. tostring(p) end
+local function streakKey()
+    local m, p = stageOf(level)
+    return tostring(m) .. "|" .. tostring(p)
+end
 function Macro.held()
-    if not (level and (cfg.after_losses or 0) > 0) then return false end
+    if not (level and (cfg.after_losses or 0) > 0) then
+        return false
+    end
     local ap = Core.config.autoplay
     return (ap and ap.enable) and (cfg.streak[streakKey()] or 0) >= cfg.after_losses or false
 end
 local macroRan = false
-table.insert(Hub.connections, { Disconnect = Core.on("run_finished", function(rec)
-    if not macroRan then return end
-    macroRan = false
-    local k = streakKey()
-    if Game.endless(rec) then return end -- Infinite always ends as a loss and shares the Story macro
-    cfg.streak[k] = rec.victory and 0 or (cfg.streak[k] or 0) + 1
-    Core.save_config()
-    Core.log("macro streak", k, cfg.streak[k], "losses in a row")
-end) })
+table.insert(Hub.connections, {
+    Disconnect = Core.on("run_finished", function(rec)
+        if not macroRan then
+            return
+        end
+        macroRan = false
+        local k = streakKey()
+        if Game.endless(rec) then
+            return
+        end -- Infinite always ends as a loss and shares the Story macro
+        cfg.streak[k] = rec.victory and 0 or (cfg.streak[k] or 0) + 1
+        Core.save_config()
+        Core.log("macro streak", k, cfg.streak[k], "losses in a row")
+    end),
+})
 
 -- A macro counts only when it reads and has a step: a new, empty one owned every stage and nothing was placed.
 local checked = {} -- name -> { at = os.clock(), ok }: Auto Play asks several times a second
 local function exists(name)
-    if not (name and isfile(("%s/%s.json"):format(Core.paths.macro, name))) then return nil end
+    if not (name and isfile(("%s/%s.json"):format(Core.paths.macro, name))) then
+        return nil
+    end
     local c = checked[name]
     if not c or os.clock() - c.at > 5 then
         local ok, steps = pcall(Macro.load, name)
@@ -542,8 +857,14 @@ end
 function Macro.resolve(ld)
     local mode, map = stageOf(ld)
     local own = exists(mode and cfg.stage[mode] and cfg.stage[mode][map])
-    if own then return own end
-    for _, m in { "Summer", "Stadium", "Takedown" } do if Hub[m] and Hub[m].piloting and Hub[m].piloting() then return nil end end
+    if own then
+        return own
+    end
+    for _, m in { "Summer", "Stadium", "Takedown" } do
+        if Hub[m] and Hub[m].piloting and Hub[m].piloting() then
+            return nil
+        end
+    end
     return exists(cfg.file)
 end
 function Macro.start()
@@ -551,7 +872,10 @@ function Macro.start()
     local mode, map = stageOf(level)
     table.clear(checked) -- the file may have been changed a moment ago
     local name = Macro.resolve(level)
-    if not name then status("wait", ("no macro for %s, %s"):format(tostring(mode), tostring(map))) return end
+    if not name then
+        status("wait", ("no macro for %s, %s"):format(tostring(mode), tostring(map)))
+        return
+    end
     if Macro.held() then
         status("wait", ("%d losses in a row: Auto Play"):format(cfg.streak[streakKey()]))
         Core.log("macro held:", streakKey(), cfg.streak[streakKey()], "losses, Auto Play takes over")
@@ -560,19 +884,37 @@ function Macro.start()
     macroRan = true
     runId += 1
     local myId = runId
-    local run = { keys = {}, dead = {}, auto = {}, taken = {}, live = function() return alive() and cfg.play and runId == myId end }
+    local run = {
+        keys = {},
+        dead = {},
+        auto = {},
+        taken = {},
+        live = function()
+            return alive() and cfg.play and runId == myId
+        end,
+    }
     task.spawn(function()
         local ok, steps = pcall(Macro.load, name)
-        if not ok then Core.log("ERROR macro load", name, steps) status("wait", "cannot read " .. name) return end
+        if not ok then
+            Core.log("ERROR macro load", name, steps)
+            status("wait", "cannot read " .. name)
+            return
+        end
         -- The GUIService session appears a few seconds after the match loads.
         local hok, hb
         for _ = 1, 30 do
             hok, hb = pcall(hotbar)
-            if hok or not run.live() then break end
+            if hok or not run.live() then
+                break
+            end
             status("wait", "hotbar")
             task.wait(1)
         end
-        if not hok then Core.log("ERROR macro hotbar", hb) status("wait", "hotbar unreadable") return end
+        if not hok then
+            Core.log("ERROR macro hotbar", hb)
+            status("wait", "hotbar unreadable")
+            return
+        end
         run.hotbar = hb
         Core.log("macro start", name, #steps, "steps", mode, map)
         task.spawn(function()
@@ -580,8 +922,11 @@ function Macro.start()
                 for u in run.auto do
                     local st = u.Parent == workspace._UNITS and u._stats
                     local last, cd = st and st:FindFirstChild("last_active_cast"), st and st:FindFirstChild("active_attack_cooldown")
-                    if not st then run.auto[u] = nil
-                    elseif last and cd and tick() >= last.Value + cd.Value then pcall(Game.invoke, "use_active_attack", u) end
+                    if not st then
+                        run.auto[u] = nil
+                    elseif last and cd and tick() >= last.Value + cd.Value then
+                        pcall(Game.invoke, "use_active_attack", u)
+                    end
                 end
                 task.wait(0.5)
             end
@@ -590,9 +935,15 @@ function Macro.start()
         if cfg.first_delay > 0 then
             local data = workspace:FindFirstChild("_DATA")
             local started = data and data:FindFirstChild("GameStarted")
-            while run.live() and started and not started.Value do status("wait", "match start") task.wait(0.5) end
+            while run.live() and started and not started.Value do
+                status("wait", "match start")
+                task.wait(0.5)
+            end
             local t0 = os.clock()
-            while run.live() and os.clock() - t0 < cfg.first_delay do status("wait", ("first placement in %.0fs"):format(cfg.first_delay - (os.clock() - t0))) task.wait(0.25) end
+            while run.live() and os.clock() - t0 < cfg.first_delay do
+                status("wait", ("first placement in %.0fs"):format(cfg.first_delay - (os.clock() - t0)))
+                task.wait(0.25)
+            end
         end
         local i = 1
         while run.live() and i <= #steps do
@@ -606,35 +957,58 @@ function Macro.start()
                 continue
             end
             if wave < s.wave or (timed and wave == s.wave and os.clock() - waveStart < s.time) then
-                status("wait", timed and ("wave %d %.0fs -> %d %.0fs"):format(wave, os.clock() - waveStart, s.wave, s.time)
-                    or ("wave %d -> %d"):format(wave, s.wave))
+                status(
+                    "wait",
+                    timed and ("wave %d %.0fs -> %d %.0fs"):format(wave, os.clock() - waveStart, s.wave, s.time)
+                        or ("wave %d -> %d"):format(wave, s.wave)
+                )
                 task.wait(0.2)
                 continue
             end
             local fn = actions[s.type]
             local res, why, tries = nil, nil, 0
-            if not fn then res, why = "skip", "unknown type" end
-            if s.type ~= "spawn_unit" and s.key and run.dead[s.key] then res, why = "skip", "its spawn step was skipped" end
+            if not fn then
+                res, why = "skip", "unknown type"
+            end
+            if s.type ~= "spawn_unit" and s.key and run.dead[s.key] then
+                res, why = "skip", "its spawn step was skipped"
+            end
             while not res and run.live() do
                 local pok, r, w = pcall(fn, s, run)
-                if not pok then r, w = "fail", r end
-                if r ~= "fail" then res, why = r, w break end
+                if not pok then
+                    r, w = "fail", r
+                end
+                if r ~= "fail" then
+                    res, why = r, w
+                    break
+                end
                 tries += 1
                 local limit = cfg.retries == 0 and math.huge or cfg.retries
-                if tries >= limit then res, why = "skip", ("failed %d times%s"):format(tries, w and (": " .. tostring(w)) or "") break end
+                if tries >= limit then
+                    res, why = "skip", ("failed %d times%s"):format(tries, w and (": " .. tostring(w)) or "")
+                    break
+                end
                 status("wait", ("retry %d%s"):format(tries, w and (" (" .. tostring(w) .. ")") or ""))
                 task.wait(1)
             end
-            if not res then break end
+            if not res then
+                break
+            end
             if res == "skip" then
                 Core.log("macro skip", describe(s), why)
-                if s.type == "spawn_unit" and s.key then run.dead[s.key] = true end
+                if s.type == "spawn_unit" and s.key then
+                    run.dead[s.key] = true
+                end
             end
             status("last", describe(s) .. (res == "skip" and " SKIPPED" or ""))
             i += 1
             task.wait(0.2) -- Nousigi's minimum gap between steps
         end
-        if run.live() then status("next", "done") status("wait", "-") Core.log("macro finished", name) end
+        if run.live() then
+            status("next", "done")
+            status("wait", "-")
+            Core.log("macro finished", name)
+        end
     end)
 end
 
@@ -643,52 +1017,69 @@ end
 local recording -- { name, steps, keys = {[model] = "p<n>"}, n, t0, hotbar, conns }
 local function save()
     local out = {}
-    for i, s in recording.steps do out[tostring(i)] = s end
+    for i, s in recording.steps do
+        out[tostring(i)] = s
+    end
     writefile(("%s/%s.json"):format(Core.paths.macro, recording.name), HttpService:JSONEncode(out))
     checked[recording.name] = nil
-    if Macro.saved then Macro.saved(recording.name) end -- src/studio.lua: its step count is stale
+    if Macro.saved then
+        Macro.saved(recording.name)
+    end -- src/studio.lua: its step count is stale
 end
 -- `at` is the moment of the click (taken before the handler waits for confirmation).
 local function now()
     return { time = ("%d %s"):format(waveVal.Value, tostring(os.clock() - waveStart)), elapsed = os.clock() - recording.t0 }
 end
 local function addStep(s, at)
-    if not recording then return end
+    if not recording then
+        return
+    end
     at = at or now()
     s.Time, s.Elapsed, s.Clock = at.time, at.elapsed, "Wave"
     table.insert(recording.steps, s)
     pcall(save)
     status("last", ("rec #%d %s%s"):format(#recording.steps, s.Type, s.Unit and (" " .. s.Unit) or ""))
 end
-local function mine(u) return typeof(u) == "Instance" and u:FindFirstChild("_stats") and u._stats:FindFirstChild("player") and u._stats.player.Value == LP end
+local function mine(u)
+    return typeof(u) == "Instance" and u:FindFirstChild("_stats") and u._stats:FindFirstChild("player") and u._stats.player.Value == LP
+end
 
 -- Nousigi step for a placed unit. UnitKey = p1, p2 ... in the order units are first seen by this recording.
 local unitStep
 local function keyOf(u)
     local k = recording.keys[u]
-    if k then return k end
+    if k then
+        return k
+    end
     recording.n += 1
     k = "p" .. recording.n
     recording.keys[u] = k
     -- In-game auto ability: one toggle step instead of every automatic cast (attribute set by the game's panel).
-    table.insert(recording.conns, u:GetAttributeChangedSignal("_auto_active"):Connect(function()
-        if recording and u.Parent == workspace._UNITS then
-            addStep(unitStep(u, "toggle_auto_ability", { Value = u:GetAttribute("_auto_active") == true }))
-        end
-    end))
+    table.insert(
+        recording.conns,
+        u:GetAttributeChangedSignal("_auto_active"):Connect(function()
+            if recording and u.Parent == workspace._UNITS then
+                addStep(unitStep(u, "toggle_auto_ability", { Value = u:GetAttribute("_auto_active") == true }))
+            end
+        end)
+    )
     return k
 end
 function unitStep(u, type, extra)
     local id = u._stats.id.Value
     local s = { Type = type, Unit = defs[id] and defs[id].name or id, UnitId = id, UnitKey = keyOf(u), Pos = tostring(u:GetPivot()) }
-    for k, v in extra or {} do s[k] = v end
+    for k, v in extra or {} do
+        s[k] = v
+    end
     return s
 end
 
 -- Each handler gets the call args and confirms the action took effect before recording it.
 local recorders = {}
 function recorders.spawn_unit(at, uuid, cf)
-    if typeof(cf) ~= "CFrame" then return end
+    if typeof(cf) ~= "CFrame" then
+        return
+    end
     for _ = 1, 20 do
         task.wait(0.1)
         local u = unitAt(cf, 0.5)
@@ -699,7 +1090,9 @@ function recorders.spawn_unit(at, uuid, cf)
     end
 end
 function recorders.upgrade_unit_ingame(at, u)
-    if not mine(u) then return end
+    if not mine(u) then
+        return
+    end
     local before = u._stats.upgrade.Value
     for _ = 1, 20 do
         task.wait(0.1)
@@ -708,26 +1101,38 @@ function recorders.upgrade_unit_ingame(at, u)
         local from = math.max(recording.levels[u] or before, before)
         if lvl > from then
             recording.levels[u] = lvl
-            for l = from + 1, lvl do addStep(unitStep(u, "upgrade_unit_ingame", { Upgrade = l }), at) end
+            for l = from + 1, lvl do
+                addStep(unitStep(u, "upgrade_unit_ingame", { Upgrade = l }), at)
+            end
             return
         end
     end
 end
 function recorders.sell_unit_ingame(at, u)
-    if not mine(u) then return end
+    if not mine(u) then
+        return
+    end
     local step = unitStep(u, "sell_unit_ingame")
     for _ = 1, 20 do
         task.wait(0.1)
-        if u.Parent ~= workspace._UNITS then return addStep(step, at) end
+        if u.Parent ~= workspace._UNITS then
+            return addStep(step, at)
+        end
     end
 end
 function recorders.change_priority(at, u, priority)
-    if not mine(u) then return end
+    if not mine(u) then
+        return
+    end
     task.wait(0.5)
-    if u._stats.priority.Value == priority then addStep(unitStep(u, "change_priority", { Prio = priority }), at) end
+    if u._stats.priority.Value == priority then
+        addStep(unitStep(u, "change_priority", { Prio = priority }), at)
+    end
 end
 function recorders.use_active_attack(at, u)
-    if not mine(u) or u:GetAttribute("_auto_active") then return end -- automatic casts come from the toggle step
+    if not mine(u) or u:GetAttribute("_auto_active") then
+        return
+    end -- automatic casts come from the toggle step
     local st = u._stats
     local last = st:FindFirstChild("last_active_cast")
     local before = last and last.Value
@@ -740,42 +1145,58 @@ function recorders.use_active_attack(at, u)
         end
     end
 end
-function recorders.vote_wave_skip(at) addStep({ Type = "vote_wave_skip" }, at) end
+function recorders.vote_wave_skip(at)
+    addStep({ Type = "vote_wave_skip" }, at)
+end
 
 local c2s = game:GetService("ReplicatedStorage"):WaitForChild("endpoints"):WaitForChild("client_to_server")
 local watched = {}
-for name in recorders do watched[c2s:WaitForChild(name, 10) or name] = name end
+for name in recorders do
+    watched[c2s:WaitForChild(name, 10) or name] = name
+end
 
 -- The current hub's handler; the hook below calls it and outlives reloads.
 env.ZenoRecordHandler = function(self, ...)
-    if not (recording and alive() and watched[self]) then return end
+    if not (recording and alive() and watched[self]) then
+        return
+    end
     local fn, args, at = recorders[watched[self]], table.pack(...), now()
     task.spawn(function()
         -- The hook runs on the game's thread (identity 2), which cannot touch some instances; raise it.
         setthreadidentity(8)
         local ok, err = pcall(fn, at, table.unpack(args, 1, args.n))
-        if not ok then Core.log("ERROR macro record", watched[self], err) end
+        if not ok then
+            Core.log("ERROR macro record", watched[self], err)
+        end
     end)
 end
 -- Installed once per server, on the first Record. Installed at match load (before the game's client
 -- starts) a plain Lua hook broke the game's own InvokeServer returns, so it is a cclosure and lazy.
 local function installHook()
-    if env.ZenoRecordHook then return end
+    if env.ZenoRecordHook then
+        return
+    end
     env.ZenoRecordHook = true
     local old
-    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        if not checkcaller() and getnamecallmethod() == "InvokeServer" and env.ZenoRecordHandler then
-            pcall(env.ZenoRecordHandler, self, ...)
-        end
-        return old(self, ...)
-    end))
+    old = hookmetamethod(
+        game,
+        "__namecall",
+        newcclosure(function(self, ...)
+            if not checkcaller() and getnamecallmethod() == "InvokeServer" and env.ZenoRecordHandler then
+                pcall(env.ZenoRecordHandler, self, ...)
+            end
+            return old(self, ...)
+        end)
+    )
 end
 
 function Macro.record(on)
     if not on then
         if recording then
             pcall(save)
-            for _, c in recording.conns do c:Disconnect() end
+            for _, c in recording.conns do
+                c:Disconnect()
+            end
             Core.log("macro recorded", recording.name, #recording.steps, "steps")
             status("wait", ("recorded %d steps into %s"):format(#recording.steps, recording.name))
             recording = nil
@@ -784,42 +1205,86 @@ function Macro.record(on)
     end
     local name = options.file and options.file.Value
     local lib = Hub.UI.Library
-    if not name then lib:Notify("Pick or create a macro first") options.record:SetValue(false) return end
+    if not name then
+        lib:Notify("Pick or create a macro first")
+        options.record:SetValue(false)
+        return
+    end
     -- Overwrite warning: a non-empty file needs a second toggle within 10 s.
     local ok, steps = pcall(Macro.load, name)
     if ok and #steps > 0 and Macro.confirm ~= name then
         Macro.confirm = name
-        task.delay(10, function() if Macro.confirm == name then Macro.confirm = nil end end)
+        task.delay(10, function()
+            if Macro.confirm == name then
+                Macro.confirm = nil
+            end
+        end)
         lib:Notify(("%s has %d steps. Toggle Record again within 10 s to overwrite."):format(name, #steps), 8)
         options.record:SetValue(false)
         return
     end
     Macro.confirm = nil
     local hok, hb = pcall(hotbar)
-    if not hok then lib:Notify("Cannot read the hotbar") options.record:SetValue(false) return end
+    if not hok then
+        lib:Notify("Cannot read the hotbar")
+        options.record:SetValue(false)
+        return
+    end
     installHook()
     recording = { name = name, steps = {}, keys = {}, levels = {}, n = 0, t0 = os.clock(), hotbar = hb, conns = {} }
     pcall(save)
     local placed = 0
-    for _, u in workspace._UNITS:GetChildren() do if mine(u) then placed += 1 end end
-    if placed > 0 then lib:Notify(("%d units were placed before recording: their steps replay by position only."):format(placed), 8) end
+    for _, u in workspace._UNITS:GetChildren() do
+        if mine(u) then
+            placed += 1
+        end
+    end
+    if placed > 0 then
+        lib:Notify(("%d units were placed before recording: their steps replay by position only."):format(placed), 8)
+    end
     Core.log("macro record start", name, levelId)
     status("wait", "recording into " .. name)
 end
 
 -- Stop at match end; start once the hub is loaded in a match with a macro set for this map.
-table.insert(Hub.connections, game:GetService("ReplicatedStorage"):WaitForChild("endpoints")
-    :WaitForChild("server_to_client"):WaitForChild("game_finished").OnClientEvent:Connect(function()
-        Macro.stop()
-        if recording then Macro.record(false) if options.record then options.record:SetValue(false) end end
-    end))
-table.insert(Hub.connections, { Disconnect = function() Macro.record(false) end }) -- a reloaded hub must not write its old steps over a new recording
+table.insert(
+    Hub.connections,
+    game:GetService("ReplicatedStorage")
+        :WaitForChild("endpoints")
+        :WaitForChild("server_to_client")
+        :WaitForChild("game_finished").OnClientEvent
+        :Connect(function()
+            Macro.stop()
+            if recording then
+                Macro.record(false)
+                if options.record then
+                    options.record:SetValue(false)
+                end
+            end
+        end)
+)
+table.insert(Hub.connections, {
+    Disconnect = function()
+        Macro.record(false)
+    end,
+}) -- a reloaded hub must not write its old steps over a new recording
 -- Which macro plays depends on the hub's own farms, and those modules load after this one.
 task.spawn(function()
-    while alive() and not Hub.booted do task.wait(0.1) end
-    if alive() and cfg.play and runId == 0 then Macro.start() end -- runId: started or stopped in the meantime
+    while alive() and not Hub.booted do
+        task.wait(0.1)
+    end
+    if alive() and cfg.play and runId == 0 then
+        Macro.start()
+    end -- runId: started or stopped in the meantime
 end)
 -- Seamless replay (Summer 2026) restarts the match in place: play the macro again.
-table.insert(Hub.connections, { Disconnect = Core.on("match_restarted", function() if cfg.play then Macro.start() end end) })
+table.insert(
+    Hub.connections,
+    { Disconnect = Core.on("match_restarted", function()
+        if cfg.play then
+            Macro.start()
+        end
+    end) }
+)
 
 return Macro

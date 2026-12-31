@@ -178,7 +178,7 @@ case("the stats line is written when only the Stadium tab runs Auto Play, one fi
         table = { insert = noop }, HttpService = { JSONEncode = function(_, v) return serde.encode("json", v) end }, stageKey = noop, mapKey = noop, workspace = { _wave_num = val(15) },
         Core = { paths = { data = "Data" } }, os = { date = function(f) return f == "%Y-%m" and "2026-12" or "-" end, clock = function() return 60 end }, math = math, pcall = pcall,
         isfile = function(p) return files[p] ~= nil end, writefile = function(p, s) files[p] = s end, appendfile = function(p, s) files[p] ..= s end }
-    run(cut(AP, "-- One stats line per match", "if cfg.enable then AutoPlay.start() end"), G)
+    run(cut(AP, "-- One stats line per match", "if cfg.enable then\n    AutoPlay.start()"), G)
     fire({ victory = true }) assert(next(files) == nil, "nothing placed: no line")
     G.counts.placed = 9 fire({ victory = true })
     local line = serde.decode("json", (files["Data/autoplay_runs_2026-12.log"]:gsub("\n", "")))
