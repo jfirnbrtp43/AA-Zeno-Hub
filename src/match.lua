@@ -297,6 +297,19 @@ local function build_chain(victory)
         end
         return { { "set_game_finished_vote", "replay" }, { "teleport_back_to_lobby" } }
     end
+    -- Use Matchmaking on for this stage's joiner: new players through Find Match, or the lobby queue; never a replay with the same ones.
+    if Hub.Joiner and Hub.Joiner.find_match then
+        local ok, how = pcall(Hub.Joiner.find_match, victory)
+        if not ok then
+            Core.log("ERROR find match check:", how)
+        elseif how then
+            local chain = { { "teleport_back_to_lobby" } }
+            if how == "queue" then
+                table.insert(chain, 1, { "request_matchmaking" })
+            end
+            return chain
+        end
+    end
     -- Summer Hunt: the hour changed, so the next weather may need another team (src/summer.lua).
     if Hub.Summer and Hub.Summer.want_lobby() then
         return { { "teleport_back_to_lobby" } }
@@ -422,6 +435,14 @@ table.insert(
                 end
                 Core.log("finish", a[1], a[2] or "", "run", cfg.runs)
                 local was = gf and gf.Value
+                if a[1] == "request_matchmaking" then
+                    local ok, res = pcall(Hub.Joiner.queue_again)
+                    if ok and res then
+                        return
+                    end
+                    Core.log(ok and "finish: no match found, back to the lobby" or "ERROR find match", ok and "" or res)
+                    continue
+                end
                 call(table.unpack(a))
                 for _ = 1, 15 do
                     task.wait(1)

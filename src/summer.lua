@@ -1156,11 +1156,15 @@ local function inHunt()
     end)
     return ok and id == "summer2_event"
 end
+-- Find Match on the results screen (Joiner.find_match): the same Hunt again while its weather, so its team, still holds.
+function Summer.rematch()
+    return cfg.enable and not LOBBY and inHunt() and math.floor(workspace:GetServerTimeNow() / 3600) == hourAtLoad
+end
 function Summer.want_lobby()
     if not (cfg.enable and not LOBBY and inHunt()) then
         return false
     end
-    -- Use Matchmaking (user, 2026-11-03): every run ends in the lobby, never a replay with the same strangers (runs 90, 93, 95 replayed in place).
+    -- Use Matchmaking (user, 2026-11-03): never a replay with the same strangers (runs 90, 93, 95 replayed in place). Find Match was asked before this.
     if cfg.matchmaking then
         return true
     end

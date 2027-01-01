@@ -383,6 +383,75 @@ case("matchmaking: a failed popup does not block the next one", function()
     assert(ui.HAS_MATCHMAKING_PROMPT == false and sent[1][1] == "leave_matchmaking")
 end)
 
+-- Find Match on the results screen (user, 2027-01-01) ----------------------------------------------------
+local function ended(joiner, id, more)
+    Levels.raid1._MATCHMAKING, Levels.raid1._raid_daily_tries = { max_players = 4 }, nil
+    Levels.art1._MATCHMAKING = { max_players = 6 }
+    for _, m in joiner do if type(m) == "table" and m.enable then m.world = "City" m.level = "Level 1" end end
+    local g = hub({ mode = "match", config = { joiner = joiner, auto = more and more.auto }, invoke = more and more.invoke })
+    local L = g.Hub.Game.loader()
+    L.LevelData = { id = id, _gamemode = "x" }
+    local rui = { _can_ingame_matchmake = function() return not (more and more.refused) end, _party_owner_deciding = function() return more and more.member and {} or nil end }
+    L.load_client_service = function() return { session = { profile_data = more and more.profile or {} }, results_ui = rui } end
+    if more and more.noProfile then g.Hub.Game.profile = function() return nil end end
+    return g, rui
+end
+local RAID = function() return { enable = true, mm = true } end
+case("find match: a stage its joiner still wants is queued again", function()
+    local g = ended({ raid = RAID() }, "raid1")
+    assert(g.Hub.Joiner.find_match(true) == "queue" and g.Hub.Joiner.find_match(false) == "queue")
+    assert(ended({ artifact = { enable = true, mm = true } }, "art1").Hub.Joiner.find_match(true) == "queue")
+end)
+case("find match: matchmaking off, joiner off, paused or another stage leave the old choices", function()
+    assert(ended({ raid = { enable = true, mm = false } }, "raid1").Hub.Joiner.find_match(true) == nil)
+    assert(ended({ raid = { enable = false, mm = true } }, "raid1").Hub.Joiner.find_match(true) == nil)
+    assert(ended({ raid = RAID(), paused = true }, "raid1").Hub.Joiner.find_match(true) == nil)
+    assert(ended({ raid = RAID() }, "art1").Hub.Joiner.find_match(true) == nil)
+end)
+case("find match: the lobby when a higher mode may be ready, or the game offers no button", function()
+    local order = { "Daily Challenge", "Raid" }
+    assert(ended({ raid = RAID(), daily = { enable = true, done = 11 }, order = order }, "raid1").Hub.Joiner.find_match(true) == "lobby")
+    assert(ended({ raid = RAID(), daily = { enable = true, done = 77, rest = 100001 }, order = order }, "raid1").Hub.Joiner.find_match(true) == "queue", "the daily is done")
+    assert(ended({ raid = RAID(), daily = { enable = true, done = 11 }, order = { "Raid", "Daily Challenge" } }, "raid1").Hub.Joiner.find_match(true) == "queue", "a lower mode waits")
+    assert(ended({ raid = RAID(), takedown = { enable = true }, order = { "Takedown Farm", "Raid" } }, "raid1").Hub.Joiner.find_match(true) == "lobby")
+    assert(ended({ raid = RAID() }, "raid1", { refused = true }).Hub.Joiner.find_match(true) == "lobby")
+    assert(ended({ raid = RAID() }, "raid1", { member = true }).Hub.Joiner.find_match(true) == "lobby")
+end)
+case("find match: the lobby remembers until when the daily and the challenge are done", function()
+    local g = hub({ config = { joiner = { daily = { enable = true, done = 77 }, challenge = { enable = true, done = 5 } } } })
+    g.pass()
+    assert(g.config.joiner.daily.rest == 100800 and g.config.joiner.challenge.rest == 100800, tostring(g.config.joiner.daily.rest))
+    g = hub({ config = { joiner = { daily = { enable = true, done = 11 } } } })
+    g.pass(function(n) return n == 90 end)
+    assert(g.config.joiner.daily.rest == nil, "a daily that is still open is not at rest")
+end)
+case("find match: a raid without tries left is not queued, this win included", function()
+    local g = ended({ raid = RAID() }, "raid1", { noProfile = true, profile = { raid_tries = { levels = { raid1 = 2 } } } })
+    Levels.raid1._raid_daily_tries = 3
+    assert(g.Hub.Joiner.find_match(true) == nil and g.Hub.Joiner.find_match(false) == "queue")
+    Levels.raid1._raid_daily_tries = nil
+end)
+case("find match: a lost daily only with Auto Replay on", function()
+    local j = { daily = { enable = true, mm = true, done = 77 } }
+    assert(ended(j, "__DAILY_CHALLENGE").Hub.Joiner.find_match(false) == nil)
+    assert(ended(j, "__DAILY_CHALLENGE", { auto = { replay = true } }).Hub.Joiner.find_match(false) == "queue")
+    assert(ended(j, "__DAILY_CHALLENGE", { auto = { replay = true } }).Hub.Joiner.find_match(true) == nil)
+end)
+case("find match: waits for the queue, leaves it when nobody comes, gives up at once when it never starts", function()
+    for _, o in { { starts = true, least = 110, most = 131 }, { starts = false, least = 9, most = 15 } } do
+        local g, rui
+        g, rui = ended({ raid = RAID() }, "raid1", { invoke = function(n) if n == "request_matchmaking" then rui._in_matchmaking = o.starts end end })
+        local co, waited, res = coroutine.create(g.Hub.Joiner.queue_again), 0, nil
+        while coroutine.status(co) ~= "dead" do
+            local ok, n = coroutine.resume(co)
+            assert(ok, n)
+            if coroutine.status(co) == "dead" then res = n else waited += n end
+        end
+        assert(res == false and waited >= o.least and waited <= o.most, tostring(waited))
+        assert(g.count("request_matchmaking") == 1 and g.count("leave_matchmaking") == 1 and g.config.joiner.mmAt == nil)
+    end
+end)
+
 local failed = 0
 table.sort(cases, function(a, b) return a[1] < b[1] end)
 for _, c in cases do

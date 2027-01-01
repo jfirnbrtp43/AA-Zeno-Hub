@@ -251,6 +251,15 @@ local function ask(key, fn)
     return v
 end
 
+-- A match cannot read the daily or the challenge (both answer nil there, seen live 2027-01-01), so the lobby's "nothing to play" is kept until the next
+-- half hour (challenge) or hour (daily: its reset time is not known, so the lobby looks once an hour).
+local function rest(mode, seconds)
+    local t = (math.floor(workspace:GetServerTimeNow() / seconds) + 1) * seconds
+    if Hub.mode == "lobby" and cfg[mode].rest ~= t then
+        cfg[mode].rest = t
+        Core.save_config()
+    end
+end
 -- Each returns { pad folder, level id (nil = pad preset by the server), difficulty, tag, mm = matchmaking id } or nil + reason.
 local modes = {}
 function modes.challenge()
@@ -262,6 +271,7 @@ function modes.challenge()
     end
     -- shortcut: a challenge is tried once per uuid (win or loss); a retry option can come later.
     if cfg.challenge.done == c.current_uuid then
+        rest("challenge", 1800)
         return nil, "done"
     end
     local items, want = rewardItems(c), cfg.challenge.rewards
@@ -273,6 +283,7 @@ function modes.challenge()
             end
         end
         if not hit then
+            rest("challenge", 1800)
             return nil, "reward not wanted"
         end
     end
@@ -287,6 +298,7 @@ function modes.daily()
         return nil, "no daily"
     end
     if cfg.daily.done == tag then
+        rest("daily", 3600)
         return nil, "done"
     end
     return { folder = Joiner.folder("_CHALLENGES", "DailyChallenge"), tag = tag, mm = "__DAILY_CHALLENGE" }
@@ -294,14 +306,18 @@ end
 -- Nine raids allow 3 clears a day (`_raid_daily_tries`); the clears used are in profile raid_tries.levels[id] (what the game's own "Raids Available" reads).
 -- An unreadable profile counts as tries left.
 local noTries
-local function triesLeft(lv)
+local function triesLeft(lv, extra) -- extra: clears of this match that the profile may not show yet
     local cap = Levels[lv]._raid_daily_tries
     if not cap then
         return true
     end
     local pd = Game.profile()
+    if not pd then -- in a match
+        local s = session()
+        pd = s and s.profile_data
+    end
     local used = pd and pd.raid_tries and pd.raid_tries.levels and pd.raid_tries.levels[lv] or 0
-    return used < cap
+    return used + (extra or 0) < cap
 end
 function modes.raid()
     local wid = kinds.raid[cfg.raid.world or ""]
@@ -809,6 +825,86 @@ local backoff = {} -- mode -> os.clock() before which it is not retried
 local MODE_OF = {} -- mode key -> UI name
 for n, k in MODES do
     MODE_OF[k] = n
+end
+
+-- Match end (src/match.lua): the results screen's Find Match queues for the same stage again, without the captcha (user, 2027-01-01: with Use Matchmaking
+-- on, never a replay with the same players). Does the joiner of this match want the same stage once more?
+local function wantsAgain(mode, victory, ld)
+    if mode == "summer" then
+        return Hub.Summer ~= nil and Hub.Summer.rematch()
+    elseif mode == "mansion" then
+        return ld._gamemode == "infinite_tower" -- the game queues the group's next room
+    elseif mode == "daily" then
+        return ld.id == "__DAILY_CHALLENGE" and not victory and Core.config.auto ~= nil and Core.config.auto.replay == true -- lost: tried again with Auto Replay on
+    elseif mode == "artifact" then
+        local w = Levels[ld.id] and Worlds[Levels[ld.id].world]
+        return w ~= nil and w._artifact_stage ~= nil
+    elseif mode == "tower" and victory and not cfg.tower.replay then
+        return false -- the next floor, not this one
+    elseif mode == "raid" and not triesLeft(ld.id, victory and 1 or 0) then
+        return false
+    elseif not (mode == "world" or mode == "legend" or mode == "raid" or mode == "misty" or mode == "tower") then
+        return false -- a challenge is played once; the other modes have no matchmaking
+    end
+    local plan = modes[mode]()
+    return plan ~= nil and plan.mm == ld.id
+end
+-- Could a mode above this one in the order start now? What cannot be read in a match counts as yes: the lobby decides.
+local function mightPlay(mode)
+    if mode == "portal" then
+        return next(cfg.portal.portals) ~= nil
+    elseif mode == "daily" or mode == "challenge" then
+        return workspace:GetServerTimeNow() >= (cfg[mode].rest or 0)
+    elseif table.find({ "world", "legend", "raid", "misty", "tower" }, mode) then
+        local ok, plan = pcall(modes[mode])
+        return not ok or plan ~= nil
+    end
+    return true
+end
+-- "queue" = press Find Match, "lobby" = a mode above this one may be ready or the game offers no Find Match here (the joiner queues from the lobby),
+-- nil = not a matchmaking stage of an active joiner.
+function Joiner.find_match(victory)
+    if cfg.paused then
+        return nil
+    end
+    local ld, above = Game.loader().LevelData, false
+    local cyc = Hub.Cycle and Hub.Cycle.active()
+    for _, name in (cyc and { MODE_OF[cyc] } or Joiner.orderNames()) do
+        local mode = MODES[name]
+        if cyc or Joiner.modeEnabled(name) then
+            local mm = mode == "summer" and Core.config.summer.matchmaking or cfg[mode] and cfg[mode].mm
+            if mm and wantsAgain(mode, victory, ld) then
+                local rui = Game.loader().load_client_service(script, "GUIService").results_ui
+                local can = rui and rui:_can_ingame_matchmake() and not rui:_party_owner_deciding()
+                return can and not above and "queue" or "lobby"
+            end
+            above = above or mightPlay(mode)
+        end
+    end
+end
+-- Presses it: true while the queue runs or a match was found, false when it ended or never started. Auto Play reads mmAt.
+function Joiner.queue_again()
+    cfg.mmAt = os.time()
+    Core.save_config()
+    local rui = Game.loader().load_client_service(script, "GUIService").results_ui
+    Game.invoke("request_matchmaking")
+    for i = 1, 130 do -- under the watchdog's 3 min on the end screen
+        task.wait(1)
+        if not alive() or rui._teleport_locked and i < 130 then
+            continue
+        end
+        if i >= 110 or (i >= 10 and not rui._in_matchmaking) then
+            break
+        end
+    end
+    if not alive() then
+        return true
+    end
+    pcall(Game.invoke, "leave_matchmaking")
+    cfg.mmAt = nil
+    Core.save_config()
+    task.wait(1.5) -- the server drops a call sent right after another one
+    return false
 end
 
 -- Team Equipper: load the mode's team slot (load_team_loadout "<slot>", the Teams screen's Load button) unless the hotbar
