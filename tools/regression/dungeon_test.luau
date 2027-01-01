@@ -417,6 +417,13 @@ case("auto team: the money of a room, one Unique copy against three dear ones", 
     Hub.Core.config.autoplay.fuse = false
     assert(on > pair(light))
 end)
+case("auto team: a true damage unit wins a near tie, not a clear gap", function()
+    local x = autoTeam({ owned = STRONG })
+    local function best(list) return x.Hub.RoomPower.teams(list, 1, {}, {}, {}, {})[1].units[1] end
+    local function unit(uuid, kind, gain) return { uuid = uuid, id = uuid, kind = kind, elements = {}, buys = { { cost = 1000, gain = gain, rate = gain / 1000 } } } end
+    eq(best({ unit("a", "physical", 100), unit("b", "true", 97) }), "b")
+    eq(best({ unit("a", "physical", 100), unit("b", "true", 90) }), "a")
+end)
 case("auto team: Zombie supports a team of summoners, the user's support the others", function()
     local zombie = { unit_id = "giselle_evolved" }
     Data.Units.giselle_evolved = { damage = 0 }

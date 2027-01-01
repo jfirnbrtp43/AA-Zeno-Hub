@@ -26,6 +26,8 @@ local CURVES = {
     osaragi_evolved = { 1800, 185, 2500, 185, 4000, 92, 5000, 198, 6500, 238, 8000, 188, 15000, 454, 24000, 586 },
     rukia_bankai_evolved = { 2200, 258, 2600, 237, 3200, 172, 6000, 443, 10000, 350, 16000, -34, 25000, 770, 30000, 1077 },
     sakamoto_evolved = { 1500, 138, 2700, 250, 4000, 308, 7000, 322, 10000, 583, 12000, 389, 17000, 568, 30000, 654, 35000, 1029 },
+    toji = { 1600, 193, 2000, 240, 2800, 267, 3600, 305, 6000, 543, 8000, 571, 12000, 1142 },
+    toji_evolved = { 2000, 290, 2500, 424, 3500, 429, 4500, 499, 7500, 877, 10000, 923, 15000, 1846, 24000, 1385, 28000, 2308 }, -- wiki, 2027-01-01
     usopp_ts_evolved = { 1500, 214, 2500, 379, 4000, 346, 6500, 721, 8000, 852, 10000, 1473, 35000, 4798 },
     vegeta_majin_evolved = { 2500, 310, 4000, 469, 5500, 538, 7500, 592, 11000, 816, 16000, -741, 22000, 741, 30000, 903 },
     vegito = { 5000, 546, 9000, -166, 12500, 595, 25000, 880, 50000, 1860, 80000, 2496 },
@@ -45,6 +47,8 @@ local DOUBLE = 2.4
 local RITUAL, WARLORD = "megumi2_evolved", 2.9
 -- user, 2026-12-31: Captain puts traps on the track, only what walks over them is hit; half is an estimate, learn corrects it
 local TRAPS = { usopp_ts_evolved = 0.5 }
+-- user, 2027-01-01: nothing weakens true damage (Toji), so a team with him is taken when it scores this close to the best; the scores are no more exact than that
+local NEAR = 0.95
 local TOP = 9 -- units that are combined into teams
 local HELD = 0.5 -- how much of the time the support keeps enemies slowed or frozen (Freezing Rapier); an estimate
 
@@ -379,11 +383,15 @@ function Power.teams(list, size, buffers, helpers, room, curses)
         end
         local function go(from, chosen)
             if #chosen == places then
-                local ids = {}
+                local ids, pure = {}, false
                 for i, c in chosen do
                     ids[i] = c.uuid
+                    pure = pure or c.kind == "true"
                 end
-                table.insert(out, { units = ids, kind = kind, helper = helper.uuid, score = score(chosen, kind, helper, fused) })
+                table.insert(
+                    out,
+                    { units = ids, kind = kind, helper = helper.uuid, pure = pure, score = score(chosen, kind, helper, fused) }
+                )
                 return
             end
             for i = from, #top do
@@ -410,6 +418,15 @@ function Power.teams(list, size, buffers, helpers, room, curses)
         end
         return table.concat(a.units, ",") < table.concat(b.units, ",")
     end)
+    for i, t in out do
+        if t.score < out[1].score * NEAR then
+            break
+        end
+        if t.pure then
+            table.insert(out, 1, table.remove(out, i))
+            break
+        end
+    end
     return out
 end
 Power.SPAWNER, Power.TRAPS = SPAWNER, TRAPS
