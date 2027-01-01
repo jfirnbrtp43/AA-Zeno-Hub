@@ -63,9 +63,10 @@ async function readCapped(request) {
 }
 
 // The value with the most votes per unit, the first one on a tie. Losing values stay in the database.
+// The limit bounds the download; junk ids have the fewest votes and are the newest, so they drop out first.
 const WINNERS = `SELECT id, levels FROM (
-  SELECT id, levels, row_number() OVER (PARTITION BY id ORDER BY count(*) DESC, min(first)) AS place FROM votes GROUP BY id, levels
-) WHERE place = 1 ORDER BY id`;
+  SELECT id, levels, count(*) AS votes, min(first) AS since, row_number() OVER (PARTITION BY id ORDER BY count(*) DESC, min(first)) AS place FROM votes GROUP BY id, levels
+) WHERE place = 1 ORDER BY votes DESC, since LIMIT 1500`;
 
 export default {
   async fetch(request, env, ctx) {
@@ -73,12 +74,13 @@ export default {
     try {
       if (request.method === "GET") {
         // Kept at the edge for 5 minutes, so many readers cost one read of the table.
-        const hit = await caches.default.match(request.url);
+        const key = new URL("/units", request.url).href; // without the query, which would skip the cache
+        const hit = await caches.default.match(key);
         if (hit) return hit;
         const { results } = await env.DB.prepare(WINNERS).all();
         const body = "{" + results.map((r) => JSON.stringify(r.id) + ":" + r.levels).join(",") + "}";
         const res = new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
-        ctx.waitUntil(caches.default.put(request.url, res.clone()));
+        ctx.waitUntil(caches.default.put(key, res.clone()));
         return res;
       }
       if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
