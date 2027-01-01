@@ -4,9 +4,9 @@
 // (the first one on a tie). Each hub also trusts its own finds and the game's base stats first.
 const KINDS = new Set(["single", "global", "full_aoe", "cone", "straight", "target_aoe_circ"]);
 const MAX_BODY = 200_000;
-const MAX_LEVELS = 12_000; // characters of one unit
+const MAX_LEVELS = 6_000; // characters of one unit
 const MAX_PER_SENDER = 700; // the game has about 600 units
-const MAX_ROWS = 40_000;
+const MAX_ROWS = 20_000;
 
 const num = (v, max = 1e12) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);
 const list = (v, max) => (Array.isArray(v) && v.length <= max ? v : undefined);
@@ -42,13 +42,6 @@ export function clean(levels) {
   return out.at(-1).hits.length ? out : undefined;
 }
 
-// The value with the most votes per unit; rows come oldest first.
-export function winners(rows) {
-  const best = new Map();
-  for (const r of rows) if (!best.has(r.id) || r.votes > best.get(r.id).votes) best.set(r.id, r);
-  return [...best.values()];
-}
-
 // A salted hash, so no address is stored. IPv6 counts per /48: one home holds many addresses.
 async function senderOf(request, env) {
   if (!env.SALT) throw new Error("SALT is not set");
@@ -69,16 +62,24 @@ async function readCapped(request) {
   return new Blob(chunks).text();
 }
 
+// The value with the most votes per unit, the first one on a tie. Losing values stay in the database.
+const WINNERS = `SELECT id, levels FROM (
+  SELECT id, levels, row_number() OVER (PARTITION BY id ORDER BY count(*) DESC, min(first)) AS place FROM votes GROUP BY id, levels
+) WHERE place = 1 ORDER BY id`;
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (new URL(request.url).pathname !== "/units") return new Response("not found", { status: 404 });
     try {
       if (request.method === "GET") {
-        const { results } = await env.DB.prepare(
-          "SELECT id, levels, count(*) AS votes FROM votes GROUP BY id, levels ORDER BY min(first)",
-        ).all();
-        const body = "{" + winners(results).map((r) => JSON.stringify(r.id) + ":" + r.levels).join(",") + "}";
-        return new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
+        // Kept at the edge for 5 minutes, so many readers cost one read of the table.
+        const hit = await caches.default.match(request.url);
+        if (hit) return hit;
+        const { results } = await env.DB.prepare(WINNERS).all();
+        const body = "{" + results.map((r) => JSON.stringify(r.id) + ":" + r.levels).join(",") + "}";
+        const res = new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
+        ctx.waitUntil(caches.default.put(request.url, res.clone()));
+        return res;
       }
       if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
       const text = await readCapped(request);
@@ -97,16 +98,18 @@ export default {
       });
       if (rows.length) {
         const sender = await senderOf(request, env);
-        const { mine, total } = await env.DB.prepare(
-          "SELECT (SELECT count(*) FROM votes WHERE sender = ?1) AS mine, (SELECT count(*) FROM votes) AS total",
-        ).bind(sender).first();
-        // Not 200, so the hub does not mark them as sent.
-        if (mine + rows.length > MAX_PER_SENDER || total + rows.length > MAX_ROWS) return new Response("full", { status: 507 });
+        const total = await env.DB.prepare("SELECT count(*) AS n FROM votes").first("n");
+        // The sender's limit is inside the write, so parallel posts cannot pass it. Changing an own vote always works.
         const save = env.DB.prepare(
-          `INSERT INTO votes (sender, id, levels, first) VALUES (?1, ?2, ?3, unixepoch())
+          `INSERT INTO votes (sender, id, levels, first) SELECT ?1, ?2, ?3, unixepoch()
+           WHERE EXISTS (SELECT 1 FROM votes WHERE sender = ?1 AND id = ?2)
+              OR (${total < MAX_ROWS ? 1 : 0} AND (SELECT count(*) FROM votes WHERE sender = ?1) < ${MAX_PER_SENDER})
            ON CONFLICT (sender, id) DO UPDATE SET levels = excluded.levels, first = excluded.first WHERE levels <> excluded.levels`,
         );
-        await env.DB.batch(rows.map((r) => save.bind(sender, ...r)));
+        const have = env.DB.prepare("SELECT count(*) AS n FROM votes WHERE sender = ?1 AND id = ?2");
+        const done = await env.DB.batch(rows.flatMap((r) => [save.bind(sender, ...r), have.bind(sender, r[0])]));
+        // Not 200, so the hub does not mark refused units as sent.
+        if (done.some((d, i) => i % 2 === 1 && d.results[0].n === 0)) return new Response("full", { status: 507 });
       }
       return Response.json({ saved: rows.length });
     } catch (e) {
