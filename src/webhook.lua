@@ -12,6 +12,9 @@ cfg.url = cfg.url or ""
 if cfg.chest == nil then
     cfg.chest = true
 end
+if cfg.tournament == nil then
+    cfg.tournament = true
+end
 
 cfg.emoji = cfg.emoji or {}
 if cfg.evolve == nil then
@@ -639,6 +642,49 @@ function Webhook.chestEmbed(rec)
     }
 end
 
+-- board = Tournament.standing(), run = the finished run, before = the rank the last post showed.
+function Webhook.tournamentEmbed(board, run, saved, before)
+    local lines, last = {}, 0
+    for _, r in Hub.Tournament.around(board.list, board.rank, 3, 4) do
+        if r.rank > last + 1 then
+            table.insert(lines, "...")
+        end
+        last = r.rank
+        local name = Hub.Tournament.name(r.key):gsub("([_*~`|])", "\\%1")
+        local line = ("#%d  %s  %s"):format(r.rank, name, board.text(r.value))
+        table.insert(lines, r.me and "**" .. line .. "**" or line)
+    end
+    local rank = board.rank and ("**#%d** of %d"):format(board.rank, #board.list) or "No score saved"
+    if board.rank and before and before ~= board.rank then
+        rank ..= (" (was #%d)"):format(before)
+    end
+    local close = {}
+    table.insert(close, board.ahead)
+    table.insert(close, board.behind)
+    local fields = {
+        { name = "This run", value = ("**%s** kills\n**%s** damage"):format(num(run.kills), Core.short(run.damage)), inline = true },
+        { name = "Bracket " .. board.bracket, value = rank, inline = true },
+        { name = "Global", value = board.global or "-", inline = true },
+    }
+    if #close > 0 then
+        table.insert(fields, { name = "Closest players", value = table.concat(close, "\n"), inline = false })
+    end
+    return {
+        username = "Zeno Hub",
+        embeds = {
+            {
+                author = author(),
+                title = "Tournament #" .. board.week,
+                description = (saved and "" or "**The game did not save this run.**\n\n") .. table.concat(lines, "\n"),
+                color = saved and 0x8B5CF6 or 0xE74C3C,
+                fields = fields,
+                footer = { text = game:GetService("Players").LocalPlayer.Name .. (buildTag() ~= "" and "  ·  " .. buildTag() or "") },
+                timestamp = DateTime.now():ToIsoDate(),
+            },
+        },
+    }
+end
+
 local Tabs = Hub.UI and Hub.UI.Tabs
 local Library = Hub.UI and Hub.UI.Library
 local function notify(msg)
@@ -821,6 +867,15 @@ if Tabs then
         Default = cfg.chest,
         Callback = function(v)
             cfg.chest = v
+            Core.save_config()
+        end,
+    })
+    note:AddToggle("WebhookTournament", {
+        Text = "Tournament Placement",
+        Tooltip = "Posts your bracket board and global place after a tournament run.",
+        Default = cfg.tournament,
+        Callback = function(v)
+            cfg.tournament = v
             Core.save_config()
         end,
     })

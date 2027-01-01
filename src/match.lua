@@ -566,6 +566,10 @@ end
 local function skipOn()
     return cfg.wave_skip or forced()
 end
+-- Infinity Mansion's own Smart Skip (src/mansion.lua): the game's setting is off there and the hub votes.
+local function smart()
+    return Hub.Mansion ~= nil and Hub.Mansion.smartSkip()
+end
 if cfg.wave_skip and not skipStopped() then
     task.spawn(setGameSkip, true)
 end
@@ -573,16 +577,18 @@ task.delay(3, function() -- Hub.Summer loads after this module
     if not alive() then
         return
     end
-    if skipOn() then
-        if not skipStopped() then
-            setGameSkip(true)
-        end
+    if smart() then
+        setGameSkip(false)
+    elseif skipOn() then
+        setGameSkip(not skipStopped())
     elseif cfg.skip_ours then
         setGameSkip(false)
     end -- left on by an earlier match (toggle off since, or a Hunt / Stadium run turned it on)
 end)
 function Match.skipChanged()
-    if skipOn() then
+    if smart() then
+        task.spawn(setGameSkip, false)
+    elseif skipOn() then
         if not skipStopped() then
             task.spawn(setGameSkip, true)
         end
@@ -593,7 +599,7 @@ end
 table.insert(
     Hub.connections,
     workspace:WaitForChild("_wave_num").Changed:Connect(function()
-        if skipOn() and skipStopped() then
+        if smart() or skipOn() and skipStopped() then
             setGameSkip(false)
         -- Seamless replay restarts the wave counter in place; the stop wave turned the setting off, so turn it back on.
         elseif skipOn() and sentSkip == false and workspace._wave_num.Value <= 1 then
@@ -604,6 +610,23 @@ table.insert(
 table.insert(
     Hub.connections,
     s2c:WaitForChild("start_vote_wave_skip").OnClientEvent:Connect(function()
+        if smart() then
+            local wave, most = workspace._wave_num.Value, 0
+            while alive() and smart() and workspace._wave_num.Value == wave do
+                local hp = 0
+                for _, u in game:GetService("CollectionService"):GetTagged("pve_units") do
+                    local h = u:FindFirstChildOfClass("Humanoid") -- _stats.health stays at its full value until the enemy is gone
+                    hp += h and math.max(h.Health, 0) or 0
+                end
+                most = math.max(most, hp)
+                if Hub.Mansion.maySkip(wave, hp, most) then
+                    Core.log(("smart skip: wave %d, %.0f%% of its health left"):format(wave, most > 0 and hp / most * 100 or 0))
+                    return call("vote_wave_skip")
+                end
+                task.wait(0.5)
+            end
+            return
+        end
         if skipOn() and not skipStopped() then
             call("vote_wave_skip")
         end

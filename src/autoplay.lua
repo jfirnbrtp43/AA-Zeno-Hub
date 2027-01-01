@@ -43,6 +43,7 @@ local METHODS = {
     "Hotbar left to right (until Max)",
     "Customize order (Upgrade Order)",
     "Round robin (lowest level first)",
+    "Adaptive (Recommended)",
 }
 local PRIOS = { "Game default", "first", "last", "strongest", "weakest", "closest", "farthest" }
 local UNIT_PRIOS = { "Use global", "first", "last", "strongest", "weakest", "closest", "farthest" } -- per unit; "soaring" is added for units that can stand on a hill
@@ -78,6 +79,7 @@ local defaults = {
     boss_priority = PRIOS[1],
     mode_preset = {},
     distance = 50,
+    best_spot = false, -- Best Spot: the team's center is searched (AutoPlay.bestSpot) instead of taken from Distance
     ground = 60,
     hill = 80,
     pack = true,
@@ -346,6 +348,15 @@ if Tabs then
             Rounding = 0,
             Suffix = "%",
             Callback = set("distance"),
+        }
+    )
+    main:AddToggle(
+        "AP_BestSpot",
+        {
+            Text = "Best Spot",
+            Tooltip = "Finds where your units reach the most enemy path the soonest, instead of using Distance.",
+            Default = cfg.best_spot,
+            Callback = set("best_spot"),
         }
     )
     main:AddSlider(
@@ -682,7 +693,7 @@ if Tabs then
     )
     a1:AddDropdown("AP_Method", {
         Text = "Upgrade Method",
-        Tooltip = "How the next upgrade is chosen. Upgrade Cap always applies.",
+        Tooltip = "Adaptive balances farm income and damage, with priority for a threatened base. Upgrade Cap always applies.",
         Values = METHODS,
         Default = cfg.method,
         Callback = set("method", function(v)
@@ -1199,7 +1210,7 @@ end
 -- (the server refuses a second copy, verified 2026-10-25). Other `singular` traits (Divine, Golden, Reaper, Sniper ...) only mean "no tier numeral", not a placement limit.
 local learnedCap = {} -- uuid -> cap the server enforced (a silent refusal while that many stand)
 local function placementCap(h)
-    local cap = h.def.spawn_cap or 3
+    local cap = h.def.spawn_cap or (h.id == "giselle_evolved" and 4 or 3)
     for _, t in h.traits or {} do
         if t.trait == "unique" then
             cap = 1
@@ -1369,6 +1380,98 @@ local function cell(ix, iz, y0)
         cells[k] = c
     end
     return c
+end
+
+-- Best Spot: the center from which a unit reaches the most enemy path, minus the path enemies walk before it can hit them. Counted at its reach when placed and
+-- at its planned level. Before the first hit only the path ahead of the enemies on the field counts (`front`: lane -> progress of the one furthest along).
+-- The center may be on the path or beside it. need = studs the first unit must keep the toughest enemy in reach to kill it: every stud short of it costs ten, an escaped enemy is worse than a longer walk.
+function AutoPlay.bestSpot(r0, r1, hill, front, need)
+    local best, top, seen = nil, -math.huge, {}
+    for _, from in lanes do
+        for i = 1, #from.samples, 2 do
+            local s = from.samples[i].p
+            local cx, cz, n = math.floor(s.X / STEP / 2 + 0.5) * 2, math.floor(s.Z / STEP / 2 + 0.5) * 2, math.ceil(r0 / STEP / 2) * 2
+            for ix = cx - n, cx + n, 2 do
+                for iz = cz - n, cz + n, 2 do
+                    local key = ix * 100003 + iz
+                    local c = not seen[key] and cell(ix, iz, s.Y)
+                    seen[key] = true
+                    if c and (c.cls == "H") == hill then
+                        local score, open = 0, false
+                        for li, l in lanes do
+                            local start = front[li] or 0
+                            local in0, in1, walk0, walk1 = 0, 0, nil, nil
+                            for _, q in l.samples do
+                                local dx, dy, dz = q.p.X - c.pos.X, q.p.Y - c.pos.Y, q.p.Z - c.pos.Z
+                                local d = dx * dx + dy * dy + dz * dz
+                                if d <= r1 * r1 then
+                                    in1 += 1
+                                    walk1 = walk1 or q.prog
+                                    if d <= r0 * r0 and q.prog >= start then
+                                        in0 += 1
+                                        walk0 = walk0 or q.prog - start
+                                    end
+                                end
+                            end
+                            score -= 10 * math.max((need or 0) - in0 * STEP, 0)
+                            open = open or in0 > 0
+                            score += (in0 + in1) * STEP - ((walk0 or 1) + (walk1 or 1)) * l.length
+                        end
+                        if open and score > top then
+                            best, top = c.pos, score
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best, top
+end
+
+-- Best Spot's second half: is every enemy on the field going to die in reach of what stands? guns = { pos, range, dps }, foes = { lane, i (route sample), health,
+-- pace (studs/s) }. Each enemy is judged on its own, as if every unit hits it; MARGIN pays for shared targets. Returns the enemy that is short of the most damage,
+-- with `missing`; nil = all die in time.
+local MARGIN = 1.5
+function AutoPlay.reach(pos, range, lane, i) -- studs of this lane from sample i to the base inside the range
+    local n = 0
+    for k = i, #lane.samples do
+        local p = lane.samples[k].p
+        if (p.X - pos.X) ^ 2 + (p.Z - pos.Z) ^ 2 <= range * range then
+            n += 1
+        end
+    end
+    return n * STEP
+end
+function AutoPlay.leak(foes, guns)
+    local worst
+    local left = {} -- gun -> lane -> sample -> studs in range from there to the base
+    for _, g in guns do
+        local per = {}
+        for li, l in lanes do
+            local t, n = {}, 0
+            for k = #l.samples, 1, -1 do
+                local p = l.samples[k].p
+                if (p.X - g.pos.X) ^ 2 + (p.Z - g.pos.Z) ^ 2 <= g.range * g.range then
+                    n += STEP
+                end
+                t[k] = n
+            end
+            per[li] = t
+        end
+        left[g] = per
+    end
+    for _, f in foes do
+        local damage = 0
+        for _, g in guns do
+            damage += g.dps * left[g][f.lane][f.i] / f.pace
+        end
+        local missing = f.health * MARGIN - damage
+        if missing > 0 and (not worst or missing > worst.missing) then
+            f.missing = missing
+            worst = f
+        end
+    end
+    return worst
 end
 
 -- Same as cell() for any point (not only the grid), used for spots next to a standing unit.
@@ -1918,6 +2021,54 @@ local function scoreReach(out, me, placed)
 end
 
 -- Candidate spots for a slot, nearest first. `center` is the origin: the path point at Distance.
+-- Captain (Usopp) does not attack: he drops plants on the path inside his range (10 studs at every level, measured with height: n_789d5640fcd0 is_unit_in_range).
+-- His spots: every place with at least 4 studs of path in reach, the one furthest back first (user, 2027-01-01), a hill before ground that is about as far back.
+-- Room 272: 9 studs up and 8 aside of the road he dealt 0.
+local TRAPPERS = { usopp_ts = true, usopp_ts_evolved = true }
+local ROAD_UP = 1.25 -- the lane parts lie this far under the road (read live)
+local function trapSpots(range)
+    local reach = range * 0.95
+    local n, by, out = math.ceil(reach / STEP), {}, {}
+    for li, l in lanes do
+        for _, s in l.samples do
+            local cx, cz = math.floor(s.p.X / STEP + 0.5), math.floor(s.p.Z / STEP + 0.5)
+            for ix = cx - n, cx + n do
+                for iz = cz - n, cz + n do
+                    local cl = (ix + iz) % 2 == 0 and cell(ix, iz, s.p.Y)
+                    if cl then
+                        local dx, dy, dz = cl.pos.X - s.p.X, cl.pos.Y - s.p.Y - ROAD_UP, cl.pos.Z - s.p.Z
+                        if dx * dx + dy * dy + dz * dz <= reach * reach then
+                            local key = ix * 100003 + iz
+                            local e = by[key] or { pos = cl.pos, cls = cl.cls, key = key, near = 0, prog = {} }
+                            by[key] = e
+                            e.near += STEP
+                            e.prog[li] = s.prog -- the samples run to the base: the last one is the furthest back
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for _, e in by do
+        if e.near >= 4 then
+            e.score = e.cls == "H" and 0.1 or 0
+            for _, p in e.prog do -- a spot at two lanes counts for both
+                e.score += p
+            end
+            table.insert(out, e)
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.score ~= b.score then
+            return a.score > b.score
+        end
+        if a.near ~= b.near then
+            return a.near > b.near
+        end
+        return a.key < b.key
+    end)
+    return out
+end
 -- Ground units may stand on ground within Ground Percentage of their range from it, hill units (and units that use either) on
 -- hills within Hill Percentage; `boost` widens both radii when nothing in the pass before passed the hitbox check. Candidates are
 -- ordered by the square spiral around the origin (the origin cell first), the same origin for every unit, so the first free cell
@@ -1931,6 +2082,12 @@ local function rank(slot, h, placed, center, boost, picked)
         local hills = StadiumPlay.rankHills(h, R0, placed)
         if hills then
             return hills
+        end
+    end
+    if TRAPPERS[h.id] and not picked and not stad() then
+        local spots = trapSpots(R0)
+        if #spots > 0 then
+            return spots
         end
     end
     local buffs = buffKind(h)
@@ -2236,7 +2393,7 @@ function Sac.zone(placed)
         Sac.spot = { pos = own, r = r }
         return Sac.spot
     end
-    local o = auraPoint() or pathPoint(cfg.distance / 100)
+    local o = auraPoint() or AutoPlay.center() or pathPoint(cfg.distance / 100)
     if not o then
         return nil
     end
@@ -2340,6 +2497,103 @@ function Sac.zone(placed)
     return Sac.spot
 end
 
+-- Ground enemies on their lanes, for the search and the leak check.
+function AutoPlay.foes()
+    local out, folder = {}, workspace:FindFirstChild("_UNITS")
+    for _, u in folder and folder:GetChildren() or {} do
+        local s = u:FindFirstChild("_stats")
+        local owner = s and s:FindFirstChild("player")
+        if owner and not owner.Value and CS:HasTag(u, "pve_units") and not CS:HasTag(u, "units_with_passive__Flying") then
+            local p, near, lane, at = u:GetPivot().Position, 64, nil, nil
+            for li, l in lanes do
+                for i, q in l.samples do
+                    local d = (q.p.X - p.X) ^ 2 + (q.p.Z - p.Z) ^ 2
+                    if d < near then
+                        near, lane, at = d, li, i
+                    end
+                end
+            end
+            local hp, speed = s:FindFirstChild("health"), s:FindFirstChild("base_speed")
+            if lane and hp and hp.Value > 0 and speed and speed.Value > 0 then
+                table.insert(out, { lane = lane, i = at, health = hp.Value, pace = speed.Value * 2 }) -- walks 2 studs/s per point of speed (measured live)
+            end
+        end
+    end
+    return out
+end
+-- Damage per second of an unplaced copy at its first level, with its own level, trait and stats.
+function AutoPlay.freshDps(h)
+    local ok, v = pcall(function()
+        local core = Game.loader().load_core_service(script, "UnitServiceCore")
+        local function stat(k)
+            return core.calculate_static_stat_multiplier(h.owned, h.owned.xp or 0, k)
+        end
+        return dpsAt(h.def, 0) * stat("damage") / stat("attack_cooldown")
+    end)
+    return ok and v or dpsAt(h.def, 0)
+end
+-- Best Spot while only money units stand: searched again every 2 s, enemies keep walking. After that the first other unit standing is the center.
+local spotAt, spotPos, spotLog = -math.huge, nil, nil
+function AutoPlay.center()
+    if not cfg.best_spot or stad() then
+        return nil
+    end
+    if AutoPlay.rescue then
+        return AutoPlay.rescue
+    end
+    for _, u in myUnits() do
+        local slot = slotOf(hb, u)
+        local h = slot and hb[slot]
+        if h and roleOf(h.def) ~= "farm" and buffKind(h) ~= "none" and not TRAPPERS[h.id] and not pickedSpot(h) then
+            return homeOf(u)
+        end
+    end
+    if os.clock() - spotAt < 2 then
+        return spotPos
+    end
+    spotAt, spotPos = os.clock(), nil
+    local main, slotMain, power = nil, nil, 0
+    for slot, h in hb do
+        local p = plannedPower(slot, h)
+        if p > power and roleOf(h.def) == "dps" and cfg.limit[slot] ~= -1 and not TRAPPERS[h.id] and not pickedSpot(h) then
+            main, slotMain, power = h, slot, p
+        end
+    end
+    if not main then
+        return nil
+    end
+    local front, need, dps = {}, 0, AutoPlay.freshDps(main)
+    for _, f in AutoPlay.foes() do
+        front[f.lane] = math.max(front[f.lane] or 0, lanes[f.lane].samples[f.i].prog)
+        need = math.max(need, f.health * MARGIN / dps * f.pace)
+    end
+    local r1 = plannedRange(slotMain, main) * 0.95
+    local base = main.def.range or 10
+    local lvl = base
+    for l = plannedLevel(slotMain, main), 1, -1 do
+        if main.def.upgrade[l].range then
+            lvl = main.def.upgrade[l].range
+            break
+        end
+    end
+    local t = os.clock()
+    local score
+    spotPos, score = AutoPlay.bestSpot(r1 * base / lvl, r1, main.def.hill_unit == true, front, need)
+    if spotPos and spotPos ~= spotLog then
+        spotLog = spotPos
+        Core.log(
+            ("autoplay: best spot (%.0f, %.0f) for %s, score %.0f, %.0f ms"):format(
+                spotPos.X,
+                spotPos.Z,
+                main.id,
+                score,
+                (os.clock() - t) * 1000
+            )
+        )
+    end
+    return spotPos
+end
+
 local copyNo = 0 -- Stadium: copies of this unit already standing (set by place / planSpots before centerFor): copy k takes entry n + k, so copies spread over the entries
 -- Where a slot's units are centered: Stadium arenaCenter, else the unit's picked spot, else the path point.
 local function centerFor(slot, h, placed)
@@ -2357,7 +2611,7 @@ local function centerFor(slot, h, placed)
     if zone then
         return zone.pos
     end
-    local c = auraPoint() or pathPoint(cfg.distance / 100)
+    local c = auraPoint() or AutoPlay.center() or pathPoint(cfg.distance / 100)
     if not c then
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         c = hrp and hrp.Position
@@ -2827,8 +3081,8 @@ function Sac.over(units, u, cost)
     return sum > 100000
 end
 
--- A dungeon room with Auto Team on: bought by damage per yen instead of the Method. farms and cheap buffer levels are `ahead`, the rest by value.
-local ROOM_YEN, AHEAD = 150000, 5000 -- what a room gives the damage units (measured in 25 rooms); a buffer's level up to this price comes first
+-- A dungeon room with Auto Team on: bought by damage per yen instead of the Method. farms and cheap support levels (Idol) are `ahead`, the rest by value.
+local ROOM_YEN, AHEAD = 150000, 5000 -- what a room gives the damage units (measured in 25 rooms); a support's level up to this price comes first
 local function roomRates(units)
     local rates = Hub.Dungeon and Hub.Dungeon.upgradeRates and Hub.Dungeon.upgradeRates(hb)
     if not rates then
@@ -2860,6 +3114,89 @@ local function pickRoom(list, money)
     return list[1]
 end
 
+-- Adaptive evaluates whole upgrade prefixes for each placed farm. Only the next purchase is committed.
+local function adaptiveFarm(list, money, waves)
+    if money <= 0 or waves and waves <= 0 then return nil end
+    local plans = { [0] = { gain = 0 } }
+    for _, e in list do
+        if not e.isfarm or e.cost > money then continue end
+        local now = farmAt(e.def, e.lvl)
+        local live = e.unit._stats:FindFirstChild("farm_amount")
+        local scale = live and live.Value > 0 and now > 0 and live.Value / now or 1
+        local nextPlans, cost = table.clone(plans), 0
+        for level = e.lvl + 1, e.goal do
+            local price = upCost(e.unit, e.def, level - 1)
+            if price <= 0 then break end
+            cost += price
+            if cost > money then break end
+            local gain = (farmAt(e.def, level) - now) * scale
+            if gain <= 0 or waves and gain * waves <= cost then continue end
+            for spent, plan in plans do
+                local total = spent + cost
+                if total <= money and (not nextPlans[total] or plan.gain + gain > nextPlans[total].gain) then
+                    nextPlans[total] = { gain = plan.gain + gain, first = plan.first or e }
+                end
+            end
+        end
+        plans = nextPlans
+    end
+    local best, value, paid = nil, 0, 0
+    for cost, plan in plans do
+        local net = waves and plan.gain * waves - cost or plan.gain
+        if net > value or net == value and cost < paid then
+            best, value, paid = plan.first, net, cost
+        end
+    end
+    return best
+end
+
+local function adaptivePick(list, money)
+    local state = Game.state()
+    local finish = AutoPlay.endWave()
+    local waves = state.last_wave and 0 or finish and finish - workspace._wave_num.Value
+    local urgent = state.hp and state.max_hp and state.hp < state.max_hp / 2
+    local farms, carry, support, waiting, late = {}, nil, nil, nil, {}
+    for _, e in list do
+        if e.late and not list[1].late then
+            table.insert(late, e)
+        elseif e.isfarm then
+            table.insert(farms, e)
+        elseif e.cost <= money then
+            if e.support then
+                if not support or e.cost < support.cost then support = e end
+            elseif not carry or e.value > carry.value then
+                carry = e
+            end
+        else
+            waiting = waiting or e
+        end
+    end
+    local function pick(e, reason)
+        if e then e.reason = reason end
+        return e
+    end
+    for _, e in list do
+        if e.first and e.cost <= money then return pick(e, "Carry pace") end
+    end
+    if urgent and carry then
+        carry.first = true
+        return pick(carry, "Protect base")
+    end
+    for _, e in list do
+        if e.unlock and e.late == list[1].late and e.cost <= money then return pick(e, "Unlock blizzard") end
+    end
+    local farm = adaptiveFarm(farms, money, waves)
+    if farm then return pick(farm, "Farm income") end
+    if support and support.cost <= AHEAD then
+        return pick(support, "Support")
+    end
+    if carry then return pick(carry, "Damage") end
+    if support then return pick(support, "Support") end
+    if waiting then return pick(waiting, "Saving") end
+    if #late > 0 then return adaptivePick(late, money) end
+end
+
+
 -- Upgrade candidates by Upgrade Limit / Method, best first: { unit, slot, lvl, cost, value }.
 local function upgradeList(units)
     local list = {}
@@ -2868,6 +3205,8 @@ local function upgradeList(units)
     end -- the Sacrifice rule spends now
     local wave = workspace._wave_num.Value
     local rates, yen = roomRates(units)
+    local method = stadSet() and Hub.Stadium.cfg().method or cfg.method
+    local adaptive = method == METHODS[6]
     for _, u in units do
         local slot = slotOf(hb, u)
         -- A unit that is not on the hotbar but has upgrade levels (Vegito, the fusion of Carrot and Vegeta) is upgraded to its maximum too.
@@ -2875,18 +3214,29 @@ local function upgradeList(units)
         if extra then
             slot = 7
         end
+        -- Buffers give the same buff at every level: only Griffin's Sacrifice rule (src/abilities.lua) upgrades them (user, 2027-01-01).
+        if (BUFFS[u._stats.id.Value] or "none") ~= "none" then
+            continue
+        end
         local lim = slot and (cfg.ulimit[slot] or 0)
         if slot and lim ~= -2 and wave >= (cfg.uwave[slot] or 0) and (upBlock[u] or 0) < os.clock() then
             local st = u._stats
             local lvl, max = st.upgrade.Value, st.max_upgrade.Value
             local goal = lim > 0 and math.min(lim, max) or max
+            if adaptive then
+                if st.id.Value == "giselle_evolved" then continue end
+            end
             if lvl < goal then
                 local def = extra or hb[slot].def
                 local cost = upCost(u, def, lvl)
                 local farm = isFarm(def)
                 local value, ahead, skip
-                local worth = rates and not farm and rates(st.id.Value, lvl, goal, yen)
-                if worth == "support" then
+                -- her discount only counts below the normal price: High Cost (x1.5 and up) eats it all
+                local wasted = isIdol(st.id.Value) and Game.modifier("player_cost_scale") >= 1.25
+                local snow = adaptive and st.id.Value == "rukia_bankai_evolved"
+                local unlock = snow and lvl == 0
+                local worth = rates and not farm and rates(st.id.Value, lvl, goal, snow and LP._stats.resource.Value or yen, snow)
+                if unlock or worth == "support" then
                     value, ahead = 0, cost <= AHEAD
                 elseif rates and not farm then
                     value, skip = worth or 0, not worth
@@ -2894,15 +3244,26 @@ local function upgradeList(units)
                     ahead = true
                     local gain = farmAt(def, lvl + 1) - farmAt(def, lvl)
                     value = gain > 0 and gain / math.max(cost, 1) * 50 or 0 -- weighted so early farm payback beats most damage gains
-                    if not paysBack(u, def, lvl) then
+                    if not adaptive and not paysBack(u, def, lvl) then
                         value = -1
                     end -- cannot pay back before the end
                 else
                     value = (dpsAt(def, lvl + 1) - dpsAt(def, lvl)) / math.max(cost, 1)
+                    -- Level 6 loses DPS alone. Only cross a dip when the recovery is affordable now.
+                    if snow and value <= 0 then
+                        local price = cost
+                        for nextLevel = lvl + 2, goal do
+                            local step = upCost(u, def, nextLevel - 1)
+                            price += step
+                            if step <= 0 or price > LP._stats.resource.Value then break end
+                            value = math.max(value, (dpsAt(def, nextLevel) - dpsAt(def, lvl)) / price)
+                        end
+                        skip = value <= 0
+                    end
                 end
                 -- only a farm upgrade that cannot pay back before the last wave is skipped; a level that slows a unit still counts (range, new attacks)
                 -- An unlisted unit (Vegito) needs a real upgrade price: Erwin's scouts (aot_generic) have levels but no cost data and every try is refused (2810 lines in one Hunt).
-                if (not extra or cost > 0) and not skip and not (farm and value < 0) and not Sac.over(units, u, cost) then
+                if (not extra or cost > 0) and not skip and not wasted and not (farm and value < 0) and not Sac.over(units, u, cost) then
                     -- user, 2026-12-07: Auto Fuse only casts the fusion; Carrot, Vego and Vegito are upgraded like any other unit, by these limits and this method.
                     table.insert(
                         list,
@@ -2913,6 +3274,10 @@ local function upgradeList(units)
                             lvl = lvl,
                             cost = cost,
                             late = lim == -1,
+                            def = adaptive and def or nil,
+                            goal = adaptive and goal or nil,
+                            unlock = unlock,
+                            support = adaptive and (unlock or worth == "support" or not snow and roleOf(def) == "buffer"),
                             farm = cfg.focus_farm and farm,
                             isfarm = farm,
                             value = value,
@@ -2923,6 +3288,25 @@ local function upgradeList(units)
                 end
             end
         end
+    end
+    -- Mansion: the first damage unit keeps its pace, everything else goes into the farms first. A dear level only when at least as much is left for them.
+    local pace = rates and Hub.Mansion and Hub.Mansion.pace and Hub.Mansion.pace(wave)
+    local mansionPace = pace
+    if adaptive and not pace then pace = wave - 1 end
+    local main
+    for _, e in pace and list or {} do
+        local h = hb[e.slot]
+        if h and not e.isfarm and not e.support and not (adaptive and e.id == "rukia_bankai_evolved") and not e.late and roleOf(h.def) == "dps" and (not h.def.hill_unit or not mansionPace) then
+            if adaptive and not mansionPace then
+                e.power = plannedPower(e.slot, h, e.lvl + 1)
+            end
+            if not main or e.power and e.power > main.power or e.power == main.power and (e.slot < main.slot or e.slot == main.slot and e.lvl > main.lvl) then
+                main = e
+            end
+        end
+    end
+    if main and main.lvl < pace and (main.cost <= 5000 or main.cost * 2 <= LP._stats.resource.Value) then
+        main.first, main.ahead = true, true
     end
     -- Phoenix's rebirth pays in this match: the farms and the one Phoenix on his way to max, nobody else.
     local lead = Hub.Phoenix and Hub.Phoenix.lead and Hub.Phoenix.lead()
@@ -2938,14 +3322,22 @@ local function upgradeList(units)
             break
         end
     end
-    local method = stadSet() and Hub.Stadium.cfg().method or cfg.method
     table.sort(list, function(a, b)
         if a.late ~= b.late then
             return b.late
         end
         if rates then
+            if a.first ~= b.first then
+                return a.first == true
+            end
             if a.ahead ~= b.ahead then
                 return a.ahead == true
+            end
+            if a.isfarm ~= b.isfarm then
+                return a.isfarm
+            end
+            if a.isfarm and a.slot ~= b.slot then -- user, 2027-01-01: Bulma whenever she is affordable, what is left to Speedwagon, the rest to the damage units
+                return a.slot < b.slot
             end
             if not a.ahead and a.value ~= b.value then
                 return a.value > b.value
@@ -2972,7 +3364,7 @@ local function upgradeList(units)
         if a.farm ~= b.farm then
             return a.farm
         end
-        if method == METHODS[2] then
+        if method == METHODS[2] or method == METHODS[6] then
             if a.value ~= b.value then
                 return a.value > b.value
             end
@@ -3002,6 +3394,7 @@ end
 -- more than 15 s of income away, the first affordable one in that same order is bought instead.
 local function pickUpgrade(list, money, rate)
     local first = list[1]
+    if first and first.goal then return adaptivePick(list, money) end
     if not first or money >= first.cost then
         return first
     end
@@ -3430,6 +3823,72 @@ end
 ------------------------------------------------------------------ main loop
 local runId = 0
 
+-- Best Spot: an enemy is about to walk out of reach alive. Buys what closes the gap for the least yen: a level, or one more unit (beside the team, or ahead of the
+-- enemy when it is already past it). Returns { up } or { place, center }, or { wait } while the buy can still come in time; nil = no leak or nothing helps.
+function AutoPlay.guard(units, list, ups, money, rate)
+    local foes = AutoPlay.foes()
+    if #foes == 0 then
+        return nil
+    end
+    local guns, by = {}, {}
+    for _, u in units do
+        local st, slot = u._stats, slotOf(hb, u)
+        local h = slot and hb[slot]
+        local cd = h and st:FindFirstChild("attack_cooldown")
+        if cd and cd.Value > 0 and st.damage.Value > 0 and not isFarm(h.def) then
+            local g = { pos = homeOf(u), range = st.range.Value, dps = st.damage.Value / cd.Value }
+            by[u] = g
+            table.insert(guns, g)
+        end
+    end
+    if #guns == 0 then
+        return nil -- the first unit is the placement order's business
+    end
+    local foe = AutoPlay.leak(foes, guns)
+    if not foe then
+        return nil
+    end
+    local lane = lanes[foe.lane]
+    local best, options = nil, {}
+    local function offer(o, damage)
+        if damage > 0 then
+            o.value = math.min(damage, foe.missing) / math.max(o.cost, 1)
+            table.insert(options, o)
+        end
+    end
+    for _, e in ups do
+        local g, def = by[e.unit], hb[e.slot] and hb[e.slot].def
+        local now = g and def and dpsAt(def, e.lvl) or 0
+        if now > 0 then
+            offer({ up = e, cost = e.cost }, g.dps * (dpsAt(def, e.lvl + 1) / now - 1) * AutoPlay.reach(g.pos, g.range, lane, foe.i) / foe.pace)
+        end
+    end
+    local team = AutoPlay.center()
+    for _, e in list do
+        if team and not e.farm and roleOf(e.h.def) == "dps" and not TRAPPERS[e.h.id] then
+            local range, at = (e.h.def.range or 10) * 0.95, nil
+            local studs = AutoPlay.reach(team, range, lane, foe.i)
+            if studs == 0 and not pickedSpot(e.h) then -- already past the team
+                local need = foe.health * MARGIN / AutoPlay.freshDps(e.h) * foe.pace
+                at = AutoPlay.bestSpot(range, range, e.h.def.hill_unit == true, { [foe.lane] = lane.samples[foe.i].prog }, need)
+                studs = at and AutoPlay.reach(at, range, lane, foe.i) or 0
+            end
+            offer({ place = e, center = at, cost = e.cost }, AutoPlay.freshDps(e.h) * studs / foe.pace)
+        end
+    end
+    local time = (#lane.samples - foe.i) * STEP / foe.pace
+    for _, o in options do
+        if (o.cost <= money or (o.cost - money) / rate < math.min(time / 2, 15)) and (not best or o.value > best.value) then
+            best = o
+        end
+    end
+    if best then
+        best.wait = best.cost > money
+        best.why = ("stopping an enemy with %.0f health"):format(foe.health)
+    end
+    return best
+end
+
 -- Enemy trail: ground enemies far from every lane sample mean the lane data misses part of their route.
 local trail, trailSeen, trailOff = {}, 0, 0
 local function sampleEnemies()
@@ -3503,6 +3962,15 @@ function AutoPlay.start()
     end
     task.spawn(function()
         local tries = 0
+        local function prepare() -- Infinity Mansion Auto Team
+            local ok, err = pcall(function()
+                return Hub.Mansion and Hub.Mansion.prepare()
+            end)
+            if not ok then
+                Core.log("ERROR mansion team", err)
+            end
+        end
+        prepare()
         while live() do
             local ok, r = pcall(hotbar)
             if ok and next(r) then
@@ -3533,6 +4001,7 @@ function AutoPlay.start()
         local holdUntil = 0
         local started = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameStarted")
         local wasStarted = started and started.Value or false
+        local reread = false -- a restart in place can come with another team
         local function arm()
             if started and started.Value then
                 holdUntil = os.clock() + START_HOLD
@@ -3560,10 +4029,17 @@ function AutoPlay.start()
             local ok, err = pcall(function()
                 local finished = workspace:FindFirstChild("_DATA") and workspace._DATA:FindFirstChild("GameFinished")
                 if finished and finished.Value then
+                    reread = true
                     status("match finished")
                     lastProgress = os.clock()
                     task.wait(2)
                     return
+                end
+                if reread then
+                    reread = false
+                    prepare()
+                    local good, now = pcall(hotbar)
+                    hb = good and next(now) and now or hb
                 end
                 if started and not started.Value and workspace._wave_num.Value == 0 then
                     status("waiting for the match to start")
@@ -3616,8 +4092,40 @@ function AutoPlay.start()
                 end
                 local want, why = choose(list, money, rate, #units == 0)
                 local up = upOn() and pickUpgrade(upgradeList(units), money, rate)
-                if want then
+                local g
+                if cfg.best_spot and not stad() and #units > 0 then
+                    local okg, res = pcall(AutoPlay.guard, units, list, upOn() and upgradeList(units) or {}, money, rate)
+                    if okg then
+                        g = res
+                    else
+                        Core.log("ERROR autoplay guard", res)
+                    end
+                    if g and g.wait then
+                        status("saving, " .. g.why)
+                        lastProgress = os.clock()
+                        task.wait(0.25)
+                        return
+                    end
+                end
+                if g then
+                    if g.why ~= AutoPlay.lastWhy then
+                        AutoPlay.lastWhy = g.why
+                        logLine(("%s: %s"):format(g.why, g.up and ("upgrade " .. g.up.id .. " to " .. g.up.lvl + 1) or ("place " .. g.place.h.id .. (g.center and " ahead of it" or ""))))
+                    end
+                    if g.up then
+                        want, up = nil, g.up
+                        up.first = true
+                    else
+                        want, why = g.place, g.why
+                        up = nil
+                    end
+                end
+                -- the paced unit's level goes before the next placement, but never before Idol while she still has to bring the prices down
+                local first = up and up.first and money >= up.cost and not (list[1] and isIdol(list[1].h.id) and Game.highCost())
+                if want and not first then
+                    AutoPlay.rescue = g and g.center
                     local placed, reason = place(want.slot, want.h, units, live)
+                    AutoPlay.rescue = nil
                     if placed then
                         noSpot[want.slot] = nil
                         lastProgress = os.clock()
@@ -3634,7 +4142,7 @@ function AutoPlay.start()
                     end
                     return
                 end
-                if #list > 0 then
+                if #list > 0 and not first then
                     status(why or "waiting")
                     lastProgress = os.clock() -- waiting for money is not a stall
                     task.wait(0.25)
@@ -3646,10 +4154,12 @@ function AutoPlay.start()
                 end
                 if up then
                     if money < up.cost then
-                        status(("upgrade slot %d: money %.0f / %.0f"):format(up.slot, money, up.cost))
+                        status(up.reason and ("Adaptive: saving %.0f for %s"):format(up.cost - money, up.def.name or up.id)
+                            or ("upgrade slot %d: money %.0f / %.0f"):format(up.slot, money, up.cost))
                         lastProgress = os.clock()
                     else
-                        status(("upgrade slot %d to %d"):format(up.slot, up.lvl + 1))
+                        status(up.reason and ("Adaptive: %s - %s"):format(up.reason, up.def.name or up.id)
+                            or ("upgrade slot %d to %d"):format(up.slot, up.lvl + 1))
                         doUpgrade(up)
                         lastProgress = os.clock()
                     end

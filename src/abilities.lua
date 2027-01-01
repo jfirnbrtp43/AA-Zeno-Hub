@@ -220,15 +220,13 @@ end
 -- Runtime ------------------------------------------------------------------------------------------------
 -- Only hotbar units: summons (Erwin's aot_generic scouts) also carry an active_attack stat, and casting
 -- them failed twice a second (406 failed calls in one match, 2026-10-23).
+-- Read again all match long: Infinity Mansion's Auto Team changes the hotbar after the match has loaded (room 269: four Elfys never cast).
 local hotbarIds = {}
-task.spawn(function() -- the hotbar can be readable only some seconds after the match loads
+task.spawn(function()
     while alive() do
         local ok, ids = pcall(equipped)
-        if ok and #ids > 0 then
-            for _, id in ids do
-                hotbarIds[id] = true
-            end
-            return
+        for _, id in ok and ids or {} do
+            hotbarIds[id] = true
         end
         task.wait(1)
     end

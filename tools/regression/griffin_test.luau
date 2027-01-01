@@ -63,7 +63,7 @@ local hb = { { id = "a", uuid = "a", def = defs.a }, { id = "bulma", uuid = "bul
 local ground = function() return true end
 for k, v in { cfg = cfg, hb = hb, STEP = 2, stad = function() return false end, myUnits = function() return units end, placementCap = function(h) return h.def.spawn_cap or 3 end,
     isFarm = function(d) return (d.farm_amount or 0) > 0 end, paysBack = function() return true end, plannedRange = function() return 28 end, pickedSpot = function() return nil end, auraPoint = function() return nil end,
-    pathPoint = function() return Vector3.new(0, 0, 0) end, spotFree = function() return true end,
+    AutoPlay = { center = function() end }, pathPoint = function() return Vector3.new(0, 0, 0) end, spotFree = function() return true end,
     slotOf = function(bar, u) for s, h in bar do if h.uuid == u._stats.uuid.Value and h.id == u._stats.id.Value then return s end end end,
     cell = function(ix, iz) return ground(ix * 2, iz * 2) and { pos = Vector3.new(ix * 2, 0, iz * 2), cls = "G" } or nil end } do G[k] = v end
 local Sac, slotCap = luau.load(cut("src/autoplay.lua", "local Sac = { ID", "-- What rank() needs to know") .. cut("src/autoplay.lua", "function Sac.zone(placed)", "local copyNo = 0")

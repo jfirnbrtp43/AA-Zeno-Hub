@@ -404,6 +404,9 @@ function modes.mansion()
     local t = pd and pd.level_data and pd.level_data.infinite_tower
     local floor, diff = t and t.floor_reached or 1, cfg.mansion.hard and "Hard" or "Normal"
     -- Mansion rooms 1 to 100 are multiplayer (update notes); higher rooms stay solo.
+    if Hub.Mansion and not Hub.Mansion.equip(floor) then
+        return nil, "team not equipped yet"
+    end
     local mm = floor <= 100 and Game.loader().load_core_service(script, "InfiniteTowerServiceCore").make_room_id(floor, diff) or nil
     return { direct = { "request_start_infinite_tower", floor, diff }, mm = mm }
 end
@@ -969,7 +972,7 @@ local function ownHotbar(mode)
 end -- no team for this mode: not with the farm's or the Hunt's team
 local function equipTeam0(mode, override)
     -- Takedown Farm and a dungeon room with its own team equip it themselves
-    local own = mode == "takedown" or mode == "dungeon" and Hub.Dungeon.swapped
+    local own = mode == "takedown" or mode == "dungeon" and Hub.Dungeon.swapped or mode == "mansion" and Hub.Mansion and Hub.Mansion.swapped
     local slot = override or not own and cfg.team[mode]
     if not slot then
         return ownHotbar(mode)
@@ -1621,7 +1624,7 @@ if Tabs then
         { Text = "Use Matchmaking", Tooltip = MM_TIP, Default = cfg.challenge.mm, Callback = set(cfg.challenge, "mm") }
     )
 
-    local mansion = T:AddRightGroupbox("Infinity Mansion Joiner", "castle")
+    local mansion = (Tabs.Mansion or T):AddLeftGroupbox("Infinity Mansion", "castle") -- its own tab (src/mansionpage.lua)
     mansion:AddToggle(
         "JoinMansion",
         {
@@ -1629,6 +1632,29 @@ if Tabs then
             Tooltip = "Starts the highest room reached.",
             Default = cfg.mansion.enable,
             Callback = set(cfg.mansion, "enable"),
+        }
+    )
+    mansion:AddToggle(
+        "MansionAutoTeam",
+        {
+            Text = "Auto Team",
+            Tooltip = "Brings your strongest team for each room, based on what the room resists.",
+            Default = cfg.mansion.auto == true,
+            Callback = set(cfg.mansion, "auto"),
+        }
+    )
+    mansion:AddToggle(
+        "MansionSmartSkip",
+        {
+            Text = "Smart Skip",
+            Tooltip = "Skips a wave once it is nearly beaten. Works without Auto Skip Wave.",
+            Default = cfg.mansion.skip == true,
+            Callback = function(v)
+                set(cfg.mansion, "skip")(v)
+                if Hub.Match and Hub.Match.skipChanged then
+                    Hub.Match.skipChanged()
+                end
+            end,
         }
     )
     mansion:AddToggle("JoinMansionHard", { Text = "Hard Mode", Default = cfg.mansion.hard, Callback = set(cfg.mansion, "hard") })

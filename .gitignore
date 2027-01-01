@@ -14,3 +14,6 @@ CLAUDE.md
 .scratch/
 CONTEXT.md
 CONTEXT-MAP.md
+
+# Cloudflare login cache: holds the account email
+.wrangler/

@@ -520,7 +520,7 @@ end
 local swapUntil, toldMissing = 0, false
 function Summer.apply(t, label, owner)
     -- a dungeon room swaps on the end screen too (src/dungeon.lua)
-    local col = (LOBBY or owner == "dungeon") and t and Game.collection()
+    local col = (LOBBY or owner == "dungeon" or owner == "mansion") and t and Game.collection()
     if not col then
         return false
     end
@@ -681,6 +681,9 @@ local function hotbarOver() -- the farm or Hunt that borrowed the hotbar is swit
         return false
     end
     if h.owner == "dungeon" and Hub.Dungeon and Hub.Dungeon.keepsHotbar() then
+        return false
+    end
+    if h.owner == "mansion" and Hub.Mansion and Hub.Mansion.keepsHotbar() then
         return false
     end
     return not (Hub.Cycle and Hub.Cycle.active() == h.owner)

@@ -95,14 +95,15 @@ local function fetch(path)
     error("Zeno Hub: could not download " .. path .. ": " .. tostring(err))
 end
 
-function Hub.require(name)
+function Hub.require(name, context)
+    context = context or Hub
     if BUNDLED then
-        return assert(BUNDLED[name], "Zeno Hub: no module " .. name)(Hub)
+        return assert(BUNDLED[name], "Zeno Hub: no module " .. name)(context)
     end
     local path = "src/" .. name .. ".lua"
     local src = DEV and readfile(DEV_DIR .. path) or fetch(path)
     local fn = assert(loadstring(src, "=Zeno/" .. path))
-    return fn(Hub)
+    return fn(context)
 end
 
 function Hub.unload()
@@ -227,6 +228,9 @@ end)
 loadMod("Joiner", "joiner", function()
     return Hub.require("joiner")
 end)
+loadMod("Mansion", "mansion", function()
+    return Hub.require("mansion")
+end)
 
 -- Skins before Summer: its Hunt loop calls Hub.Skins on its first pass (a nil there cost 40 s per lobby visit overnight).
 loadMod("Skins", "skins", function()
@@ -236,6 +240,9 @@ end)
 -- After Skins: it ranks the units.
 loadMod("RoomTeams", "roomteams", function()
     return Hub.require("roomteams")
+end)
+loadMod("MansionPage", "mansionpage", function()
+    return Hub.require("mansionpage")
 end)
 restoreIdentity()
 
@@ -284,6 +291,9 @@ loadMod("Stadium", "stadium", function()
 end)
 loadMod("Halloween", "halloween", function()
     return Hub.require("halloween")
+end)
+loadMod("Charms", "charms", function()
+    return Hub.require("charms")
 end)
 loadMod("Party", "party", function()
     return Hub.require("party")
@@ -360,6 +370,15 @@ end)
 -- After Layout: the Lobby tab's job list and the pages of the Game tab.
 loadMod("LobbyPages", "lobbypages", function()
     return Hub.require("lobbypages")
+end)
+loadMod("Gear", "gear", function()
+    return Hub.require("gear")
+end)
+loadMod("GearPage", "gearpage", function()
+    return Hub.require("gearpage")
+end)
+loadMod("Tournament", "tournament", function()
+    return Hub.require("tournament")
 end)
 restoreIdentity() -- unit and item pictures
 

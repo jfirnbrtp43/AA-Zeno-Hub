@@ -38,7 +38,6 @@ local SPEC = {
             "Legend Joiner",
             "Raid Joiner",
             "Artifact Joiner",
-            "Infinity Mansion Joiner",
             "Challenge Joiner",
             "Daily Challenge Joiner",
             "Portal Joiner",
@@ -48,6 +47,7 @@ local SPEC = {
             "Server",
         },
     },
+    Mansion = { left = { "Infinity Mansion" } },
     Dungeon = {
         left = { "Dungeon Run", "Treasures and Curses" },
         right = { "Rooms" },

@@ -696,7 +696,19 @@ function Dungeon.team(room, owned)
     -- Auto Team: the strongest team this room allows. Every 2 losses in the room the next best damage units are tried.
     local function auto()
         local Power, curses = Hub.RoomPower, cursesIn(room)
-        Power.carry(view and view.items or {}, curses)
+        -- High Cost: Idol (Star) takes a place, every price is normal once she stands (user, 2027-01-01). Not owned = the room is played at its prices.
+        local idol
+        for uuid, o in (room.cost or 0) > 0 and owned or {} do
+            if (o.unit_id == "hoshino_evolved" or o.unit_id == "hoshino_2_evolved") and allowed(o.unit_id) then
+                idol = (not idol or uuid < idol) and uuid or idol
+            end
+        end
+        if idol then
+            taken[idol], usedIds[owned[idol].unit_id] = true, true
+            room = table.clone(room)
+            room.cost = 0
+        end
+        Power.carry(view and view.items or {}, curses, room)
         local again = math.floor((view and cfg.losses[lossKey(view, room)] or 0) / 2)
         -- the last three slots are locked: one farm and the two best
         local short3 = curses._curse_super_banishment
@@ -704,7 +716,16 @@ function Dungeon.team(room, owned)
         if not short3 and not curses._curse_isolation then
             for uuid, o in owned do
                 if o.unit_id == Power.SPAWNER and uuid == copyOf(o.unit_id) and allowed(o.unit_id) then
-                    table.insert(helpers, { uuid = uuid, spawns = true })
+                    local blessing, copies = Power.blessing(o, curses)
+                    if copies == 0 then
+                        continue
+                    end
+                    table.insert(helpers, {
+                        uuid = uuid,
+                        spawns = blessing,
+                        strikes = Power.charges(o, copies),
+                        price = copies * (Units[o.unit_id].cost or 0),
+                    })
                 end
             end
         end
@@ -722,7 +743,13 @@ function Dungeon.team(room, owned)
         end
         local best = {} -- unit id -> its strongest copy (a team has no unit twice)
         for uuid, o in owned do
-            if not taken[uuid] and not usedIds[o.unit_id] and not isBuffer[o.unit_id] and allowed(o.unit_id) then
+            if
+                not taken[uuid]
+                and not usedIds[o.unit_id]
+                and not isBuffer[o.unit_id]
+                and not Power.TRAPS[o.unit_id]
+                and allowed(o.unit_id)
+            then
                 local unit = Power.unit(uuid, o, room, curses)
                 local cur = best[o.unit_id]
                 if unit and (not cur or unit.power > cur.power) then
@@ -735,7 +762,9 @@ function Dungeon.team(room, owned)
             table.insert(list, unit)
         end
         local seen, n, t = {}, 0, nil
-        for _, team in Power.teams(list, short3 and 3 - math.min(#farms, 1) or 6 - #farms, buffers, helpers, room, curses) do
+        for _, team in
+            Power.teams(list, short3 and 3 - math.min(#farms, 1) or 6 - #farms - (idol and 1 or 0), buffers, helpers, room, curses)
+        do
             local ids = table.clone(team.units)
             table.sort(ids)
             local key = table.concat(ids, ",")
@@ -766,6 +795,7 @@ function Dungeon.team(room, owned)
                 u[5] or false,
                 u[6] or false,
                 t.kind and buffers[t.kind] or false,
+                idol or false,
             }
         do
             if uuid then
@@ -860,6 +890,19 @@ function Dungeon.team(room, owned)
         table.insert(out, more)
     end
     return out, kinds[1]
+end
+-- Auto Team for a room outside the dungeon (src/mansion.lua): no run, no treasures, no curses; `nth` skips that many teams.
+function Dungeon.teamIn(room, owned, nth)
+    local realView, realAuto, realLosses = view, cfg.auto, cfg.losses
+    view, cfg.auto = { items = {}, curses = {}, resting = {}, rooms = {}, floor = 0 }, true
+    cfg.losses = { [lossKey(view, room)] = (nth or 0) * 2 }
+    local ok, t, kind, n = pcall(Dungeon.team, room, owned)
+    view, cfg.auto, cfg.losses = realView, realAuto, realLosses
+    if not ok then
+        Core.log("ERROR room team", t)
+        return nil
+    end
+    return t, kind, n
 end
 local lastPick -- UI label, set below
 local function roomOf(id)
@@ -1375,51 +1418,73 @@ local function addLog(run, result)
     })
     cfg.log[LOG_MAX + 1] = nil
 end
--- What our units dealt in this room, for the strengths Auto Team works with.
-local function learn(run)
-    local room, col, units = roomOf(run.room), Game.collection(), {}
+-- What our units dealt in this room, for the strengths Auto Team works with. `gone` = the ones that left before the end: Elyssia's eels run down the track and
+-- vanish, Megumi is sacrificed (until 2027-01-01 only what stood at the end was counted, and Elyssia was rated at a quarter).
+local gone = {}
+local function tally(into, u, col)
+    local s = u:FindFirstChild("_stats")
+    local owner, uuid, dealt = s and s:FindFirstChild("player"), s and s:FindFirstChild("uuid"), s and s:FindFirstChild("total_damage")
+    local id = s and s:FindFirstChild("id")
+    if not (id and (dealt or id.Value == "elyssia_evolved") and owner and owner.Value == game:GetService("Players").LocalPlayer) then
+        return
+    end
+    local o = uuid and col.owned_units[uuid.Value]
+    local e = into[id.Value] or { id = id.Value, damage = 0, spent = 0 }
+    e.o = e.o or o and o.unit_id == id.Value and o or nil -- a spawn or Vegito can carry the uuid of the unit it came from
+    e.damage += dealt and dealt.Value or 0
+    e.level = math.max(e.level or 0, s:FindFirstChild("upgrade") and tonumber(s.upgrade.Value) or 0)
+    e.spent += s:FindFirstChild("total_spent") and s.total_spent.Value or 0
+    into[id.Value] = e
+    return e
+end
+-- Returns the units with their damage. logOnly = the strengths stay as they are.
+function Dungeon.learnRoom(room, logOnly)
+    local col, units = Game.collection(), gone
+    gone = {}
     local folder = workspace:FindFirstChild("_UNITS")
     if not (Hub.RoomPower and room and col and folder) then
         return
     end
     for _, u in folder:GetChildren() do
-        local s = u:FindFirstChild("_stats")
-        local owner, uuid, dealt = s and s:FindFirstChild("player"), s and s:FindFirstChild("uuid"), s and s:FindFirstChild("total_damage")
-        local id = s and s:FindFirstChild("id")
-        if id and dealt and owner and owner.Value == game:GetService("Players").LocalPlayer then
-            local o = uuid and col.owned_units[uuid.Value]
-            local e = units[id.Value] or { id = id.Value, damage = 0 }
-            e.o = e.o or o and o.unit_id == id.Value and o or nil -- a spawn or Vegito can carry the uuid of the unit it came from
-            e.damage += dealt.Value
-            units[id.Value] = e
+        local e = tally(units, u, col)
+        if e then
+            local learn = cfg.learn or {}
+            cfg.learn, learn.air = learn, learn.air or {}
+            learn.air[e.id] = u:GetAttribute("_anti_air") == true or (u:GetAttribute("_anti_air_upgrades") or ""):find("%d") ~= nil
         end
     end
     local list = {}
     for _, e in units do
         table.insert(list, e)
     end
-    local curses = cursesIn(room)
-    Hub.RoomPower.carry(view and view.items or {}, curses)
-    Hub.RoomPower.learn(list, room, curses)
+    local dungeon = room.type ~= "mansion" -- the view can still hold a run that waits
+    local curses = dungeon and cursesIn(room) or {}
+    Hub.RoomPower.carry(dungeon and view and view.items or {}, curses, room)
+    return Hub.RoomPower.learn(list, room, curses, logOnly)
 end
 -- Auto Play's buying order in a dungeon room while Auto Team is on: a function(unit id, level, highest level allowed, yen left) -> damage per yen, "support" for buffers and
 -- supports, nil when nothing is worth it. nil outside such a room.
 function Dungeon.upgradeRates(hotbar)
     local run = cfg.auto and Hub.RoomPower and view and current()
-    local room = run and roomOf(run.room)
+    local mansion = not run and Hub.Mansion and Hub.Mansion.here() or nil
+    local room = run and roomOf(run.room) or mansion
     if not room then
         return nil
     end
-    local curses, Units, helps = cursesIn(room), Game.data("Units"), { [Hub.RoomPower.SPAWNER] = true }
+    local curses, Units, helps = mansion and {} or cursesIn(room), Game.data("Units"), { [Hub.RoomPower.SPAWNER] = true }
     for _, list in { "support", "physical", "magic" } do
         for _, id in cfg.picks[list] or {} do
             helps[id] = true
         end
     end
-    Hub.RoomPower.carry(view.items or {}, curses)
-    return function(id, lvl, goal, yen)
+    if mansion and room.cost > 0 and not Game.highCost() then -- Idol stands
+        room = table.clone(room)
+        room.cost = 0
+    end
+    Hub.RoomPower.carry(not mansion and view.items or {}, curses, room)
+    return function(id, lvl, goal, yen, scoreDamage)
         local u = Units[id]
-        if helps[id] or not u or (u.damage or 0) <= 0 then
+        if (helps[id] and not scoreDamage) or not u or (u.damage or 0) <= 0 then
             return "support"
         end
         return Hub.RoomPower.rate(id, lvl, goal, yen, hotbar, room, curses)
@@ -1453,6 +1518,30 @@ function Dungeon.info()
 end
 
 if Hub.mode == "match" then
+    task.spawn(function()
+        local folder, over = workspace:WaitForChild("_UNITS", 60), workspace:WaitForChild("_DATA", 60)
+        over = over and over:WaitForChild("GameFinished", 60)
+        if not folder or not over then
+            return
+        end
+        table.insert(
+            Hub.connections,
+            folder.ChildRemoved:Connect(function(u)
+                local col = not over.Value and (workspace._wave_num.Value > 0) and Game.collection()
+                if col then
+                    tally(gone, u, col)
+                end
+            end)
+        )
+        table.insert(
+            Hub.connections,
+            workspace._wave_num.Changed:Connect(function(n)
+                if n <= 1 then -- a restart in place clears the field
+                    gone = {}
+                end
+            end)
+        )
+    end)
     task.spawn(function() -- LevelData can be missing for a moment after the teleport
         for _ = 1, 30 do
             if Game.loader().LevelData then
@@ -1477,7 +1566,7 @@ if Hub.mode == "match" then
             if not logged then
                 Core.log("ERROR dungeon log", err)
             end
-            local learned, why2 = pcall(learn, run)
+            local learned, why2 = pcall(Dungeon.learnRoom, roomOf(run.room))
             if not learned then
                 Core.log("ERROR dungeon damage", why2)
             end

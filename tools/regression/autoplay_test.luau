@@ -54,6 +54,21 @@ end
 local BAD = "Cannot place unit here!"
 local function unit(id, x, summon) return { summon = summon, _stats = { id = val(id), FindFirstChild = function(s, n) return rawget(s, n) end }, GetPivot = function() return { Position = Vector3.new(x, 0, 0) } end } end
 
+case("Zombie defaults to four placements only when the cap is missing", function()
+    local cap, learned = run(cut(AP, "local learnedCap = {}", "------------------------------------------------------------------ path")
+        .. "return placementCap, learnedCap", { math = math })
+    local h = { id = "giselle_evolved", def = {}, uuid = "z" }
+    assert(cap(h) == 4)
+    h.def.spawn_cap = 2
+    assert(cap(h) == 2)
+    h.def.spawn_cap = nil
+    h.traits = { { trait = "unique" } }
+    assert(cap(h) == 1)
+    h.traits = {}
+    learned.z = 1
+    assert(cap(h) == 1)
+    assert(cap({ id = "other", def = {}, uuid = "a" }) == 3)
+end)
 case("Curse of Repulsion keeps every unit 9 studs apart, packed or not", function()
     local run_, pack = nil, true
     local spacing = run(cut(AP, "local PACK = 1.0", "local function setupGhost") .. "return spacing", {
@@ -79,7 +94,7 @@ case("Curse of Repulsion: farms outside, Snow Reaper aside, all four Commanders 
         local G = {
             math = math, table = table, Vector3 = Vector3, STEP = 2, ROOT = 1.296, syncLayoutSeed = noop, stad = function() return false end, packed = function() return true end,
             cfg = { ground = 60, hill = 60 }, hb = {}, isFarm = function(d) return d.role == "farm" end, roleOf = function(d) return d.role end,
-            buffKind = function(h) return h.id == "erwin" and "physical" or nil end, plannedRange = function(_, h) return ranges[h.id] end, BUFFS = { erwin = "physical" }, MATE = {},
+            buffKind = function(h) return h.id == "erwin" and "physical" or nil end, plannedRange = function(_, h) return ranges[h.id] end, BUFFS = { erwin = "physical" }, MATE = {}, TRAPPERS = {},
             cell = function(ix, iz) return { pos = Vector3.new(ix * 2, 0, iz * 2), cls = "G", key = ix * 100003 + iz } end,
             ray = function(x, z) return { pos = Vector3.new(x, 0, z), cls = "G", key = x .. "," .. z } end,
             SPIRAL = setmetatable({}, { __index = function(_, k) local x = math.floor(k / 1000 + 0.5) local z = k - x * 1000 return math.max(math.abs(x), math.abs(z)) * 10 end }),
@@ -193,7 +208,7 @@ case("Stadium arena with its switch off: units still go to the base, not to the 
         local cfg = { distance = 50, unit = {} }
         local center, store = run(cut(AP, "local function stad()", "local function upOn()") .. cut(AP, "local copyNo = 0", "-----------") .. "return centerFor, store", {
             Hub = { Stadium = { inArena = function() return here end, profile = function() return false end } }, cfg = cfg, pcall = pcall,
-            StadiumPlay = { arenaCenter = function() return base end }, pickedSpot = noop, Sac = { ID = "griffin" }, auraPoint = noop, pathPoint = function() return path end,
+            AutoPlay = { center = noop }, StadiumPlay = { arenaCenter = function() return base end }, pickedSpot = noop, Sac = { ID = "griffin" }, auraPoint = noop, pathPoint = function() return path end,
         })
         assert(center(1, { id = "goku" }) == (here and base or path) and store() == cfg.unit, tostring(here))
     end
@@ -258,6 +273,120 @@ case("the stats line is written when only the Stadium tab runs Auto Play, one fi
     assert(line.user == "Someone" and line.counts.placed == 9 and G.counts.placed == 0)
 end)
 
+case("Adaptive: compare farm plans with exhaustive whole-level combinations", function()
+    local farm = run(cut(AP, "-- Adaptive evaluates", "local function adaptivePick") .. "return adaptiveFarm", {
+        table=table, farmAt=function(d,l) return d.income[l+1] end,
+        upCost=function(u,d,l) return math.ceil(d.cost[l+1]*u.scale) end,
+    })
+    local b = {cost={1500,3000,4500,7500,10000,12500}, income={250,750,1500,3000,5000,8000,10000}}
+    local c = {cost={1000,1750,2500,3000}, income={200,500,1000,1750,2500}}
+    local function check(start, money, waves, scale)
+        local farms = {}
+        for i, d in {b,c,c,c} do
+            local lvl = i==1 and start or 0
+            farms[i]={unit={scale=scale,_stats={FindFirstChild=noop}},def=d,lvl=lvl,goal=#d.cost,cost=math.ceil(d.cost[lvl+1]*scale),isfarm=true}
+        end
+        local best=0
+        local function visit(i,left,extra)
+            local f=farms[i]
+            if not f then
+                best=math.max(best,waves and extra*waves-(money-left) or extra)
+                return
+            end
+            for l=f.lvl,f.goal do
+                if l>f.lvl then left-=math.ceil(f.def.cost[l]*scale) end
+                if left<0 then break end
+                visit(i+1,left,extra+f.def.income[l+1]-f.def.income[f.lvl+1])
+            end
+        end
+        visit(1,money,0)
+        local left,gain=money,0
+        while true do
+            local f=farm(farms,left,waves)
+            if not f then break end
+            left-=f.cost
+            assert(left>=0 and f.lvl<f.goal)
+            gain+=f.def.income[f.lvl+2]-f.def.income[f.lvl+1]
+            f.lvl+=1
+            f.cost=math.ceil((f.def.cost[f.lvl+1] or math.huge)*scale)
+        end
+        assert((waves and gain*waves-(money-left) or gain)==best)
+        return gain
+    end
+    assert(check(0,4500,nil,1)==1400)
+    assert(check(1,4500,nil,1)==1100)
+    assert(check(2,4500,nil,1)==1500)
+    for _, scale in {1,0.8,1.5} do
+        for _, waves in {0,2,4,12} do
+            for _, money in {999,1500,4500,7500,15000,45000,90000} do check(0,money,waves,scale) end
+        end
+    end
+end)
+case("Adaptive: survival, support unlocks, early exits, manual caps and late upgrades", function()
+    local cfg = {method="adaptive",ulimit={},uwave={}}
+    local hb,units={},{}
+    local money,wave,state,finish=val(4500),val(1),{hp=100,max_hp=100},15
+    for i,id in {"bulma","toji_evolved","giselle_evolved","rukia_bankai_evolved"} do
+        hb[i]={id=id,def={id=id,cost=1500}}
+        units[i]={slot=i,_stats={id=val(id),upgrade=val(0),max_upgrade=val(5),FindFirstChild=noop}}
+    end
+    local upgrade,pick=run("local METHODS={'a','b','c','d','e','adaptive'}\n"..cut(AP,"-- A dungeon room with Auto Team on: bought","local looping = false").."return upgradeList,pickUpgrade",{
+        BUFFS={erwin='physical'},cfg=cfg,hb=hb,Hub={},AutoPlay={endWave=function() return finish end},Game={state=function() return state end},
+        LP={_stats={resource=money}},workspace={_wave_num=wave},upBlock={},upOn=function() return true end,stadSet=noop,
+        Sac={push=noop,over=noop},slotOf=function(_,u) return u.slot end,isIdol=noop,isFarm=function(d) return d.id=="bulma" end,
+        roleOf=function() return "dps" end,plannedPower=function() return 1 end,dpsAt=function(d,l) return d.dps and d.dps[l] or l end,
+        upCost=function(_,d,l) return d.prices and d.prices[l+1] or d.cost end, farmAt=function(_,l) return 250+l*500 end,os=os,table=table,math=math,tostring=tostring,
+    })
+    local function nextUp() return pick(upgrade(units),money.Value,100) end
+    assert(#upgrade(units)==3 and nextUp().unlock)
+    cfg.uwave[4]=2
+    assert(nextUp().slot==1)
+    state.hp=30
+    assert(nextUp().slot==2 and nextUp().first)
+    state.hp=100
+    wave.Value=2
+    assert(nextUp().slot==2)
+    units[2]._stats.upgrade.Value=1
+    assert(nextUp().unlock)
+    units[4]._stats.upgrade.Value=1
+    assert(nextUp().slot==1)
+    units[4]._stats.upgrade.Value=0
+    finish=4
+    assert(nextUp().slot==4)
+    units[4]._stats.upgrade.Value=1
+    assert(nextUp().slot==2)
+    cfg.ulimit[2]=-2
+    assert(nextUp().slot==4 and not nextUp().support)
+    cfg.ulimit[4]=1
+    assert(nextUp()==nil)
+    cfg.ulimit[2]=-1
+    assert(nextUp().slot==2)
+    cfg.uwave[2]=4
+    assert(nextUp()==nil)
+    finish=nil
+    state.last_wave=true
+    assert(nextUp()==nil)
+    state.last_wave=false
+    assert(nextUp().slot==1)
+    state.last_wave=true
+    cfg.ulimit[4]=0
+    local snow=units[4]._stats
+    snow.upgrade.Value,snow.max_upgrade.Value=5,8
+    hb[4].def.dps={[5]=9800/6,[6]=11200/7,[7]=15400/6.5,[8]=22400/6.5}
+    hb[4].def.prices={[6]=16000,[7]=25000,[8]=30000}
+    money.Value=40999
+    assert(nextUp()==nil)
+    money.Value=41000
+    assert(nextUp().slot==4)
+    cfg.ulimit[4]=6
+    assert(nextUp()==nil)
+    cfg.ulimit[4]=0
+    units[5]={slot=4,_stats={id=snow.id,upgrade=val(0),max_upgrade=val(8)}}
+    hb[4].def.prices[1]=2200
+    assert(nextUp().unit==units[5] and nextUp().unlock)
+    units[5]._stats.id=val('erwin')
+    for _,e in upgrade(units) do assert(e.unit~=units[5],'buffers are only upgraded for Griffin') end
+end)
 -- Map Picker -----------------------------------------------------------------------------------------------
 case("dungeon room: farms and cheap buffer levels first, then by value; saving up blocks only poor buys", function()
     local wave = val(5)
@@ -268,18 +397,22 @@ case("dungeon room: farms and cheap buffer levels first, then by value; saving u
         hb[i] = { id = u[1], def = defs[u[1]] }
         units[i] = { slot = i, _stats = { id = val(u[1]), upgrade = val(0), max_upgrade = val(5), total_spent = val(0) } }
     end
-    local phoenix
+    local phoenix, pace, scale, idol = nil, nil, 1, "buffer"
+    local money = val(0)
     local list, pick, METHODS = run("local METHODS = {'a', 'b', 'c', 'd', 'e'}\n" .. cut(AP, "-- A dungeon room with Auto Team on: bought", "local looping = false") .. "return upgradeList, pickUpgrade, METHODS", {
-        Hub = { Phoenix = { lead = function() return phoenix end }, Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
-        LP = { _stats = { resource = val(0) } }, workspace = { _wave_num = wave }, cfg = { ulimit = {}, uwave = {}, uorder = {}, method = "a" }, upBlock = {},
+        BUFFS = {}, roleOf = function() return "dps" end, isIdol = function(id) return id == idol end, Game = { modifier = function() return scale end }, Hub = { Mansion = { pace = function() return pace end }, Phoenix = { lead = function() return phoenix end }, Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
+        LP = { _stats = { resource = money } }, workspace = { _wave_num = wave }, cfg = { ulimit = {}, uwave = {}, uorder = {}, method = "a" }, upBlock = {},
         upOn = function() return true end, stad = function() return false end, stadSet = function() return false end, Sac = { push = noop, over = noop }, slotOf = function(_, u) return u.slot end,
-        upCost = function(_, d) return d.cost end, isFarm = function(d) return d == defs.farm end, farmAt = function(_, l) return l * 1000 end,
+        upCost = function(_, d) return d.cost end, isFarm = function(d) return d == defs.farm or d.second end, farmAt = function(_, l) return l * 1000 end,
         paysBack = function() return true end, dpsAt = function(_, l) return l end, os = os, table = table, math = math, tostring = tostring,
     })
     local l = list(units)
     local order = {}
     for i, e in l do order[i] = e.id end
-    assert(table.concat(order, " ") == "buffer farm dps side poor", table.concat(order, " "))
+    assert(table.concat(order, " ") == "farm buffer dps side poor", table.concat(order, " "))
+    scale = 2 -- High Cost: Idol's own upgrades lower nothing
+    for _, e in list(units) do assert(e.id ~= "buffer") end
+    scale = 1
     phoenix = units[2] -- a Phoenix on his way to max: only he and the farms
     local two = list(units)
     assert(#two == 2 and two[1].id == "farm" and two[2].unit == phoenix, #two .. " left")
@@ -292,6 +425,21 @@ case("dungeon room: farms and cheap buffer levels first, then by value; saving u
     assert(pick(l, 1000, 1).id == "dps") -- waits
     wave.Value = 14
     assert(pick(l, 1000, 1).id == "poor")
+    -- the farm in the first slot comes before a cheaper one behind it; both come before the buffer
+    table.insert(units, { slot = 7, _stats = { id = val("farm"), upgrade = val(1), max_upgrade = val(5), total_spent = val(0) } })
+    hb[7] = { id = "farm", def = { cost = 100, farm_amount = 1, second = true } }
+    local farms = list(units)
+    assert(farms[1].slot == 5 and farms[2].slot == 7 and farms[3].id == "buffer")
+    assert(pick(farms, 500, 1).slot == 7) -- Bulma too dear: what there is goes to the next farm
+    -- Mansion: the first damage unit's next level comes first while it is behind its pace
+    defs.dps.cost, pace = 4500, 1
+    assert(list(units)[1].id == "dps" and list(units)[1].first)
+    units[1]._stats.upgrade.Value = 1 -- on pace: farms again
+    assert(list(units)[1].id == "farm")
+    defs.dps.cost, pace, money.Value = 8000, 3, 15000 -- dear: only when as much is left for the farms
+    assert(list(units)[1].id == "farm")
+    money.Value = 16000
+    assert(list(units)[1].id == "dps")
 end)
 case("map picker: nothing is drawn until its tab is on screen, then once", function()
     for _, c in { { "swordsmith", nil, "swordsmith" }, { nil, nil, "first" }, { "swordsmith", { id = "picked" }, nil } } do
@@ -308,6 +456,68 @@ case("map picker: nothing is drawn until its tab is on screen, then once", funct
             Core = { log = function(...) error(table.concat({ ... }, " ")) end }, pcall = pcall, table = table })
         assert(#drawn == (c[3] and 1 or 0) and drawn[1] == c[3], #drawn .. " drawn")
     end
+end)
+
+case("Best Spot: soonest and longest reach, ahead of the enemies on the field, on the unit's own ground", function()
+    local samples = {}
+    for x = 0, 200, 2 do table.insert(samples, { p = Vector3.new(x, 0, 0), prog = x / 300 }) end
+    for z = 2, 100, 2 do table.insert(samples, { p = Vector3.new(200, 0, z), prog = (200 + z) / 300 }) end
+    local AutoPlay, road = {}, false
+    run(cut(AP, "function AutoPlay.bestSpot", "-- Same as cell() for any point"), { AutoPlay = AutoPlay, math = math, STEP = 2, lanes = { { samples = samples, length = 300 } },
+        cell = function(ix, iz)
+            if iz == 0 and not road then return false end
+            return { pos = Vector3.new(ix * 2, 0, iz * 2), cls = iz < 0 and "H" or "G" }
+        end })
+    local open = AutoPlay.bestSpot(20, 20, false, {})
+    assert(open.X <= 24 and open.Z > 0, "starts near the spawn, beside a path it cannot stand on")
+    assert(AutoPlay.bestSpot(20, 20, true, {}).Z < 0, "hill unit")
+    local late = AutoPlay.bestSpot(20, 20, false, { 0.5 })
+    assert(late.X >= 150, "ahead of enemies already half way: " .. late.X)
+    road = true
+    assert(AutoPlay.bestSpot(20, 20, false, {}).Z >= 0)
+    for z = 1, #samples do samples[z] = nil end
+    assert(AutoPlay.bestSpot(20, 20, false, {}) == nil)
+end)
+
+case("Best Spot leak check: cheapest buy that kills in reach, waits only when it helps, catches what already passed", function()
+    local samples = {}
+    for x = 0, 200, 2 do table.insert(samples, { p = Vector3.new(x, 0, 0), prog = x / 200 }) end
+    local foe, units, hb = nil, {}, {}
+    local AutoPlay = {}
+    local G = { AutoPlay = AutoPlay, math = math, table = table, STEP = 2, TRAPPERS = {}, hb = hb, lanes = { { samples = samples, length = 200 } }, pickedSpot = noop,
+        slotOf = function(_, u) return u.slot end, homeOf = function() return Vector3.new(50, 0, 0) end, isFarm = function(d) return d.farm end, roleOf = function(d) return d.farm and "farm" or "dps" end,
+        dpsAt = function(d, l) return d.dps * (l + 1) end, cell = function(ix, iz) return { pos = Vector3.new(ix * 2, 0, iz * 2), cls = "G" } end }
+    run(cut(AP, "function AutoPlay.bestSpot", "-- Same as cell() for any point") .. cut(AP, "function AutoPlay.guard", "-- Enemy trail: ground enemies"), G)
+    AutoPlay.foes = function() return { foe } end
+    AutoPlay.center = function() return Vector3.new(50, 0, 0) end
+    AutoPlay.freshDps = function(h) return h.def.dps end
+    hb[1] = { id = "carry", def = { dps = 100, range = 21 } }
+    hb[2] = { id = "side", def = { dps = 50, range = 21 } }
+    local stats = { damage = val(100), range = val(20), attack_cooldown = val(1) }
+    stats.FindFirstChild = function(s, n) return rawget(s, n) end
+    units[1] = { slot = 1, _stats = stats }
+    local up = { unit = units[1], slot = 1, lvl = 0, cost = 1000, id = "carry" }
+    local side = { slot = 2, h = hb[2], cost = 300 }
+    local farm = { slot = 3, h = { def = { farm = true } }, farm = true, cost = 1 }
+    local function buy(health, i, money, rate) foe = { lane = 1, i = i, health = health, pace = 2 } return AutoPlay.guard(units, { farm, side }, { up }, money, rate or 1) end
+    assert(buy(1000, 1, 9999) == nil, "dies in reach: nothing to do") -- about 2,100 damage while in reach
+    local g = buy(2000, 1, 9999)
+    assert(g.place == side and not g.wait and not g.center, "a cheap second unit closes the gap for less than the level")
+    side.cost = 5000
+    g = buy(2000, 1, 9999)
+    assert(g.up == up and not g.wait, "the level is cheaper now")
+    g = buy(2000, 1, 990)
+    assert(g.up == up and g.wait, "a moment of saving")
+    assert(buy(2000, 1, 0) == nil, "too far off: farms as usual")
+    side.cost = 300
+    g = buy(2000, 45, 9999)
+    assert(g.place == side and g.center and g.center.X > 88, "walked past the team: the next unit stands ahead of it")
+    units[1] = nil
+    assert(buy(2000, 1, 9999) == nil, "no fighter yet")
+    -- the first spot: enemies with more health than a short stretch allows pull it to where the path is longest in reach
+    for z = 2, 30, 2 do table.insert(samples, { p = Vector3.new(200, 0, z), prog = 1 }) end
+    for x = 198, 150, -2 do table.insert(samples, { p = Vector3.new(x, 0, 30), prog = 1 }) end
+    assert(AutoPlay.bestSpot(20, 20, false, {}, 0).X < 60 and AutoPlay.bestSpot(20, 20, false, {}, 80).X > 150)
 end)
 
 local bad = 0

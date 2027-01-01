@@ -16,6 +16,8 @@ local TAB_LIST = {
     { "Stadium", "castle" },
     { "Halloween", "ghost" },
     { "Dungeon", "skull" },
+    { "Mansion", "castle" },
+    { "Tournament", "trophy" },
     { "Game", "swords" },
     { "Units", "sparkles" },
     { "Auto Play", "bot", "AutoPlay" },

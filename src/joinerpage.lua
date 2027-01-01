@@ -14,6 +14,7 @@ local HEAD, LISTW = 30, 234
 local BODY = HEAD + 9
 local OWN_TAB = { -- modes set up in their own tab
     ["Dungeon Run"] = "Dungeon",
+    ["Infinity Mansion"] = "Mansion",
     ["Summer Hunt"] = "Summer",
     ["Misty Village"] = "Misty",
     ["Misty Tower"] = "Misty",

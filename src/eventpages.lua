@@ -621,6 +621,7 @@ if Stadium and AP and AP.stadiumView and HW and HW.shop and Hub.Halloween and Hu
                     "StadiumBuyMax",
                 })
                 card(r, "NPC Challenges", { "HalloweenChallenge", "HalloweenChallengeIds" })
+                card(r, "Charms", { "StadiumAutoCharms", "StadiumCharmPreset", "StadiumDelCharms", "StadiumDelRarity" })
             end,
         },
         {

@@ -41,4 +41,22 @@ assert(x == 0, "Vego stays on the origin when Carrot is in range from there")
 repulsion = true
 x = best(commander, { unit("erwin", -20, "physical", 0, 15, "physical"), unit("a", 20, "physical", 5, 20) })
 assert(math.abs(x - 20) <= 14.25, "Curse of Repulsion: the damage unit comes before the other Commander")
+-- Captain: a path along X to the base at 60; a high hill over its end, a low hill at x = 30, ground elsewhere
+do
+    local samples = {}
+    for x = 0, 60 do table.insert(samples, { p = at(x), prog = x / 60 }) end
+    local lowHill = false
+    local spots = luau.load(cut("local ROAD_UP", "-- Ground units may stand") .. "\nreturn trapSpots", { environment = { math = math, table = table, STEP = 1, lanes = { { samples = samples } },
+        cell = function(ix, iz)
+            local hill = iz >= 3 and (ix >= 40 and 12 or lowHill and ix >= 52 and 3) or nil
+            if lowHill and ix >= 52 and iz >= 3 then hill = 3 end
+            return { pos = { X = ix, Y = hill or 1.25, Z = iz }, cls = hill and "H" or "G" }
+        end } })()
+    local s = spots(10)
+    assert(#s > 0 and s[1].cls == "G" and s[1].prog[1] == 1, "ground at the base: the high hill does not reach the road")
+    for _, e in s do assert(e.cls ~= "H" and math.abs(e.pos.Z) <= 9.5, "every spot reaches the path") end
+    lowHill = true
+    s = spots(10)
+    assert(s[1].cls == "H" and s[1].prog[1] == 1, "a low hill at the back comes first")
+end
 print("reach_test ok")

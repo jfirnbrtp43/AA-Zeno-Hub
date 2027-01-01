@@ -68,12 +68,18 @@ local function world(o)
     local finished = { Value = true }
     Hub.reload = function() x.reloads = (x.reloads or 0) + 1 end
     env.ZenoHub, x.Hub = Hub, Hub
+    local function signal(key) return { Connect = function(_, fn) x[key] = fn return { Disconnect = noop } end } end
+    local data = { FindFirstChild = function() return finished end, WaitForChild = function() return finished end }
+    x.field = { ChildRemoved = signal("left"), GetChildren = function() return x.standing or {} end }
+    x.workspace = { _wave_num = { Value = 5, Changed = signal("wave") },
+        FindFirstChild = function(_, n) return n == "_UNITS" and x.field or data end, WaitForChild = function(_, n) return n == "_UNITS" and x.field or data end }
+    x.me = { Name = "me" }
     x.M = luau.load(src, { environment = {
-        workspace = { FindFirstChild = function() return { FindFirstChild = function() return finished end } end },
+        workspace = x.workspace,
         getgenv = function() return env end, script = {}, isfile = function() return false end, writefile = noop, appendfile = noop,
         task = { wait = function(n) clock += n or 0.03 end, spawn = function(f, ...) f(...) end }, os = { clock = function() return clock end, date = os.date, time = os.time },
         game = { GetService = function(_, n)
-            return n == "ReplicatedStorage" and { WaitForChild = function() return endpoints end } or n == "Players" and { LocalPlayer = { Name = "me" } }
+            return n == "ReplicatedStorage" and { WaitForChild = function() return endpoints end } or n == "Players" and { LocalPlayer = x.me }
                 or { JSONEncode = function(_, v) return serde.encode("json", v) end }
         end },
     } })(Hub)
@@ -427,6 +433,26 @@ case("auto team: the money of a room, one Unique copy against three dear ones", 
         end
         return P.teams(list, 2, {}, {}, room, {})[1].score
     end
+    -- a Mansion room pays too little for Vegito: the pair is worth no more than without the fusion
+    local function poor(fuse) Hub.Core.config.autoplay.fuse = fuse P.carry({}, {}, { money = 0.5 }) local n = pair({}) P.carry({}, {}) return n end
+    eq(poor(nil), poor(false)) Hub.Core.config.autoplay.fuse = nil
+    -- Enel: a weak storm unit next to him beats a stronger one that is not, and Vegito gains from him
+    Units.enel_evolved = { damage = 657, attack_cooldown = 7, cost = 1400, _base_damage_type = "magic", _secondary_damage_types = { lightning_damage = true } }
+    Units.spark = { damage = 300, attack_cooldown = 1, cost = 1000, _secondary_damage_types = { lightning_damage = true }, upgrade = { { cost = 20000, damage = 500 } } }
+    Units.stone = { damage = 300, attack_cooldown = 1, cost = 1000, upgrade = { { cost = 20000, damage = 550 } } }
+    local function best(ids, n)
+        local list = {}
+        for _, id in ids do table.insert(list, P.unit(id, { unit_id = id, mult = id == "enel_evolved" and 60 or 10, traits = { { trait = "unique" } } }, {}, {})) end
+        local b = P.teams(list, n, {}, {}, {}, {})[1]
+        table.sort(b.units)
+        return table.concat(b.units, " "), b.score
+    end
+    eq((best({ "spark", "stone" }, 1)), "stone")
+    eq((best({ "enel_evolved", "spark", "stone" }, 2)), "enel_evolved spark")
+    local _, apart = best({ "enel_evolved", "stone" }, 2)
+    local _, together = best({ "enel_evolved", "spark" }, 2)
+    assert(together > apart * 1.1, together / apart)
+    Units.enel_evolved, Units.spark, Units.stone = nil, nil, nil
     local light = { weak_against = { { damage_type = "light_damage", amplification = 2 } } }
     local on = pair(light)
     Hub.Core.config.autoplay.fuse = false
@@ -438,6 +464,211 @@ case("auto team: a true damage unit wins a near tie, not a clear gap", function(
     local function unit(uuid, kind, gain) return { uuid = uuid, id = uuid, kind = kind, elements = {}, buys = { { cost = 1000, gain = gain, rate = gain / 1000 } } } end
     eq(best({ unit("a", "physical", 100), unit("b", "true", 97) }), "b")
     eq(best({ unit("a", "physical", 100), unit("b", "true", 90) }), "a")
+end)
+case("room power: resistances decide, true damage ignores them, High Cost shrinks the money", function()
+    local one = { calculate_static_stat_multiplier = function() return 1 end }
+    local function unit(kind, element) return { damage = 100, attack_cooldown = 1, cost = 1000, _base_damage_type = kind, _secondary_damage_types = element and { [element] = true } or nil, upgrade = { { cost = 50000, damage = 1000 }, { cost = 100000, damage = 2000 } } } end
+    local Units = { phy = unit("physical"), mag = unit("magic"), fire = unit("magic", "fire_damage"), pure = unit("true_damage"), megumi2_evolved = unit("magic") }
+    local cfg = {}
+    local H = { Core = { config = { autoplay = {} }, log = noop }, Dungeon = { cfg = cfg },
+        Game = { data = function() return Units end, loader = function() return { load_core_service = function() return one end } end } }
+    local P = luau.load(fs.readFile("src/roompower.lua"), { environment = { script = {} } })(H)
+    local function alone(id, room)
+        P.carry({}, {}, room)
+        local c = P.unit(id, { unit_id = id, traits = { { trait = "unique" } } }, room, {})
+        P.teams({ c }, 1, {}, {}, room, {})
+        return c.alone
+    end
+    Units.elyssia_evolved = unit("magic")
+    Units.elyssia_evolved.spawn_cap = 2
+    cfg.learn = { version = 2, fix = { elyssia_evolved = 0.25, megumi2_evolved = 1.2 } }
+    P.carry({}, {}, {})
+    local ely = { unit_id = "elyssia_evolved", traits = {} }
+    eq(P.unit("e", ely, {}, {}).copies, 2)
+    ely.traits = { { trait = "unique" } }
+    eq(P.unit("e", ely, {}, {}).copies, 1)
+    eq(cfg.learn.fix.elyssia_evolved, nil) eq(cfg.learn.fix.megumi2_evolved, 1.2)
+    local parent = { id = ely.unit_id, o = ely, damage = 30 }
+    P.learn({ parent, { id = "elyssia_eel", damage = 10 }, { id = "elyssia_jellyfish", damage = 20 },
+        { id = "phy", o = { unit_id = "phy" }, damage = 900 } }, {}, {})
+    eq(parent.damage, 30) eq(cfg.learn.fix.elyssia_evolved, nil) eq(cfg.learn.fix.phy, nil)
+    cfg.learn.fix.megumi2_evolved = nil
+    local plain, room260 = {}, { resist = { magic = 183, physical = 36 } }
+    assert(math.abs(alone("mag", room260) / alone("mag", plain) - 100 / 283) < 1e-6)
+    assert(alone("phy", room260) > 2 * alone("mag", room260) and alone("pure", room260) == alone("pure", plain))
+    assert(math.abs(alone("fire", { resist = { magic = 40, fire = 70 } }) / alone("fire", plain) - 100 / 140 * 100 / 170) < 1e-6)
+    assert(math.abs(alone("fire", { weak_against = { { damage_type = "fire_damage", amplification = 1.27 } } }) / alone("fire", plain) - 2.27) < 1e-6) -- shown as x2.3
+    assert(alone("phy", { cost = 1 }) < alone("phy", plain))
+    -- the Warlord's damage is Megumi's
+    local o = function(id) return { unit_id = id, traits = {} } end
+    P.carry({}, {})
+    P.learn({ { id = "megumi2_evolved", o = o("megumi2_evolved"), damage = 1 }, { id = "mahoraga", damage = 1 }, { id = "pure", o = o("pure"), damage = 900 } }, plain, {})
+    assert(cfg.learn.fix.pure > 1 and cfg.learn.fix.megumi2_evolved < 1)
+end)
+case("room power: a buffer or Zombie can make the tenth solo unit the strongest pick", function()
+    local P = luau.load(fs.readFile("src/roompower.lua"))({ Core = {}, Game = {} })
+    P.carry({}, {}, {})
+    local list = {}
+    for i = 1, 10 do
+        local id = "unit" .. i
+        local gain = i == 10 and 90 or 100
+        list[i] = { id = id, uuid = id, kind = i == 10 and "magic" or "physical", summons = i == 10,
+            elements = {}, buys = { { cost = 100000, gain = gain, rate = gain / 100000 } } }
+    end
+    local source = fs.readFile("src/roompower.lua"):gsub("local TOP = 9", "local TOP = 99")
+    local full = luau.load(source)({ Core = {}, Game = {} })
+    full.carry({}, {}, {})
+    local function compare(buffers, helpers)
+        local actual = P.teams(list, 2, buffers, helpers, {}, {})[1]
+        local all = full.teams(list, 2, buffers, helpers, {}, {})
+        eq(#all, #list * (#list - 1) / 2 + #list)
+        eq(actual.score, all[1].score)
+        return actual
+    end
+    local magic = compare({ magic = "buffer" }, {})
+    eq(magic.kind, "magic") eq(magic.units[1], "unit10")
+    local zombie = compare({}, { { uuid = "z", spawns = 1, price = 5600 } })
+    eq(zombie.helper, "z") eq(zombie.units[1], "unit10")
+    for i = 11, 13 do
+        local c = table.clone(list[1])
+        c.id, c.uuid = "unit" .. i, "unit" .. i
+        table.insert(list, c)
+        eq(compare({ magic = "buffer" }, {}).units[1], "unit10")
+        eq(compare({}, { { uuid = "z", spawns = 1, price = 5600 } }).units[1], "unit10")
+    end
+end)
+case("room power: whole purchases, affordable prefixes, locked successors and independent copies", function()
+    local source = fs.readFile("src/roompower.lua")
+    local chunk = source:gsub("return Power%s*$", "return {buy=purchases, list=shopping, spend=spend}")
+    local P = luau.load(chunk)({})
+    local buys = P.buy({damage=10}, {90, 990, 5, 1}, 2, 1, 10)
+    local list = P.list({{buys=buys, factor=1}})
+    eq(P.spend(list, 9), 0)
+    eq(P.spend(list, 99), 10)
+    eq(P.spend(list, 100), 1000)
+    eq(P.spend(list, 105), 1001)
+    local pair = P.list({{buys={buys[1],buys[2],buys[1],buys[2]},factor=1}})
+    eq(P.spend(pair, 115), 1011)
+    local other = P.buy({damage=12}, {}, 0, 1, 30)
+    eq(P.spend(P.list({{buys=buys,factor=1},{buys=other,factor=1}}), 40), 22)
+end)
+case("room power: when Zombie, Reaper and Toji are worth their place (speed, range, cost, flying)", function()
+    local one = { calculate_static_stat_multiplier = function() return 1 end }
+    local Units = { toji_evolved = { damage = 290, attack_cooldown = 1, cost = 1000, _base_damage_type = "true_damage" }, hill = { damage = 290, attack_cooldown = 1, cost = 1000, hill_unit = true },
+        megumi2_evolved = { damage = 95, attack_cooldown = 1, cost = 1400, _base_damage_type = "magic", attributes = { Summon = true } }, giselle_evolved = { cost = 1400, spawn_cap = 4 } }
+    local cfg = {}
+    local H = { Core = { config = { autoplay = {} }, log = noop }, Dungeon = { cfg = cfg },
+        Game = { data = function() return Units end, loader = function() return { load_core_service = function() return one end } end } }
+    local P = luau.load(fs.readFile("src/roompower.lua"), { environment = { script = {} } })(H)
+    H.Core.config.autoplay.unit = { giselle_evolved = {limit=2} }
+    local boost, copies = P.blessing({traits={}})
+    eq(boost, 0.5) eq(copies, 2)
+    eq(P.blessing({traits={}}, {_curse_solitude=true}), 0.25)
+    H.Core.config.autoplay.unit = {}
+    local zombie = P.blessing({ traits = {} })
+    eq(zombie, 1) eq(P.blessing({ traits = { { trait = "unique" } } }), 0.25)
+    local function gain(id, helper, room) -- what the helper adds to this unit's damage
+        P.carry({}, {}, room)
+        local function best(helpers)
+            local top = 0
+            for _, t in P.teams({ P.unit(id, { unit_id = id, traits = { { trait = "unique" } } }, room, {}) }, 2, {}, helpers, room, {}) do top = math.max(top, t.score) end
+            return top
+        end
+        return best({ helper }) / best({})
+    end
+    local z, reaper = { uuid = "z", spawns = zombie, price = 5600 }, { uuid = "r", all = true }
+    assert(gain("megumi2_evolved", z, {}) > 1.3) -- the money reaches the Warlord
+    eq(gain("megumi2_evolved", z, { cost = 1 }), 1) -- prices doubled: it never does
+    assert(gain("toji_evolved", reaper, { speed = 2 }) > gain("toji_evolved", reaper, {}) + 0.2)
+    assert(gain("toji_evolved", reaper, { length = 0.5 }) > gain("toji_evolved", reaper, { length = 1.5 }) + 0.2) -- short map
+    assert(gain("toji_evolved", reaper, { speed = 2 }) > gain("megumi2_evolved", reaper, { speed = 2 }) + 0.2) -- the Warlord needs no slow
+    eq(gain("toji_evolved", reaper, { speed = 1.5, nostun = true }), 1) eq(gain("toji_evolved", reaper, { flying = 1 }), 1)
+    local function alone(id, room) P.carry({}, {}, room) local c = P.unit(id, { unit_id = id, traits = {} }, room, {}) P.teams({ c }, 1, {}, {}, room, {}) return c.alone end
+    assert(math.abs(alone("toji_evolved", { flying = 1 }) / alone("toji_evolved", {}) - 0.5) < 1e-6) eq(alone("hill", { flying = 1 }), alone("hill", {}))
+    cfg.learn.air.toji_evolved = true eq(alone("toji_evolved", { flying = 1 }), alone("toji_evolved", {}))
+end)
+case("mansion: room 260 and 261 as the game describes them, the next team after a loss", function()
+    local mods = { tank = { _strong_against_add = { { damage_type = "physical", resistance = 45 }, { damage_type = "magic", resistance = 45 } } }, cost = { game_mods = { player_cost_scale = 1.75 } }, fast = { scaled_stats_mod = { speed = 2 } }, short = { base_stat_mul = { range = 0.55 } }, fly = { add_enemy_modifiers = { Flying = true } } }
+    local config = { joiner = { mansion = { auto = true } } }
+    local applied, nth, early
+    local H = { mode = "lobby", connections = {}, Core = { config = config, log = noop, save_config = noop },
+        Summer = { apply = function(t) applied = t return true end }, Dungeon = { teamIn = function(room, _, n) nth, early = n, room.early return { "a" }, "physical" end },
+        Game = { data = function() return mods end, invoke = function() return 7 end, collection = function() return { owned_units = { a = { unit_id = "a" } }, equipped_units = {} } end,
+            loader = function() return { load_core_service = function() return { get_world_for_floor = function() return 1, 2, 3, 4, {}, { { damage_type = "magic", resistance = 183 } }, { { id = "tank" }, { id = "cost" } }, nil end } end } end } }
+    local M = luau.load(fs.readFile("src/mansion.lua"), { environment = { script = {}, game = { GetService = function() return {} end }, workspace = { _wave_num = { Value = 3 } } } })(H)
+    local r = M.room(260)
+    eq(r.resist.magic, 228) eq(r.resist.physical, 45) eq(r.cost, 0.75)
+    eq(M.make(1, {}, {}, {}, "mana").resist.physical, 150)
+    assert(M.equip(260) and applied[1] == "a" and M.swapped and nth == 0)
+    config.joiner.mansion.lost = { floor = 260, n = 5 }
+    M.equip(260) eq(nth, 1)
+    M.equip(261) eq(nth, 0)
+    local w = M.make(1, {}, {}, { { id = "fast" }, { id = "short" }, { id = "fly" } }, "fire")
+    eq(w.speed, 3) eq(w.range, 0.55) eq(w.flying, 1) eq(w.nostun, true)
+    -- lost in the first waves: the early ranking, from its best team on
+    config.joiner.mansion.lost = { floor = 260, n = 1, early = true }
+    M.equip(260) eq(nth, 0) eq(early, true)
+    -- Smart Skip is its own switch, for every Mansion room
+    H.mode = "match"
+    local L = { _gamemode = "infinite_tower", _infinite_tower_floor = 261 }
+    H.Game.loader = function() return { LevelData = L } end
+    config.joiner.mansion.auto = true eq(M.pace(3), 2)
+    config.joiner.mansion.lost = { floor = 261, n = 5 } eq(M.pace(3), 5) config.joiner.mansion.lost = nil
+    eq(M.smartSkip(), false) config.joiner.mansion.skip, config.joiner.mansion.auto = true, false eq(M.smartSkip(), true)
+    L._gamemode = "story" eq(M.smartSkip(), false)
+    eq(M.maySkip(2, 9, 9), true) eq(M.maySkip(3, 9, 10), false) eq(M.maySkip(3, 1, 10), true) eq(M.maySkip(3, 0, 0), false)
+    H.mode = "lobby"
+    config.joiner.mansion.auto, applied = false, nil
+    assert(M.equip(260) and not applied and not M.swapped)
+end)
+case("mansion log: every finished room once, newest first, capped, also with Auto Team off", function()
+    local finished, file, writes, dry
+    local L = { _gamemode = "infinite_tower", _infinite_tower_floor = 300, _difficulty = "Hard", _levelmodifiers = { { id = "fast" } } }
+    local cfg = { auto = true }
+    local H = { mode = "match", connections = {}, Core = { config = { joiner = { mansion = cfg } }, log = function(...) error(table.concat({ ... }, " ")) end, save_config = noop, paths = { data = "D" } },
+        Dungeon = { learnRoom = function(_, logOnly) dry = logOnly return { { id = "toji", damage = 75.5, level = 7 }, { id = "vegito", damage = 25 }, { id = "eel", damage = 0 } } end },
+        Game = { data = function() return {} end, loader = function() return { LevelData = L } end,
+            collection = function() return { owned_units = { a = { unit_id = "bulma" }, b = { unit_id = "toji" } }, equipped_units = { ["1"] = "a", ["3"] = "b" } } end } }
+    local endpoint = { server_to_client = { WaitForChild = function() return { OnClientEvent = { Connect = function(_, f) finished = f return true end } } end } }
+    writes = 0
+    local M = luau.load(fs.readFile("src/mansion.lua"), { environment = { script = {}, workspace = { _wave_num = { Value = 12 } },
+        game = { GetService = function(_, n) return n == "HttpService" and { JSONEncode = function(_, t) return t end } or n == "Players" and { LocalPlayer = { Name = "me" } } or { endpoints = endpoint } end },
+        isfile = function() return false end, writefile = function(p, t) eq(p, "D/mansion_me.json") file = t writes += 1 end } })(H)
+    finished({ victory = false, stats = { time_taken = 61.9 } })
+    local e = file[1]
+    eq(e.floor, 300) eq(e.won, false) eq(e.wave, 12) eq(e.time, 61) eq(e.mods[1], "fast") eq(#e.units, 3)
+    eq(e.units[2].id, "toji") eq(e.units[2].dmg, 75) eq(e.units[2].lvl, 7) eq(cfg.lost.n, 1) eq(dry, false)
+    cfg.auto = false
+    finished({ victory = true }) eq(dry, true) eq(cfg.lost.n, 1) eq(file[1].won, true) eq(#file, 2)
+    local rows, won = M.results(file)
+    eq(won, 1) eq(rows[1].id, "toji") eq(rows[1].won, 1) eq(rows[1].rooms, 2) eq(rows[1].share, 0.75) eq(rows[3].id, "bulma") eq(rows[3].share, nil)
+    for _ = 1, 210 do finished({ victory = true }) end
+    eq(#file, 200) eq(writes, 212)
+end)
+case("auto team: Idol (Star) comes along in a High Cost room only, and only when owned", function()
+    Data.Units.hoshino_2_evolved = { damage = 0, _base_damage_type = "magic" }
+    Data.Units.hoshino_2 = { damage = 0, _base_damage_type = "magic" }
+    local have = with({ star = { unit_id = "hoshino_2_evolved" } })
+    local room = { cost = 1 }
+    assert(auto(room, { owned = have }):find("star"))
+    assert(not auto({ cost = 0 }, { owned = have }):find("star") and not auto({}, { owned = have }):find("star"))
+    local t = auto(room, { owned = have })
+    local n = 0
+    for w in t:gmatch("%S+") do n += 1 assert(w ~= "-", t) end
+    eq(n, 7) eq(room.cost, 1)
+    assert(not auto(room, { owned = with({ plain = { unit_id = "hoshino_2" } }) }):find("plain"), "only her evolved form lowers the prices")
+    eq(auto(room), auto(room, { owned = STRONG }))
+end)
+case("auto team: a trap unit never comes along, and a tie goes to the stronger partner", function()
+    Data.Units.usopp_ts_evolved = Data.Units.lphy
+    assert(not auto({}, { owned = with({ trap = { unit_id = "usopp_ts_evolved", mult = 50 } }) }):find("trap"))
+    Data.Units.usopp_ts_evolved = nil
+    local P = luau.load(fs.readFile("src/roompower.lua"))({ Dungeon = { cfg = {} }, Core = { config = {}, log = noop }, Game = { data = function() return {} end } })
+    P.carry({}, {}, {})
+    local function unit(id, gain) return { uuid = id, id = id, kind = "physical", elements = {}, strikes = 0, copies = 1, power = 1, buys = { { cost = 1000, gain = gain, rate = gain / 1000 } } } end
+    local all = unit("z_all", 1) all.buys = {} for i = 1, 300 do all.buys[i] = { cost = 1000, gain = 1000, rate = 1 } end
+    local t = P.teams({ unit("a_weak", 1), unit("b_strong", 2), all }, 2, {}, {}, {}, {})
+    eq(t[1].score, t[2].score) eq(table.concat(t[1].units, " "), "z_all b_strong")
 end)
 case("auto team: Zombie supports a team of summoners, the user's support the others", function()
     local zombie = { unit_id = "giselle_evolved" }
@@ -486,8 +717,22 @@ case("auto team: measured damage moves a unit's strength a little; rooms with sp
     fix = x.cfg.learn.fix
     assert(fix.wmag < 1 and fix.wmag > 0.5 and fix.lphy > 1)
     local before = fix.wmag
+    local other = fix.lphy
+    learn({ { id = "wmag", o = STRONG.wmag, damage = 0 }, { id = "lphy", o = STRONG.lphy, damage = 900 } }, {}, {})
+    eq(fix.wmag, before) eq(fix.lphy, other)
+    x.Hub.RoomPower.carry({}, {}, {cost=0.75})
+    learn({ { id = "wmag", o = STRONG.wmag, damage = 1 }, { id = "lphy", o = STRONG.lphy, damage = 900 } }, {cost=0.75}, {})
+    eq(fix.wmag, before) eq(fix.lphy, other)
+    x.Hub.RoomPower.carry({}, {}, {})
     learn({ { id = "wmag", o = STRONG.wmag, damage = 100 }, { id = "eel", damage = 900 } }, boost({}), {})
     eq(fix.wmag, before) eq(x.cfg.learn.curve.wmag[1], 10000)
+    -- judged by the yen it got: little damage from little yen is no fault
+    local function after(little, much)
+        fix.wmag, fix.lphy = 1, 1
+        learn({ { id = "wmag", o = STRONG.wmag, damage = 100, spent = little }, { id = "lphy", o = STRONG.lphy, damage = 900, spent = much } }, boost({}), {})
+        return fix.wmag
+    end
+    assert(after(100, 100000) > after(nil, nil))
 end)
 -- Treasures and buying order: src/roompower.lua over its own fake game
 local function power(items)
@@ -676,6 +921,24 @@ case("match: a refused enter is tried again after 3 s, not 20", function()
         refuse = function() n += 1 return n < 3 end })
     x.fire("game_finished", { victory = true })
     eq(x.did(), "dungeon_run_enter 3 > dungeon_run_enter 3 > dungeon_run_enter 3") eq(x.reloads, 1)
+end)
+case("learning: a unit that left before the end counts, one from the room before does not", function()
+    local got
+    local x = world({ view = view({ START, fight(2, "fight") }), room = { floor = 1, room = 2 } })
+    x.Hub.RoomPower = { carry = noop, learn = function(list) got = {} for _, e in list do got[e.id] = e.damage end end }
+    local function unit(id, dealt)
+        local st = { id = { Value = id }, player = { Value = x.me }, total_damage = dealt and { Value = dealt } }
+        return { FindFirstChild = function() return { FindFirstChild = function(_, n) return st[n] end } end, GetAttribute = noop }
+    end
+    x.finished.Value = false
+    x.left(unit("elyssia_eel", 900)) -- the room before
+    x.wave(0)
+    x.left(unit("elyssia_eel", 100)) x.left(unit("elyssia_eel", 50))
+    x.standing = { unit("elyssia_eel", 7), unit("elyssia_evolved", nil) }
+    x.M.learnRoom({ type = "mansion" })
+    eq(got.elyssia_eel, 157) eq(got.elyssia_evolved, 0)
+    x.M.learnRoom({ type = "mansion" }) eq(got.elyssia_eel, 7)
+    x.finished.Value = true x.left(unit("elyssia_eel", 900)) x.M.learnRoom({ type = "mansion" }) eq(got.elyssia_eel, 7) -- the clean-up after the end
 end)
 
 local failed = 0

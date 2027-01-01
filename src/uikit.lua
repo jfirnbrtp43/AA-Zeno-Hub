@@ -338,7 +338,28 @@ do
         f.Parent = parent
         return f
     end
+    local function portrait(parent, pos, size, unit, click)
+        local at = UDim2.fromOffset
+        local frame, edge = box(parent, pos, at(size, size), DARK, LINE, 8)
+        cell(frame, at(2, 2), size - 4, click)(unit.unit_id, nil, unit)
+        return function(active)
+            edge.Color, edge.Thickness = active and WHITE or LINE, active and 2.5 or 1
+        end
+    end
+    local function field(parent, y, title, value, color, item)
+        local at = UDim2.fromOffset
+        local row = box(parent, at(8, y), UDim2.new(1, -16, 0, 54), ROW, LINE, 7)
+        local x = 10
+        if item and itemPicture(box(row, at(6, 6), at(42, 42), DARK, LINE, 6), item) then
+            x = 56
+        end
+        text(row, at(x, 4), UDim2.new(1, -x-6, 0, 17), title, 11, DIM)
+        local label = text(row, at(x, 20), UDim2.new(1, -x-6, 0, 31), value, 13, color)
+        label.TextWrapped = true
+    end
     Kit.draw = {
+        portrait = portrait,
+        field = field,
         pickUnit = pickUnit,
         itemPicture = itemPicture,
         new = new,

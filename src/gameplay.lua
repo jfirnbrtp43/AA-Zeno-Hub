@@ -18,12 +18,15 @@ local defaults = {
     black_screen = false,
     performance_mode = false,
     freeze_anim = false,
-    modifier = { enable = false, rank = {}, cap = {} },
+    modifier = { enable = false, teamAware = true, rank = {}, cap = {} },
 }
 for k, v in defaults do
     if cfg[k] == nil then
         cfg[k] = v
     end
+end
+if cfg.modifier.teamAware == nil then
+    cfg.modifier.teamAware = true
 end
 cfg.place_anywhere = nil -- always on now (kill switch: Core.config.advanced.placeanywhere)
 -- Wave 0 used to mean "the last wave": old saves keep that through the new Sell at Last Wave toggle (slider 0 = off).
@@ -42,21 +45,49 @@ cfg.delete_map, cfg.boost_fps = nil, nil
 
 local Gameplay = {}
 
--- FPS Limit (competitor parity, 2026-11-10): lobby and match; 0 leaves the executor's own cap alone.
-local function fpsCap(v)
+-- FPS Limit
+local lastInput, lastApplied = os.clock(), 0
+local idle = false
+local function applyFPS()
+    local now = os.clock()
+    idle = cfg.auto_fps and now - lastInput >= (cfg.afk_seconds or 60) or false
+    lastApplied = now
     if setfpscap then
-        pcall(setfpscap, v)
+        pcall(setfpscap, idle and (cfg.afk_fps or 10) or (cfg.fps_cap or 0))
     end
 end
-if (cfg.fps_cap or 0) > 0 then
-    fpsCap(cfg.fps_cap)
+
+local function activity(input)
+    if not cfg.auto_fps then return end
+    local kind = input.UserInputType
+    if (kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.MouseMovement)
+        and os.clock() - (Hub.Match and Hub.Match.afkClick or -9) < 1 then
+        return
+    end
+    lastInput = os.clock()
+    if idle then applyFPS() end
 end
--- The cap was seen to stop after a reload or a focus change (CartiHub fixed the same): put it back every 30 s.
+table.insert(Hub.connections, UIS.InputBegan:Connect(activity))
+table.insert(Hub.connections, UIS.InputChanged:Connect(function(input)
+    local kind = input.UserInputType
+    if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.MouseWheel or kind == Enum.UserInputType.Touch then
+        activity(input)
+    end
+end))
+table.insert(Hub.connections, { Disconnect = function()
+    if idle and setfpscap then pcall(setfpscap, cfg.fps_cap or 0) end
+end })
+
+if cfg.auto_fps or (cfg.fps_cap or 0) > 0 then applyFPS() end
 task.spawn(function()
     while env.ZenoHub == Hub do
-        task.wait(30)
-        if (cfg.fps_cap or 0) > 0 then
-            fpsCap(cfg.fps_cap)
+        task.wait(1)
+        if env.ZenoHub ~= Hub then return end
+        local now = os.clock()
+        -- Focus changes can clear a positive cap. Refresh it every 30 seconds.
+        if (cfg.auto_fps and not idle and now - lastInput >= (cfg.afk_seconds or 60))
+            or ((idle or (cfg.fps_cap or 0) > 0) and now - lastApplied >= 30) then
+            applyFPS()
         end
     end
 end)
@@ -563,6 +594,15 @@ if Tabs then
             Callback = set(cfg.modifier, "enable"),
         }
     )
+    mod:AddToggle(
+        "ModTeamAware",
+        {
+            Text = "Team-Aware Modifiers",
+            Tooltip = "Avoid cards that counter your team (Spellproof vs magic, Plated vs physical, Regen without bleed) and prefer safe cards.",
+            Default = cfg.modifier.teamAware,
+            Callback = set(cfg.modifier, "teamAware"),
+        }
+    )
     -- Allowed cards: a searchable list in category order; a card left out is picked only when nothing else is offered.
     local allowed = {}
     for _, c in CARDS do
@@ -685,14 +725,30 @@ if Tabs then
         "FpsCap",
         {
             Text = "FPS Limit",
-            Tooltip = "Caps the frame rate in the lobby and in matches, to save power on idle accounts. 0 = leave the executor's setting alone.",
+            Tooltip = "Active frame rate in the lobby and matches. 0 = unlimited.",
             Default = cfg.fps_cap or 0,
             Min = 0,
             Max = 240,
             Rounding = 0,
-            Callback = set(cfg, "fps_cap", fpsCap),
+            Callback = set(cfg, "fps_cap", applyFPS),
         }
     )
+    perf:AddToggle("AutoAfkFPS", {
+        Text = "Auto AFK FPS",
+        Default = cfg.auto_fps or false,
+        Callback = set(cfg, "auto_fps", function()
+            lastInput = os.clock()
+            applyFPS()
+        end),
+    })
+    perf:AddSlider("AfkFPS", {
+        Text = "AFK FPS", Default = cfg.afk_fps or 10, Min = 1, Max = 240, Rounding = 0,
+        Callback = set(cfg, "afk_fps", applyFPS),
+    })
+    perf:AddSlider("AfkSeconds", {
+        Text = "AFK after (seconds)", Default = cfg.afk_seconds or 60, Min = 5, Max = 600, Rounding = 0,
+        Callback = set(cfg, "afk_seconds", applyFPS),
+    })
     perf:AddToggle(
         "PerfMode",
         {
@@ -902,6 +958,146 @@ end)
 local function cardOf(title)
     return (tostring(title or ""):gsub("^%+%s*", ""):match("^%s*(.-)%s*$"))
 end
+-- Team-Aware Modifier scoring: reads the current team's damage types (magic/physical/true), elements, bleed and active abilities
+-- so Auto Modifier avoids cards that brick the lineup (Spellproof vs magic, Plated vs physical, Regen without bleed) and prefers free/safe ones.
+local BUFF_IDS = { erwin = true, wendy = true, leafa_evolved = true, kisuke_evolved = true }
+local BLEED_IDS = { guts_berserker = true, guts = true, sakamoto_evolved = true, stain = true, alucard = true }
+function Gameplay.analyzeTeam(unitIds, unitsData)
+    local Units = unitsData or (Game.data and Game.data("Units")) or {}
+    if not unitIds then
+        unitIds = {}
+        if Hub.AutoPlay and Hub.AutoPlay.unitId then
+            for i = 1, 6 do
+                local id = Hub.AutoPlay.unitId(i)
+                if id then
+                    table.insert(unitIds, id)
+                end
+            end
+        elseif Hub.Gear and Hub.Gear.equippedTeam then
+            for _, u in Hub.Gear.equippedTeam() do
+                table.insert(unitIds, u.unit_id)
+            end
+        end
+    end
+    local dps, magic, phys, trueD = 0, 0, 0, 0
+    local elems, hasBleed, hasActive = {}, false, false
+    for _, id in unitIds do
+        local u = Units[id]
+        if u then
+            if BUFF_IDS[id] or u.active_attack then
+                hasActive = true
+            end
+            if BLEED_IDS[id] or tostring(u.passives or ""):lower():find("bleed") then
+                hasBleed = true
+            end
+            if not u.farm_amount and (u.damage or 0) > 0 and not BUFF_IDS[id] then
+                dps += 1
+                local base = u._base_damage_type or "physical"
+                if base == "magic" then
+                    magic += 1
+                elseif base == "true_damage" then
+                    trueD += 1
+                else
+                    phys += 1
+                end
+                for k, v in u._secondary_damage_types or {} do
+                    local e = type(k) == "string" and k or (type(v) == "string" and v or nil)
+                    if e then
+                        elems[e] = true
+                    end
+                end
+            end
+        end
+    end
+    local denom = math.max(dps, 1)
+    return {
+        dps = dps,
+        magicShare = magic / denom,
+        physShare = phys / denom,
+        trueShare = trueD / denom,
+        elements = elems,
+        hasBleed = hasBleed,
+        hasActive = hasActive,
+    }
+end
+
+function Gameplay.teamCardDelta(title, option, prof)
+    if not (prof and prof.dps > 0) then
+        return 0
+    end
+    local low = tostring(title or ""):lower()
+    -- Spellproof Enemies = +Enemy Magic Resist
+    if low:find("spellproof") or low:find("magic resist") then
+        if prof.magicShare >= 0.5 then
+            return 50000
+        elseif prof.magicShare == 0 then
+            return -990
+        end
+        return 10000
+    end
+    -- Plated Enemies = +Enemy Physical Resist
+    if low:find("plated") or low:find("physical resist") then
+        if prof.physShare >= 0.5 then
+            return 50000
+        elseif prof.physShare == 0 then
+            return -990
+        end
+        return 10000
+    end
+    -- Resistant Enemies = +Enemy Physical & Magic Resist (harmless to True Damage teams like Toji)
+    if low:find("resistant enemies") then
+        if prof.trueShare >= 0.5 then
+            return -990
+        end
+        return 40000
+    end
+    -- Enemy Regen: dangerous without a bleed / anti-regen unit
+    if low:find("enemy regen") and not prof.hasBleed then
+        return 25000
+    end
+    -- Active Cooldown: low value when the team has no buffers/actives
+    if low:find("active cooldown") and not prof.hasActive then
+        return 500
+    end
+    -- Elemental damage-taken cards (e.g. Conductor = Storm/Lightning)
+    if low:find("conductor") or low:find("storm") then
+        if prof.elements.lightning_damage then
+            return -995
+        end
+    end
+    return 0
+end
+
+function Gameplay.pickModifier(options, ctx)
+    ctx = ctx or {}
+    local pilot = ctx.pilot
+    local teamAware = ctx.teamAware ~= nil and ctx.teamAware or (cfg.modifier.teamAware == true)
+    local prof = teamAware and (ctx.teamProfile or Gameplay.analyzeTeam(ctx.unitIds, ctx.unitsData)) or nil
+    local pickedMap = ctx.picked or picked
+    local best, bestRank
+    for slot, v in options do
+        local c = cardOf(v.title)
+        local cap = pilot and 0 or (cfg.modifier.cap[c] or 0) -- the Hunt autopilot has its own caps; a Game-tab cap would hide a card (a Star card too) from it
+        local rank = (cap > 0 and (pickedMap[c] or 0) >= cap) and math.huge
+            or (cfg.modifier.off[c] and not pilot and 1e8)
+            or (cfg.modifier.rank[c] or 1000)
+        local pilotRank = rank ~= math.huge and Hub.Summer and Hub.Summer.cardRank(c, v) -- Summer autopilot: its own card order
+        if pilotRank then
+            rank = pilotRank
+        end
+        if rank ~= math.huge and rank > -1e8 and Hub.Summer and Hub.Summer.avoidCard(c) then
+            rank = 1e9
+        end -- Summer autopilot: no regen cards without a bleed unit (not for a Star card)
+        if prof and rank ~= math.huge and rank > -1e8 and rank < 1e8 then
+            rank = rank + Gameplay.teamCardDelta(c, v, prof)
+        end
+        if not bestRank or rank < bestRank then
+            best, bestRank = slot, rank
+        end
+    end
+    return best, bestRank
+end
+
 table.insert(
     Hub.connections,
     game:GetService("ReplicatedStorage").endpoints.server_to_client
@@ -979,24 +1175,7 @@ table.insert(
             if not ((cfg.modifier.enable or pilot) and options) then
                 return
             end
-            local best, bestRank
-            for slot, v in options do
-                local c = cardOf(v.title)
-                local cap = pilot and 0 or (cfg.modifier.cap[c] or 0) -- the Hunt autopilot has its own caps; a Game-tab cap would hide a card (a Star card too) from it
-                local rank = (cap > 0 and (picked[c] or 0) >= cap) and math.huge
-                    or (cfg.modifier.off[c] and not pilot and 1e8)
-                    or (cfg.modifier.rank[c] or 1000)
-                local pilotRank = rank ~= math.huge and Hub.Summer and Hub.Summer.cardRank(c, v) -- Summer autopilot: its own card order
-                if pilotRank then
-                    rank = pilotRank
-                end
-                if rank ~= math.huge and rank > -1e8 and Hub.Summer and Hub.Summer.avoidCard(c) then
-                    rank = 1e9
-                end -- Summer autopilot: no regen cards without a bleed unit (not for a Star card)
-                if not bestRank or rank < bestRank then
-                    best, bestRank = slot, rank
-                end
-            end
+            local best = Gameplay.pickModifier(options, { pilot = pilot })
             if best == nil then
                 return
             end

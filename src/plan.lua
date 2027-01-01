@@ -89,7 +89,7 @@ local JOBS = { -- Lobby.hold's job names
     summon = { "summons", "Lobby" },
 }
 local BOX = {
-    ["Infinity Mansion"] = { "Joiner", "Infinity Mansion Joiner" },
+    ["Infinity Mansion"] = { "Mansion", "Infinity Mansion" },
     ["Relic Farm"] = { "Joiner", "Relic Farm" },
     ["Takedown Farm"] = { "Joiner", "Takedown Farm" },
     ["Dungeon Run"] = { "Dungeon" },
