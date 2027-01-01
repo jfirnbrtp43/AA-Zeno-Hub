@@ -550,9 +550,9 @@ local function drawHero(queue, cycling)
     setCells(units)
 end
 
--- ---- check before bed ----
+-- ---- status ----
 local check = D.box(side, at(0, HERO + GAP + 2), UDim2.new(1, 0, 1, -HERO - AWAY - 2 * GAP - 4), D.DARK)
-D.text(check, at(12, 6), UDim2.new(1, -24, 0, 20), "Check Before Bed", 15)
+D.text(check, at(12, 6), UDim2.new(1, -24, 0, 20), "Status", 15)
 local lines = D.new("ScrollingFrame", {
     Position = at(8, 30),
     Size = UDim2.new(1, -10, 1, -36),
