@@ -1165,11 +1165,14 @@ local function switchDepths()
             ask("close")
             return not (view and view.depths)
         end
-        return false
+        if view then
+            return false
+        end
     end
     if os.clock() < depthsWait or view and view.treasury then
         return false
     end
+    -- also without Play Depths: the game starts no new run while this choice is open
     if d.new_run and d.old_run then -- another run was won: the stronger one is played on, the old one when they are equal
         local old, new = runStrength(d.old_run), runStrength(d.new_run)
         Core.log("dungeon depths: old run", old, "lives", d.old_run.lives, "new run", new, "lives", d.new_run.lives)
@@ -1180,7 +1183,7 @@ local function switchDepths()
         end
         d = saved or {}
     end
-    if inside or not d.step or (d.lives or 1) < 1 then
+    if not cfg.depths or inside or not d.step or (d.lives or 1) < 1 then
         return false
     end
     ask("enter")

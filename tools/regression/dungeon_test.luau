@@ -264,6 +264,21 @@ case("Depths: opened before the normal run, the next floor after a boss, closed 
     x = world({ view = normal, depths = { step = 1, lives = 3 }, server = { dungeon_run_depths = function(v) return v end }, config = { depths = true } })
     eq(x.M.next_room(), 9)
 end)
+case("Depths off: the choice between two saved runs is answered, it blocks a new run; the Depths stay closed", function()
+    local run = { items = {}, curses = {}, lives = 3, depth = 1 }
+    local x
+    x = world({
+        depths = { step = 2, lives = 3, old_run = run, new_run = run },
+        config = { depths = false, start = true, need_key = false },
+        server = {
+            dungeon_run_depths = function() x.depths = { step = 2, lives = 3 } end,
+            dungeon_run_start = function() return not x.depths.new_run and view({ START, { id = 2, type = "fight", difficulty = 1, x = 1, y = 0 } }) or nil end,
+        },
+    })
+    x.M.next_room()
+    assert(x.did():find("dungeon_run_depths keep", 1, true) and x.did():find("dungeon_run_start", 1, true), x.did())
+    assert(not x.did():find("enter", 1, true), x.did())
+end)
 case("Depths Run treasures: damage before luck, only curses that are not felt in a fight", function()
     local I, C = Data.DungeonRunItems, Data.DungeonRunCurses
     C._curse_shop = { name = "Curse of Shopping", kind = "meta" }
