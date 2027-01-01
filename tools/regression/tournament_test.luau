@@ -282,6 +282,20 @@ assert(files["Zeno Hub/Data/unitdata/b.json"] and not files["Zeno Hub/Data/unitd
 t.Store.cache = {}
 assert(t.Store.get("b")[2].hits[1].kind == "full_aoe")
 assert(t.Store.baseline(lobbyUnits) == 1)
+-- Shared list: a failed send is kept for later, a find goes out once, and junk from the list is never used.
+local posts, up = 0, false
+local function post()
+    posts += 1
+    return up
+end
+local mine = { b = t.Store.get("b") }
+assert(t.Store.upload(mine, post) == 0)
+up = true
+assert(t.Store.upload(mine, post) == 1 and t.Store.upload(mine, post) == 0 and posts == 2)
+t.Store.download(function()
+    return serde.encode("json", { far = mine.b, junk = { { damage = "9", hits = {} } }, junk2 = 5 })
+end)
+assert(t.Store.get("far") and not t.Store.get("junk") and not t.Store.get("junk2"))
 pair.b.upgrade = nil
 pair.b.primary_attack_no_upgrades = nil
 r.slots = 2

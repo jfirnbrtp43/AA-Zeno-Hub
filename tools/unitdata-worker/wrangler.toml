@@ -1,0 +1,9 @@
+# Deploy: npx wrangler pages deploy --branch main
+name = "zeno-unitdata"
+pages_build_output_dir = "site"
+compatibility_date = "2027-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "zeno-unitdata"
+database_id = "c756c838-a3da-4ac4-947e-2bfb1e6e4d9f"

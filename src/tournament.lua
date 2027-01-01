@@ -67,7 +67,10 @@ end
 -- Upgrade data the lobby does not have. A match loads it for every unit any player in it has equipped, so each account keeps what it meets.
 -- One file per unit: accounts on one computer share the folder and never write over each other's finds.
 local STORE = "Zeno Hub/Data/unitdata"
-local Store = { cache = {} }
+local request = request or http_request or (syn and syn.request)
+-- Finds are shared between computers here (tools/unitdata-worker): only the game's unit stats, nothing about the player.
+local SHARED = "https://zeno-unitdata.pages.dev/units"
+local Store = { cache = {}, shared = {} }
 Tournament.Store = Store
 local function readJson(path)
     if not isfile(path) then
@@ -88,11 +91,95 @@ function Store.get(id)
     if Store.cache[id] == nil then
         Store.cache[id] = readJson(STORE .. "/" .. id .. ".json") or false
     end
-    return Store.cache[id] or nil
+    return Store.cache[id] or Store.shared[id]
 end
 function Store.put(id, levels)
     writeJson(STORE .. "/" .. id .. ".json", levels)
     Store.cache[id] = levels
+end
+-- Anyone can write to the shared list: only well-formed stages are used, and describe() drops those that do not match the game's base stats.
+local function wellFormed(levels)
+    if type(levels) ~= "table" or #levels == 0 then
+        return false
+    end
+    for _, s in levels do
+        if type(s) ~= "table" or type(s.hits) ~= "table" or (s.cost ~= nil and type(s.cost) ~= "number") then
+            return false
+        end
+        for _, k in { "damage", "attack_cooldown", "range" } do
+            if type(s[k]) ~= "number" then
+                return false
+            end
+        end
+        for _, part in { s, table.unpack(type(s.extras) == "table" and s.extras or {}) } do
+            if type(part) ~= "table" or type(part.hits) ~= "table" or type(part.range) ~= "number" then
+                return false
+            end
+            for _, hit in part.hits do
+                if type(hit) ~= "table" or (hit.size ~= nil and type(hit.size) ~= "number") or (hit.kind ~= nil and type(hit.kind) ~= "string") then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+-- At most one download an hour for all accounts on this computer.
+function Store.download(fetch)
+    local path = STORE .. "/_shared.json"
+    local saved = readJson(path)
+    if not saved or os.time() - (saved.at or 0) > 3600 then
+        local ok, units = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(fetch(SHARED))
+        end)
+        if ok and type(units) == "table" then
+            saved = { at = os.time(), units = units }
+            writeJson(path, saved)
+        else
+            Hub.Core.log("unit data: shared list not reachable")
+        end
+    end
+    for id, levels in saved and saved.units or {} do
+        if wellFormed(levels) then
+            Store.shared[id] = levels
+        end
+    end
+end
+-- Send finds not sent before. A failed send is tried again with the next one.
+function Store.upload(units, post)
+    local path = STORE .. "/_sent.json"
+    local sent, out, n = readJson(path) or {}, {}, 0
+    for id, levels in units do
+        if not sent[id] and n < 40 then
+            out[id] = levels
+            n += 1
+        end
+    end
+    if n == 0 or not post(SHARED, game:GetService("HttpService"):JSONEncode(out)) then
+        return 0
+    end
+    for id in out do
+        sent[id] = true
+    end
+    writeJson(path, sent)
+    return n
+end
+
+local function same(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    for k, v in a do
+        if not same(v, b[k]) then
+            return false
+        end
+    end
+    for k in b do
+        if a[k] == nil then
+            return false
+        end
+    end
+    return true
 end
 local function upgradable(d)
     return selectable(d) and d.upgrade and #d.upgrade > 0
@@ -121,8 +208,18 @@ function Store.collect(units, attacks, seen)
             local levels = stages(d, attacks)
             if #levels[#levels].hits > 0 then
                 seen[id] = true
+                local old = readJson(STORE .. "/" .. id .. ".json")
                 Store.put(id, levels)
-                table.insert(found, d.name)
+                Store.found = Store.found or {}
+                Store.found[id] = levels
+                if not old then
+                    table.insert(found, d.name)
+                elseif not same(old, levels) then -- rebalanced: send it again
+                    table.insert(found, d.name)
+                    local sent = readJson(STORE .. "/_sent.json") or {}
+                    sent[id] = nil
+                    writeJson(STORE .. "/_sent.json", sent)
+                end
             end
         end
     end
@@ -727,7 +824,7 @@ local function postRun()
         return
     end
     local board, saved
-    for _ = 1, 30 do
+    for _ = 1, 8 do
         local ok, res = pcall(Tournament.standing)
         board = ok and res or nil
         if board and board.week ~= run.week then
@@ -797,6 +894,17 @@ if Hub.mode == "match" then
                 break
             elseif #found > 0 then
                 Hub.Core.log("unit data saved:", table.concat(found, ", "))
+            end
+            if request and Store.found then
+                local up, n = pcall(Store.upload, Store.found, function(url, body)
+                    local sentOk, res = pcall(request, { Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+                    return sentOk and res and res.StatusCode == 200
+                end)
+                if not up then
+                    Hub.Core.log("ERROR unit data upload", n)
+                elseif n > 0 then
+                    Hub.Core.log("unit data shared:", n)
+                end
             end
             task.wait(30) -- players who join later bring their units
         end
@@ -1115,6 +1223,9 @@ refresh = function(initial)
                 status.Text = "Weekly rules unavailable. Try Refresh in the lobby."
                 return
             end
+            Store.download(function(url)
+                return game:HttpGet(url)
+            end)
             local have, missing = Store.baseline(units)
             table.insert(summary, ("Unit data / %d of %d collected"):format(have, missing))
             local teams, note = Tournament.plan(units, Gear.ownedUnits(), rules)
