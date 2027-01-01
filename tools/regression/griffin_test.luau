@@ -19,6 +19,7 @@ local function unit(id, x, z, lvl, max, spent)
     u.pos = Vector3.new(x, 0, z)
     u.GetPivot = function() return { Position = u.pos } end
     u.FindFirstChild = function(_, k) return u[k] end
+    u._stats.FindFirstChild = function(_, k) return u._stats[k] end
     table.insert(units, u)
     return u
 end
@@ -125,6 +126,17 @@ local spent = 1e6 - money + need * 1000
 assert(spent >= 100000 and spent < 101000, "on the dot: " .. spent)
 assert(slotCap(3, hb[3], Sac.plan(hb), false) == 0 and Sac.plan(hb) == nil, "no second Griffin")
 assert(slotCap(4, hb[4], nil, false) == 4 and Sac.zone({}) == nil, "4 Elfys go back to the team")
+
+-- The soldiers a Commander spawns read 1 yen spent: they never hold him (live 2027-01-01, Takedown Farm stood still); Vegito, no spawn, does
+for _, spawned in { true, false } do
+    sacReset() units, log, Sac.spot = {}, {}, nil
+    unit("femto_egg", 40, 0, 0, 0, 1000)
+    for i = 1, 6 do unit("leafa_evolved", 30, i, 6, 6, 24500) end
+    local soldier = unit("aot_generic", 35, 0, 0, 0, 1)
+    soldier._stats.parent_unit = val(spawned and units[2] or nil)
+    sec(3)
+    assert((table.find(log, "CAST") ~= nil) == spawned, "a buff unit's own spawn does not hold him, another unit does")
+end
 
 -- A unit in his range holds him and says who; a refused cast is tried again
 sacReset() units, log, Sac.spot = {}, {}, nil

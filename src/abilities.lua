@@ -955,11 +955,15 @@ local function runSacrifice()
     for _, m in units do
         if m ~= g and (m:GetPivot().Position - gp).Magnitude <= range then
             local id = m._stats.id.Value
-            -- summons (Erwin's aot_generic soldiers, the Holy Warlord) are not on the hotbar and cost nothing: they do not hold the sacrifice; Vegito does
+            -- summons (Erwin's aot_generic soldiers, the Holy Warlord) are not on the hotbar and cost nothing: they do not hold the sacrifice; Vegito does.
+            -- The soldiers read total_spent 1 (live 2027-01-01: they held him for good), so a buff unit's own spawn is told by parent_unit.
+            local pu = m._stats:FindFirstChild("parent_unit")
+            local parent = pu and pu.Value and pu.Value:FindFirstChild("_stats")
+            local spawned = parent and SAC_IDS[parent.id.Value]
             if SAC_IDS[id] and hotbarIds[id] then
                 table.insert(near, m)
                 spent += m._stats.total_spent.Value
-            elseif hotbarIds[id] or m._stats.total_spent.Value > 0 then
+            elseif hotbarIds[id] or (m._stats.total_spent.Value > 0 and not spawned) then
                 foreign = id
             end
         end
