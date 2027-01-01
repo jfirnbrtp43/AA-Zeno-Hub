@@ -1,9 +1,12 @@
 // Unit stats shared between hubs: POST /units saves what a match showed, GET /units returns everything.
 // On Pages, not a plain Worker: a workers.dev address would show the account name in the public hub.
-// Anyone can write here (the hub is public), so the shape is strict, and each hub trusts its own finds and the game's base stats first.
+// Anyone can write here (the hub is public): the shape is strict, a sender has one vote per unit, and the value most senders agree on is served
+// (the first one on a tie). Each hub also trusts its own finds and the game's base stats first.
 const KINDS = new Set(["single", "global", "full_aoe", "cone", "straight", "target_aoe_circ"]);
 const MAX_BODY = 200_000;
-const MAX_ROWS = 2000; // shortcut: no per-sender limit, add a rate limit when somebody floods it
+const MAX_LEVELS = 12_000; // characters of one unit
+const MAX_PER_SENDER = 700; // the game has about 600 units
+const MAX_ROWS = 40_000;
 
 const num = (v, max = 1e12) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= max ? v : undefined);
 const list = (v, max) => (Array.isArray(v) && v.length <= max ? v : undefined);
@@ -39,6 +42,22 @@ export function clean(levels) {
   return out.at(-1).hits.length ? out : undefined;
 }
 
+// The value with the most votes per unit; rows come oldest first.
+export function winners(rows) {
+  const best = new Map();
+  for (const r of rows) if (!best.has(r.id) || r.votes > best.get(r.id).votes) best.set(r.id, r);
+  return [...best.values()];
+}
+
+// A salted hash, so no address is stored. IPv6 counts per /48: one home holds many addresses.
+async function senderOf(request, env) {
+  if (!env.SALT) throw new Error("SALT is not set");
+  const ip = request.headers.get("cf-connecting-ip") ?? "none";
+  const net = ip.includes(":") ? ip.split(":").slice(0, 3).join(":") : ip;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.SALT + net));
+  return [...new Uint8Array(hash).slice(0, 12)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
 async function readCapped(request) {
   const chunks = [];
   let size = 0;
@@ -55,8 +74,10 @@ export default {
     if (new URL(request.url).pathname !== "/units") return new Response("not found", { status: 404 });
     try {
       if (request.method === "GET") {
-        const { results } = await env.DB.prepare("SELECT id, levels FROM units ORDER BY id").all();
-        const body = "{" + results.map((r) => JSON.stringify(r.id) + ":" + r.levels).join(",") + "}";
+        const { results } = await env.DB.prepare(
+          "SELECT id, levels, count(*) AS votes FROM votes GROUP BY id, levels ORDER BY min(first)",
+        ).all();
+        const body = "{" + winners(results).map((r) => JSON.stringify(r.id) + ":" + r.levels).join(",") + "}";
         return new Response(body, { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
       }
       if (request.method !== "POST") return new Response("method not allowed", { status: 405 });
@@ -71,16 +92,21 @@ export default {
       if (!units || typeof units !== "object" || Array.isArray(units)) return new Response("bad shape", { status: 400 });
       const rows = Object.entries(units).slice(0, 40).flatMap(([id, levels]) => {
         const ok = /^[a-z0-9_]{2,60}$/.test(id) && clean(levels);
-        return ok ? [[id, JSON.stringify(ok)]] : [];
+        const text = ok && JSON.stringify(ok);
+        return text && text.length <= MAX_LEVELS ? [[id, text]] : [];
       });
       if (rows.length) {
-        // An unchanged unit writes nothing; a new id is refused once the table is full.
+        const sender = await senderOf(request, env);
+        const { mine, total } = await env.DB.prepare(
+          "SELECT (SELECT count(*) FROM votes WHERE sender = ?1) AS mine, (SELECT count(*) FROM votes) AS total",
+        ).bind(sender).first();
+        // Not 200, so the hub does not mark them as sent.
+        if (mine + rows.length > MAX_PER_SENDER || total + rows.length > MAX_ROWS) return new Response("full", { status: 507 });
         const save = env.DB.prepare(
-          `INSERT INTO units (id, levels, updated) SELECT ?1, ?2, unixepoch()
-           WHERE EXISTS (SELECT 1 FROM units WHERE id = ?1) OR (SELECT count(*) FROM units) < ${MAX_ROWS}
-           ON CONFLICT (id) DO UPDATE SET levels = excluded.levels, updated = excluded.updated WHERE levels <> excluded.levels`,
+          `INSERT INTO votes (sender, id, levels, first) VALUES (?1, ?2, ?3, unixepoch())
+           ON CONFLICT (sender, id) DO UPDATE SET levels = excluded.levels, first = excluded.first WHERE levels <> excluded.levels`,
         );
-        await env.DB.batch(rows.map((r) => save.bind(...r)));
+        await env.DB.batch(rows.map((r) => save.bind(sender, ...r)));
       }
       return Response.json({ saved: rows.length });
     } catch (e) {
