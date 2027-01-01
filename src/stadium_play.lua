@@ -135,10 +135,10 @@ StadiumPlay.arenaRing = arenaRing
 
 ------------------------------------------------------------------ hill scanning
 -- Stadium hill units (user, 2026-12-15): on the Survival map the hills lie 20-110 studs from the base, far outside the search around an entry, so a hill unit
--- never found a spot. They scan every hill cell within HILL_SCAN of the base and score it by the enemy route steps (outside the base circle, weighted by the
--- routes sharing a step) inside the unit's range: the hill that covers the most of the enemy's way is first; the usual free-spot checks then take the first
--- free one down the list. Cached per range and routes string (a scan is ~1000 raycasts the first time). AutoPlay.forceHill[unitId] = true treats a unit
--- as a hill unit (tests: a Commander can stand on hills, the game's own data says hybrid).
+-- never found a spot. They scan every hill cell within HILL_SCAN of the base that reaches an enemy route step (outside the base circle): the one nearest the
+-- base is where they all gather, then the cells nearest to it, so the hill units share one hill and the buffers reach them (user, 2027-01-01; before, the
+-- hill covering the most of the route won and they stood far apart). Cached per range and routes string (a scan is ~1000 raycasts the first time).
+-- AutoPlay.forceHill[unitId] = true treats a unit as a hill unit (tests: a Commander can stand on hills, the game's own data says hybrid).
 local HILL_SCAN = 120
 -- The game's own rule for a spot on a hill (PlacementCore.arena_spot_ok, hill branch): the surface is flat enough, and the hill stands >= 2.5 studs above the ground
 -- at the spot and 0.5 studs around it. (Its last test, no terrain within 0.8 studs, is left to the server.)
@@ -246,18 +246,22 @@ local function arenaHills(R0)
         return table.clone(hit.out)
     end
     local segs = outerSegs(a, base, ring)
-    local out = {}
+    local out, home, homeD = {}, nil, math.huge
     local reach2 = (R0 * 0.95) ^ 2
     for _, h in allArenaHills() do
-        local cover = 0
         for _, g in segs do
             if (g[1] - h.pos.X) ^ 2 + (g[2] - h.pos.Z) ^ 2 <= reach2 then
-                cover += g[3]
+                table.insert(out, { pos = h.pos, cls = "H", key = h.key })
+                local d = h.dx * h.dx + h.dz * h.dz
+                if d < homeD then
+                    home, homeD = h.pos, d
+                end
+                break
             end
         end
-        if cover > 0 then
-            table.insert(out, { pos = h.pos, score = cover * 100 - math.sqrt(h.dx * h.dx + h.dz * h.dz) * 0.1, cls = "H", key = h.key })
-        end
+    end
+    for _, c in out do
+        c.score = -(flat(c.pos) - flat(home)).Magnitude
     end
     table.sort(out, function(x, y)
         return x.score > y.score

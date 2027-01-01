@@ -16,19 +16,23 @@ local function six(f)
 end
 local cfg = Core.config.autoplay or {}
 Core.config.autoplay = cfg
--- Heaven's Stadium tab (src/stadium.lua): while it pilots a Stadium match, the unit caps and orders, Auto Upgrade and the upgrade method come from its own copy.
+-- In the Stadium arena, whatever the Stadium tab's switch says: where units go (base ring, entries, hills) follows the ground.
 local function stad()
+    return Hub.Stadium ~= nil and Hub.Stadium.inArena()
+end
+-- While the Stadium tab pilots that match, the unit caps and orders, Auto Upgrade and the upgrade method come from its own copy (src/stadium.lua).
+local function stadSet()
     return Hub.Stadium ~= nil and Hub.Stadium.profile()
 end
 local function store()
-    if stad() then
+    if stadSet() then
         cfg.unit_stadium = cfg.unit_stadium or {}
         return cfg.unit_stadium
     end
     return cfg.unit
 end
 local function upOn()
-    if stad() then
+    if stadSet() then
         return Hub.Stadium.cfg().upgrade
     end
     return cfg.upgrade
@@ -101,7 +105,7 @@ if cfg.place_custom == nil then
     end
 end
 local function placeOrd(slot)
-    return (stad() and Hub.Stadium.cfg().place_custom or not stad() and cfg.place_custom) and cfg.order[slot] or slot
+    return (stadSet() and Hub.Stadium.cfg().place_custom or not stadSet() and cfg.place_custom) and cfg.order[slot] or slot
 end
 -- Saved positions, Center Units On and Space Between Units were removed (user, 2026-12-19): old saved values are ignored, units always center on the enemy path and stand as tight as the rules allow.
 -- v2: the default upgrade method became Smart; the old default was never a deliberate choice.
@@ -1887,8 +1891,10 @@ local function rank(slot, h, placed, center, boost, picked)
         return math.min(math.max(pct / 100 * R0, 8) * (boost or 1), cap)
     end
     local gR, hR = radius(cfg.ground), radius(cfg.hill)
+    -- The Stadium has no Soaring enemies: a hybrid unit that attacks is a ground unit there (user, 2027-01-01); a buffer may still use a hill to reach more units.
+    local hillOk = def.hill_unit or def.hybrid_placement and (not stad() or buffs ~= nil)
     -- A buffer, Carrot and Vego look further out: their spot depends on where the others stand, not only on the origin.
-    if not stad() and not picked and not support and (BUFFS[h.id] or MATE[h.id]) then
+    if not picked and not support and (BUFFS[h.id] or stad() and buffs or not stad() and MATE[h.id]) then
         gR, hR = cap, cap
     end
     -- Curse of Repulsion: the room around the main damage unit belongs to the buffers; money units go outside, a support keeps CLEAR studs away.
@@ -1908,7 +1914,7 @@ local function rank(slot, h, placed, center, boost, picked)
             if cl then
                 local ok
                 if cl.cls == "H" then
-                    ok = (def.hill_unit or def.hybrid_placement) and d <= hR
+                    ok = hillOk and d <= hR
                 else
                     ok = not def.hill_unit and d <= gR
                 end
@@ -1938,7 +1944,7 @@ local function rank(slot, h, placed, center, boost, picked)
         seen[cl.key] = true
         local ok
         if cl.cls == "H" then
-            ok = (def.hill_unit or def.hybrid_placement) and d <= hR
+            ok = hillOk and d <= hR
         else
             ok = not def.hill_unit and d <= gR
         end
@@ -2858,7 +2864,7 @@ local function upgradeList(units)
             end
         end
     end
-    local method = stad() and Hub.Stadium.cfg().method or cfg.method
+    local method = stadSet() and Hub.Stadium.cfg().method or cfg.method
     table.sort(list, function(a, b)
         if a.late ~= b.late then
             return b.late
@@ -2928,9 +2934,9 @@ local function pickUpgrade(list, money, rate)
     if first.room then
         return pickRoom(list, money)
     end
-    local methodNow = stad() and Hub.Stadium.cfg().method or cfg.method
+    local methodNow = stadSet() and Hub.Stadium.cfg().method or cfg.method
     if methodNow == METHODS[4] then -- Custom order: One at a time waits for the first unit, otherwise the first affordable in the list's order
-        if not (stad() and Hub.Stadium.cfg().upgrade_one or not stad() and cfg.upgrade_one) then
+        if not (stadSet() and Hub.Stadium.cfg().upgrade_one or not stadSet() and cfg.upgrade_one) then
             for _, e in list do
                 if money >= e.cost then
                     return e

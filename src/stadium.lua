@@ -68,6 +68,7 @@ end
 local function inArena()
     return Hub.mode == "match" and workspace:FindFirstChild("_arena") ~= nil
 end
+Stadium.inArena = inArena
 
 -- Group Survival: true when the local player's base in workspace._arena.live_bases has fallen (verified from n_bf068c983ccf _own_arena_base_standing).
 function Stadium.knockedOut()
@@ -101,7 +102,7 @@ end
 function Stadium.piloting()
     return cfg.on and inArena() and not Stadium.knockedOut()
 end
--- Own settings and placement apply in a Stadium match when the switch is on or Show Plan is previewing them (src/autoplay.lua).
+-- Own unit settings apply in a Stadium match when the switch is on or Show Plan is previewing them (src/autoplay.lua).
 local planOn = false
 function Stadium.profile()
     return inArena() and (cfg.on or planOn)

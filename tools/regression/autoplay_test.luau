@@ -187,6 +187,17 @@ case("Stadium: its own Auto Upgrade switch decides, off included", function()
         assert(upOn() == c[4], ("stadium %s, its switch %s, main %s"):format(tostring(c[1]), tostring(c[2]), tostring(c[3])))
     end
 end)
+case("Stadium arena with its switch off: units still go to the base, not to the path point", function()
+    local base, path = Vector3.new(27, 0, -340), Vector3.new(-64, 0, -294)
+    for _, here in { true, false } do
+        local cfg = { distance = 50, unit = {} }
+        local center, store = run(cut(AP, "local function stad()", "local function upOn()") .. cut(AP, "local copyNo = 0", "-----------") .. "return centerFor, store", {
+            Hub = { Stadium = { inArena = function() return here end, profile = function() return false end } }, cfg = cfg, pcall = pcall,
+            StadiumPlay = { arenaCenter = function() return base end }, pickedSpot = noop, Sac = { ID = "griffin" }, auraPoint = noop, pathPoint = function() return path end,
+        })
+        assert(center(1, { id = "goku" }) == (here and base or path) and store() == cfg.unit, tostring(here))
+    end
+end)
 case("a unit's own Target also counts in the Stadium", function()
     local prio = run(cut(AP, "local function unitPrio(", "local logLine") .. "return unitPrio",
         { cfg = { unit = { goku = { priority = "strongest" }, enel = { priority = "soaring" } } }, store = function() return { goku = { limit = 1 } } end, UNIT_PRIOS = { "Use global" } })
@@ -260,7 +271,7 @@ case("dungeon room: farms and cheap buffer levels first, then by value; saving u
     local list, pick, METHODS = run("local METHODS = {'a', 'b', 'c', 'd', 'e'}\n" .. cut(AP, "-- A dungeon room with Auto Team on: bought", "local looping = false") .. "return upgradeList, pickUpgrade, METHODS", {
         Hub = { Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
         LP = { _stats = { resource = val(0) } }, workspace = { _wave_num = wave }, cfg = { ulimit = {}, uwave = {}, uorder = {}, method = "a" }, upBlock = {},
-        upOn = function() return true end, stad = function() return false end, Sac = { push = noop, over = noop }, slotOf = function(_, u) return u.slot end,
+        upOn = function() return true end, stad = function() return false end, stadSet = function() return false end, Sac = { push = noop, over = noop }, slotOf = function(_, u) return u.slot end,
         upCost = function(_, d) return d.cost end, isFarm = function(d) return d == defs.farm end, farmAt = function(_, l) return l * 1000 end,
         paysBack = function() return true end, dpsAt = function(_, l) return l end, os = os, table = table, math = math, tostring = tostring,
     })

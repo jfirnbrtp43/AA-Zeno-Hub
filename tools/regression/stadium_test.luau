@@ -307,6 +307,23 @@ case("routes: count defaults to 1, broken segments are skipped", function()
     assert(#run(cut("src/stadium_play.lua", "local function routeSegs(a)", "function StadiumPlay.arenaLanes()") .. "return routeSegs", {})(inst({})) == 0)
 end)
 
+-- Hill spots --------------------------------------------------------------------------------------------
+case("hill units share the hill nearest the base that reaches a route, hybrid units do not go there", function()
+    local function hill(x, z) return { pos = Vector3.new(x, 8, z), dx = x, dz = z, cls = "H", key = x * 1000 + z } end
+    local S = { forceHill = {} }
+    local arena = inst({}, { _layout_seed = 1, _routes = "r" })
+    run(cut("src/stadium_play.lua", "local function arenaHills(R0)", "function StadiumPlay.isFuseVego"), {
+        StadiumPlay = S, hillCache = {}, workspace = inst({ _arena = arena }), table = table, math = math, tostring = tostring,
+        arenaRing = function() return Vector3.new(0, 0, 0), 10 end, flat = function(v) return Vector3.new(v.X, 0, v.Z) end,
+        outerSegs = function() return { { 40, 0, 1 }, { -60, 0, 9 }, { -62, 0, 9 } } end, -- the busy route runs past the far hill
+        allArenaHills = function() return { hill(-50, 0), hill(-52, 0), hill(30, 2), hill(30, 0), hill(0, -20) } end, -- the last one reaches no route
+        ctx = { syncLayout = noop, fuseOn = noop, roleOf = function(d) return d.role end },
+    })
+    local got = S.rankHills({ id = "a", def = { hill_unit = true } }, 20, {})
+    assert(#got == 4 and got[1].pos.X == 30 and got[1].pos.Z == 0 and got[2].pos.X == 30 and got[3].pos.X == -50)
+    assert(S.rankHills({ id = "a", def = { hybrid_placement = true } }, 20, {}) == nil)
+end)
+
 local failed = 0
 for _, c in cases do
     local ok, err = pcall(c[2])
