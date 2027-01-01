@@ -239,6 +239,28 @@ case("goal met: the way back is tried until it works; rounds are counted against
     assert(z.logged("counted 80 in rounds of 50 + 30 | profile gained 90"), table.concat(z.logs, "\n"))
 end)
 
+case("Takedown Farm: after the sacrifice only a buffer that helps the unit goes down, never upgraded (user, 2027-01-01)", function()
+    local src = fs.readFile("src/takedown.lua"):gsub("\r\n", "\n")
+    local from = src:find("local function rule(slot)", 1, true)
+    local body = src:sub(from, src:find("function TD.pilot(", from, true) - 1)
+    local function holds(kind, buffer, pending)
+        local slots = { "unit", "bulma", "femto_egg", nil, nil, buffer }
+        local function no() return false end
+        local rule = luau.load(body .. "return rule", { environment = {
+            slotId = function(s) return slots[s] end, Units = { unit = { _base_damage_type = kind } }, table = table, select = select, math = math,
+            BULBY = "bulma", GRIFFIN = "femto_egg", BUFFER = { magic = { "leafa_evolved", "leafa" }, physical = { "erwin" } },
+            farmsMaxed = function() return true end, griffinPending = function() return pending end, isFarm = no, isIdol = no, mine = function() return { 1 } end,
+            isBuffer = function(id) return id == buffer end, placedAll = function() return true end, lvlOf = function() return 9 end, maxed = function() return true end,
+        } })()
+        local _, up, hold = rule(6)
+        assert(up == -2, "Auto Play never upgrades a buffer")
+        return hold
+    end
+    assert(not holds("physical", "erwin", false) and not holds("magic", "leafa_evolved", false), "the buffer of the unit's type")
+    assert(holds("true_damage", "erwin", false) and holds("magic", "erwin", false) and holds("physical", "leafa", false), "no other one")
+    assert(not holds("true_damage", "erwin", true), "the sacrifice still gets its Erwins")
+end)
+
 case("Dungeon Run as a Cycle step owns its match with the own switch off, and only then", function()
     local VIEW = { floor = 1, floors = 3, rooms = { { id = 2, type = "fight", difficulty = 1, cleared = false, loot = {} } } }
     local function dungeon(o)

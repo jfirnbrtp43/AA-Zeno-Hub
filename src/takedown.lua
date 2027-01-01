@@ -457,12 +457,15 @@ local function rule(slot)
     if id == GRIFFIN then
         return 1, -2, not farmsDone or not pending
     end
-    -- While Griffin waits: 6 buffers around him, upgraded by the Sacrifice rule (src/abilities.lua) to just over 100k. After: 4 beside the unit, never upgraded.
+    -- While Griffin waits: 6 buffers around him, upgraded by the Sacrifice rule (src/abilities.lua) to just over 100k. After: 4 beside the unit, never upgraded,
+    -- and only when they buff its damage type (user, 2027-01-01: Toji deals true damage, Erwin's soldiers only took his takedowns).
     if isBuffer(id) then
         if pending then
             return 6, -2, not (farmsDone and #mine(GRIFFIN) > 0)
         end
-        return 4, -2, not farmsDone
+        local kind = target and Units[target]._base_damage_type
+        local helps = kind ~= nil and BUFFER[kind] ~= nil and table.find(BUFFER[kind], id) ~= nil
+        return 4, -2, not farmsDone or not helps
     end
     return 0, 0, not farmsDone or pending -- anything else: with the buffers
 end
