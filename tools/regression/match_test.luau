@@ -113,13 +113,65 @@ case("match: an error in another module's check does not end the start votes", f
 end)
 
 case("phoenix: sells whenever Auto Play runs, also with only the Stadium tab on", function()
-    local running = true
-    local ready = run(cut("src/phoenix.lua", "local function readyToSell()", "task.spawn(function()") .. "return readyToSell", {
+    local running, hp, boss = true, {}, false
+    local ready = run(cut("src/phoenix.lua", "local function readyToSell()", "-- The Phoenix to push to max") .. "return readyToSell", {
         cfg = { enable = true }, blocked = false, workspace = { FindFirstChild = noop }, Core = { config = { autoplay = { enable = false } } },
-        Hub = { AutoPlay = { running = function() return running end, macroOwns = function() return false end } } })
+        Game = { state = function() return hp end },
+        Hub = { AutoPlay = { running = function() return running end, macroOwns = function() return false end, bossAlive = function() return boss end } } })
     assert(ready() == true, "main switch off, Stadium on")
+    boss = true
+    assert(ready() == false, "not while the boss is there")
+    boss, hp = false, { hp = 40, max_hp = 100 }
+    assert(ready() == false, "not with the base below half health")
+    hp = {}
     running = false
     assert(ready() == false, "nobody would place him again")
+end)
+
+-- Prices and damage per second of each level as the game gives them (live 2027-01-01).
+local PHX = { price = 1500, dps = { [0] = 131.6, 433.3, 1083, 1931.4, 2544.3, 2888.9, 4355, 4235.8, 5660.9 }, cost = { 2500, 4000, 6000, 8000, 11000, 14000, 18000, 22000 } }
+local CELL = { price = 1300, dps = { [0] = 29, 60.4, 98.6, 169, 225, 281.7, 366, 450.7, 563, 704, 845 }, cost = { 1400, 2200, 3500, 4500, 6000, 7500, 8000, 10000, 12000, 15000 } }
+local ELY = { price = 2000, dps = { [0] = 700, 1750, 3500, 5250, 10500 }, cost = { 5000, 10000, 35000, 70000 } }
+local function at(d, lvl, bonus)
+    local spent = d.price
+    for l = 1, lvl do spent += d.cost[l] end
+    return { dps = d.dps, cost = d.cost, price = d.price, goal = #d.cost, max = #d.cost, lvl = lvl, spent = spent, mult = 1, bonus = bonus }
+end
+local function forecaster() return run(cut("src/phoenix.lua", "local REFUND", "-- What a wave pays") .. "return pays, forecast", { table = table, math = math, type = type }) end
+case("phoenix: a rebirth pays in a long match, never in a normal 15 wave one", function()
+    local pays = forecaster()
+    local function team(l) return { at(PHX, l or 0, 1.5), at(PHX, 0, 1.5), at(PHX, 0, 1.5), at(CELL, 0), at(ELY, 0), at(ELY, 0) } end
+    assert(not pays(team(), 0, 15000, 10, "rebirth"), "15 waves, seen from wave 5")
+    assert(not pays(team(), 0, 15000, 15, "rebirth"))
+    assert(pays(team(), 0, 15000, 50, "rebirth"), "50 waves")
+    assert(pays(team(), 0, 40000, 20, "rebirth"), "rich stage")
+    assert(not pays(team(8), 0, 15000, 2, "rebirth"), "he is at max already, two waves left")
+    local ok, more = pays(team(8), 0, 15000, 0, "rebirth")
+    assert(not ok and more == 0, "last wave")
+end)
+case("phoenix: after the first sale the others are sold only when that pays; money with no other use makes it pay", function()
+    local pays, forecast = forecaster()
+    local team = { at(PHX, 0, 1.5), at(PHX, 6, 1.5) }
+    team[1].mult = 1.5
+    assert(not pays(team, 0, 10000, 3, 2), "47,000 yen thrown away three waves before the end")
+    assert(pays(team, 0, 10000, 40, 2))
+    local full = { at(PHX, 8, 1.5), at(PHX, 8, 1.5), at(PHX, 8, 1.5) }
+    assert(pays(full, 300000, 15000, 5, "rebirth"), "all maxed, yen lying around")
+    local lvl = full[1].lvl
+    forecast(full, 300000, 15000, 5, "rebirth")
+    assert(full[1].lvl == lvl and full[1].mult == 1, "the forecast changes nothing")
+end)
+case("phoenix: the wave income counts what comes in, not our refunds", function()
+    local fire
+    local perWave, sub = run(cut("src/phoenix.lua", "local earned, lastMoney", "local sold, seen, blocked") .. "return perWave, function(n) earned -= n end", {
+        LP = { WaitForChild = function() return { WaitForChild = function() return { Changed = { Connect = function(_, f) fire = f return true end } } end } end },
+        Hub = { connections = {} }, table = table })
+    fire(100) perWave(1) fire(1100) fire(50) fire(2050) -- 1000 and 2000 came in, 1050 was spent
+    assert(perWave(2) == 3000, "a full wave")
+    fire(23800) sub(21750)
+    assert(perWave(3) == 1500, "nothing but a refund in wave 2")
+    perWave(1)
+    assert(perWave(1) == nil, "a new round starts over")
 end)
 
 local failed = 0

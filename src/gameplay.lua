@@ -805,6 +805,16 @@ local function reached(o)
     return (o.last and lastVal.Value) or (o.wave > 0 and waveVal.Value >= o.wave)
 end
 
+function Gameplay.endWave() -- the wave Auto Sell or Auto Leave ends the match for our units; nil = neither does
+    local out
+    for _, w in { applies(cfg.sell) and cfg.sell.wave or 0, cfg.leave.enable and cfg.leave.wave or 0 } do
+        if w > 0 then
+            out = math.min(out or w, w)
+        end
+    end
+    return out
+end
+
 local function sellAll(farmOnly, try)
     local n, refused = 0, 0
     for _, u in workspace._UNITS:GetChildren() do

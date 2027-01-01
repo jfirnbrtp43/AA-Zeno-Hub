@@ -268,8 +268,9 @@ case("dungeon room: farms and cheap buffer levels first, then by value; saving u
         hb[i] = { id = u[1], def = defs[u[1]] }
         units[i] = { slot = i, _stats = { id = val(u[1]), upgrade = val(0), max_upgrade = val(5), total_spent = val(0) } }
     end
+    local phoenix
     local list, pick, METHODS = run("local METHODS = {'a', 'b', 'c', 'd', 'e'}\n" .. cut(AP, "-- A dungeon room with Auto Team on: bought", "local looping = false") .. "return upgradeList, pickUpgrade, METHODS", {
-        Hub = { Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
+        Hub = { Phoenix = { lead = function() return phoenix end }, Dungeon = { upgradeRates = function() return function(id) return rates[id] end end } }, hb = hb, defs = defs, totalWaves = 15,
         LP = { _stats = { resource = val(0) } }, workspace = { _wave_num = wave }, cfg = { ulimit = {}, uwave = {}, uorder = {}, method = "a" }, upBlock = {},
         upOn = function() return true end, stad = function() return false end, stadSet = function() return false end, Sac = { push = noop, over = noop }, slotOf = function(_, u) return u.slot end,
         upCost = function(_, d) return d.cost end, isFarm = function(d) return d == defs.farm end, farmAt = function(_, l) return l * 1000 end,
@@ -279,6 +280,12 @@ case("dungeon room: farms and cheap buffer levels first, then by value; saving u
     local order = {}
     for i, e in l do order[i] = e.id end
     assert(table.concat(order, " ") == "buffer farm dps side poor", table.concat(order, " "))
+    phoenix = units[2] -- a Phoenix on his way to max: only he and the farms
+    local two = list(units)
+    assert(#two == 2 and two[1].id == "farm" and two[2].unit == phoenix, #two .. " left")
+    phoenix = {} -- he cannot be upgraded right now: everyone as usual
+    assert(#list(units) == 5)
+    phoenix = nil
     table.remove(l, 1) table.remove(l, 1)
     assert(pick(l, 40000, 1).id == "dps")
     assert(pick(l, 10000, 1).id == "side")

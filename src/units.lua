@@ -68,7 +68,7 @@ local ENTRIES = {
         tag = "Ritual",
         text = "At upgrade 8 his ability sacrifices him and summons the Holy Warlord, one at a time. Smart casts it, picks the Warlord's mode and his adaptations.",
     },
-    { id = "marco_evolved", toggle = "PhoenixReincarnate", tag = "Reincarnation", text = "Sells units when one of them reaches max level." },
+    { id = "marco_evolved", toggle = "PhoenixReincarnate", tag = "Reincarnation", text = "Sold at max upgrade he is reborn: every Phoenix placed after that hits 50% harder. Smart does this only in matches long enough to pay it back, and plays him normally in the others." },
 }
 
 local function new(class, props, parent)

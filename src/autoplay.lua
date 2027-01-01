@@ -1175,11 +1175,11 @@ local function plannedLevel(slot, h)
     end
     return lim > 0 and math.min(lim, #h.def.upgrade) or #h.def.upgrade
 end
-local function plannedPower(slot, h)
+local function plannedPower(slot, h, level)
     if isFarm(h.def) or buffKind(h) == "none" then
         return 0
     end
-    return dpsAt(h.def, plannedLevel(slot, h)) * (h.owned and h.owned.trait_stats and h.owned.trait_stats.potency_stat or 1)
+    return dpsAt(h.def, level or plannedLevel(slot, h)) * (h.owned and h.owned.trait_stats and h.owned.trait_stats.potency_stat or 1)
 end
 local function plannedRange(slot, h)
     local lvl = plannedLevel(slot, h)
@@ -2924,6 +2924,20 @@ local function upgradeList(units)
             end
         end
     end
+    -- Phoenix's rebirth pays in this match: the farms and the one Phoenix on his way to max, nobody else.
+    local lead = Hub.Phoenix and Hub.Phoenix.lead and Hub.Phoenix.lead()
+    for _, e in lead and list or {} do
+        if e.unit == lead then
+            local only = {}
+            for _, o in list do
+                if o.isfarm or o.unit == lead then
+                    table.insert(only, o)
+                end
+            end
+            list = only
+            break
+        end
+    end
     local method = stadSet() and Hub.Stadium.cfg().method or cfg.method
     table.sort(list, function(a, b)
         if a.late ~= b.late then
@@ -3047,6 +3061,40 @@ end -- src/abilities.lua: Auto Play casts the fusion itself
 function AutoPlay.macroOwns()
     return macroOwns()
 end -- read by Phoenix: it sells only when Auto Play will place him again
+AutoPlay.bossAlive = bossAlive
+-- The damage units standing, with what each level costs and does (src/phoenix.lua forecasts the match from them).
+function AutoPlay.attackers()
+    local out = {}
+    for _, u in hb and myUnits() or {} do
+        local slot, st = slotOf(hb, u), u._stats
+        local h = slot and hb[slot]
+        if h and not isFarm(h.def) and not buffKind(h) then
+            local lvl, max, lim = st.upgrade.Value, st.max_upgrade.Value, cfg.ulimit[slot] or 0
+            local goal = math.max(lvl, lim == -2 and 0 or lim > 0 and math.min(lim, max) or max)
+            local dps, cost = {}, {}
+            for l = 0, goal do
+                dps[l] = plannedPower(slot, h, l)
+                cost[l] = l > 0 and upCost(u, h.def, l - 1) or nil
+            end
+            table.insert(out, {
+                unit = u,
+                id = h.id,
+                lvl = lvl,
+                max = max,
+                goal = goal,
+                dps = dps,
+                cost = cost,
+                price = h.def.cost * Game.spawnScale(),
+                spent = st.total_spent.Value,
+            })
+        end
+    end
+    return out
+end
+function AutoPlay.endWave() -- the last wave our units play: the stage's own, or an earlier Auto Sell / Auto Leave; nil = no known end
+    local own = Hub.Gameplay and Hub.Gameplay.endWave and Hub.Gameplay.endWave()
+    return totalWaves and own and math.min(totalWaves, own) or totalWaves or own
+end
 
 ------------------------------------------------------------------ logging, snapshot, plan preview
 local dayLog = Core.paths.logs
