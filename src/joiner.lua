@@ -206,10 +206,12 @@ function Joiner.matchmake(id)
         -- The captcha UI is the game's own: an error here must not skip the cleanup below.
         local okc, errc = pcall(function()
             local w = ui.Popups:FindFirstChild("CaptchaWindow")
-            if w and w.Captcha.Text ~= "" and w.TypeBox.Text == "" then
+            -- Found at any depth: since 2026-12-31 the game wraps popup buttons in a slot frame (ButtonHolder.YesSlot.Yes).
+            local yes = w and w.ButtonHolder:FindFirstChild("Yes", true)
+            if yes and w.Captcha.Text ~= "" and w.TypeBox.Text == "" then
                 w.TypeBox.Text = w.Captcha.Text
                 -- Fire inside task.spawn: the game's handler yields.
-                for _, c in getconnections(w.ButtonHolder.Yes.Activated) do
+                for _, c in getconnections(yes.Activated) do
                     task.spawn(c.Fire, c)
                 end
             end
@@ -230,6 +232,8 @@ function Joiner.matchmake(id)
         if w then
             w:Destroy()
         end
+        -- Destroy skips the game's own close, which clears this; left on, no popup opens again until the next lobby load.
+        ui.HAS_MATCHMAKING_PROMPT = false
     end)
     pcall(Game.invoke, "leave_matchmaking")
     return false

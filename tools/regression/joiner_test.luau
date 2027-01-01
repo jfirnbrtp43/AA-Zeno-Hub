@@ -347,6 +347,42 @@ case("relics: the run log is read once, and not before the farm or the report ne
     assert(reads == 1)
 end)
 
+-- Matchmaking popup (game change of 2026-12-31) ----------------------------------------------------------
+-- where: path of the Yes button under ButtonHolder ("slot", "flat" or nil = missing)
+local function popup(where)
+    local yes = { Name = "Yes", Activated = {} }
+    local sent, w = {}, nil
+    w = { Captcha = { Text = "435246" }, TypeBox = { Text = "" }, Destroy = function() w = nil end, ButtonHolder = {
+        FindFirstChild = function(_, _, deep) return (where == "flat" or (where == "slot" and deep)) and yes or nil end } }
+    local params
+    local ui = { Popups = { FindFirstChild = function() return w end } }
+    function ui.show_matchmaking_popup(self, p)
+        if self.HAS_MATCHMAKING_PROMPT then return end
+        self.HAS_MATCHMAKING_PROMPT, params = true, p
+    end
+    local press = { Fire = function() if w.TypeBox.Text == w.Captcha.Text then params.OnMatchmaking() end end }
+    local join = run("local Joiner = {}\n" .. cut("src/joiner.lua", "function Joiner.matchmake(id)", "-- The loop asks every 3 s") .. "return Joiner.matchmake", {
+        cfg = {}, script = {}, pcall = pcall, os = { time = os.time }, task = { wait = noop, spawn = function(f, ...) f(...) end },
+        getconnections = function(sig) assert(sig == yes.Activated) return { press } end,
+        Core = { log = noop, save_config = noop },
+        Game = { loader = function() return { load_client_service = function() return { notification_windows_ui = ui } end } end,
+            invoke = function(...) table.insert(sent, { ... }) end },
+    })
+    return join, sent, ui
+end
+case("matchmaking: Yes is pressed inside the slot frame and where it used to be", function()
+    for _, where in { "slot", "flat" } do
+        local join, sent = popup(where)
+        assert(join("art1") == true, where)
+        assert(#sent == 1 and sent[1][1] == "request_matchmaking" and sent[1][2] == "art1")
+    end
+end)
+case("matchmaking: a failed popup does not block the next one", function()
+    local join, sent, ui = popup(nil)
+    assert(join("art1") == false)
+    assert(ui.HAS_MATCHMAKING_PROMPT == false and sent[1][1] == "leave_matchmaking")
+end)
+
 local failed = 0
 table.sort(cases, function(a, b) return a[1] < b[1] end)
 for _, c in cases do
