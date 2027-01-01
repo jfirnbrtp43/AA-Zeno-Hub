@@ -472,14 +472,15 @@ local function show(rec)
     end
 end
 
+function Report.show()
+    open(due() and st or st.last or st)
+end
 local box = plan.Groupboxes.Plan
 if box then
     box:AddButton({
         Text = "Show Report",
         Tooltip = "What the hub did since you last used this window, or the report before that.",
-        Func = function()
-            open(due() and st or st.last or st)
-        end,
+        Func = Report.show,
     })
 end
 

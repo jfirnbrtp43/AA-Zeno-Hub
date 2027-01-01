@@ -934,6 +934,34 @@ local function teamMatches(slot)
     end
     return nWant == nHave
 end
+-- The units (uuids, slot order) of a saved team. The profile is only there in the lobby, so they are remembered for the pictures in a match.
+function Joiner.teamUnits(slot)
+    return cfg.teamSaved and cfg.teamSaved[tostring(slot)]
+end
+function Joiner.rememberTeams()
+    local pd = Game.profile()
+    if not (pd and pd.loadouts_v2) then
+        return
+    end
+    local saved, changed = cfg.teamSaved or {}, false
+    for slot, l in pd.loadouts_v2 do
+        slot = tostring(slot)
+        local list = {}
+        for i = 1, 6 do
+            local uuid = l.saved_equipped and (l.saved_equipped[tostring(i)] or l.saved_equipped[i])
+            if uuid then
+                table.insert(list, uuid)
+            end
+        end
+        if table.concat(list, ",") ~= table.concat(saved[slot] or {}, ",") then
+            saved[slot], changed = list, true
+        end
+    end
+    if changed then
+        cfg.teamSaved = saved
+        Core.save_config()
+    end
+end
 local function ownHotbar(mode)
     if Hub.Summer then
         pcall(Hub.Summer.hotbarBack, mode)
@@ -1408,7 +1436,6 @@ if Tabs then
             Callback = set(cfg, "cooldown"),
         }
     )
-    setting:AddLabel("Order and on / off for every joiner: Plan tab.", true)
 
     -- Team Equipper: one team slot per joiner, named as on the in-game Teams screen.
     local team = T:AddLeftGroupbox("Team Loadout", "users")
@@ -1720,7 +1747,7 @@ if Tabs then
         {
             Text = "High Tier Team From",
             Suffix = " tier",
-            Tooltip = "Tiered portals at or above this tier load Portal Team (High Tier) from the Team Loadout box (the Vegito team, say). Below it the normal Portal Team, or your hotbar, is used.",
+            Tooltip = "Tiered portals at or above this tier load Portal Team (High Tier) (the Vegito team, say). Below it the normal Portal Team, or your hotbar, is used.",
             Default = cfg.portal.highFrom,
             Min = 1,
             Max = 12,
@@ -1767,6 +1794,7 @@ if Hub.mode == "match" then
 end
 
 Joiner.modes, Joiner.highest, Joiner.unlocked, Joiner.triesLeft = modes, highest, unlocked, triesLeft
+Joiner.toggles = ENABLE -- mode name -> { config key, toggle id }
 Joiner.mode_names, Joiner.mode_keys = MODE_NAMES, MODES -- the Cycle Farmer steps use the same mode names
 -- False for a Misty Village stage the village clock has closed (the relic planner skips it).
 Joiner.mistyWant = mistyWant

@@ -1303,14 +1303,13 @@ Hub.StudioLatest = Studio
 if Hub.UI and Hub.UI.Tabs and Hub.UI.Tabs.Macro and not Hub.StudioBox then
     local box = Hub.UI.Tabs.Macro:AddLeftGroupbox("Studio", "sparkles")
     Hub.StudioBox = box
-    box:AddButton({
+    Studio.openButton = box:AddButton({ -- drawn in the card at the top of the tab (src/hubpages.lua)
         Text = "Open Macro Studio",
         Func = function()
             Hub.StudioLatest.toggle()
         end,
         Tooltip = "Your macros as cards with unit pictures, and what is playing now.",
     })
-    box:AddLabel("Your macros with unit pictures.", true)
 end
 
 return Studio

@@ -167,29 +167,13 @@ local function paintStatus()
         end
     end
     local name = slotName(sel)
-    local text
-    if unitOf(sel) then
-        text = ("%s | Slot %d %s: %s | units with a spot on this map: %d"):format(
-            label(map.id),
-            sel,
-            name or "",
-            count(sel) > 0 and "spot set" or "no spot",
-            total
-        )
-    else
-        text = ("%s | Slot %d is empty | units with a spot on this map: %d"):format(label(map.id), sel, total)
-    end
+    local text = unitOf(sel) and ("%s: %s."):format(name or "", count(sel) > 0 and "spot set" or "no spot") or ("Slot %d is empty."):format(sel)
+    text ..= (" %d %s a spot on this map."):format(total, total == 1 and "unit has" or "units have")
     if map.v < 2 then
-        text ..= " | old scan (28 studs around the route, no details): play this map, or press Rescan in a match on it"
-    elseif map.scan then
-        text ..= (" | scan: %d placeable, %d under scenery, %d no ground"):format(
-            map.scan.ground + map.scan.hill,
-            map.scan.scenery,
-            map.scan.none
-        )
+        text ..= " Old scan: play this map, or press Rescan in a match on it."
     end
     if cfg.use_learned == false then
-        text ..= " | Use Map Picker Spots is OFF (Auto Play box)"
+        text ..= " Use Map Picker Spots is OFF (Placement page)."
     end
     ui.status:SetText(text)
 end
@@ -434,7 +418,7 @@ local function clickAt(x, z)
     list[1] = { c[1], 0, c[2] }
     Core.save_config()
     if cfg.use_learned == false then
-        lib:Notify("Use Map Picker Spots is off: Auto Play ignores these spots until you turn it on in the Auto Play box.")
+        lib:Notify("Use Map Picker Spots is off: Auto Play ignores these spots until you turn it on (Placement page).")
     end
     refresh()
 end
@@ -475,7 +459,7 @@ ui.drop = box:AddDropdown("MP_Map", {
     end,
 })
 box:AddLabel(
-    "Pick a unit, then click the map once: all its copies are placed there. Click the spot again to remove it. Zoom in for precision and drag to move the map. Grey dots are other units' spots.",
+    "Pick a unit, then click the map. Click its spot again to remove it.",
     true
 )
 
@@ -613,7 +597,7 @@ box:AddSlider("MP_Zoom", {
     end,
 })
 ui.status = box:AddLabel("-", true)
-box:AddLabel("Green = ground, brown = hill, purple = blocked, white dots = enemy route.", true)
+box:AddLabel("Brown = hill, purple = blocked.", true)
 
 box:AddButton({
     Text = "Clear This Unit's Spot",
@@ -627,7 +611,7 @@ box:AddButton({
     end,
 })
 box:AddButton({
-    Text = "Clear Whole Map (every unit) (double-click)",
+    Text = "Clear Whole Map (double-click)",
     Risky = true,
     DoubleClick = true,
     Func = function()
@@ -639,7 +623,7 @@ box:AddButton({
     end,
 })
 box:AddButton({
-    Text = "Rescan This Map (needs a match on it)",
+    Text = "Rescan This Map",
     Tooltip = "Scans the map you are playing again, wider than the first scans, and records why a nearby spot is not placeable.",
     Func = function()
         local ap = Hub.AutoPlay
@@ -731,4 +715,6 @@ Picker.setSlot = function(i)
     refresh()
 end
 Picker.refresh = refresh
+-- for the Map page (src/autoplaypage.lua)
+Picker.box, Picker.plot, Picker.slotRow, Picker.slotButtons = box, holder, slotRow, ui.slotBtn
 return Picker

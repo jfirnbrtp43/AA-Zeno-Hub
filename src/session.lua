@@ -115,7 +115,7 @@ end
 local short = Core.short
 
 -- Gains sorted biggest first, as "Name total (per hour)".
-local function gainLines(limit)
+local function gains(limit) -- { { name, total, per hour } }
     local hours = math.max(os.time() - st.start, 60) / 3600
     local ids = {}
     for id in st.gains do
@@ -133,7 +133,14 @@ local function gainLines(limit)
         if i > limit then
             break
         end
-        table.insert(out, ("%s **%s** (%s/h)"):format(label(id), short(st.gains[id]), short(st.gains[id] / hours)))
+        table.insert(out, { label(id), short(st.gains[id]), short(st.gains[id] / hours) })
+    end
+    return out
+end
+local function gainLines(limit)
+    local out = {}
+    for i, g in gains(limit) do
+        out[i] = ("%s **%s** (%s/h)"):format(g[1], g[2], g[3])
     end
     return out
 end
@@ -219,21 +226,43 @@ function Session.reset()
 end
 
 local UI = Hub.UI
-if UI and UI.Tabs.Info then
-    local box = UI.Tabs.Info:AddRightGroupbox("Session", "timer")
-    local text = box:AddLabel(Session.summary(), true)
-    box:AddButton("Reset Session", function()
-        Session.reset()
-        text:SetText(Session.summary())
-    end)
-    box:AddButton("Send Report Now", function()
-        task.spawn(function()
-            local ok, code = Session.report()
-            if UI.Library then
-                UI.Library:Notify(ok and "session report sent" or ("report failed: " .. tostring(code)), 4)
-            end
-        end)
-    end)
+local Info = Hub.Info
+if UI and UI.Tabs.Info and Info and Info.makeTile then
+    local PURPLE, GREEN = Color3.fromRGB(154, 86, 245), Color3.fromRGB(34, 197, 94)
+    Session.top = Info.tileRow(5) -- the tiles above the page (src/hubpages.lua)
+    local top = {}
+    for i, n in { "Running", "Matches", "Won / Lost", "Win Rate", "Per Match" } do
+        top[i] = Info.makeTile(Session.top, i, n, (i == 3 or i == 4) and GREEN or PURPLE, 50)
+    end
+    local MAX = 12
+    local grid = Info.tileRow(2)
+    local earned = UI.Tabs.Info:AddRightGroupbox("Earned This Session", "coins"):AddUIPassthrough("InfoEarned", { Instance = grid, Height = 55 })
+    local tiles = {}
+    for i = 1, MAX do
+        local val, card, name = Info.makeTile(grid, i, "", PURPLE, 50)
+        tiles[i] = { val = val, card = card, name = name }
+    end
+    local shown
+    local function draw()
+        local counted = st.matches - (st.endless or 0)
+        top[1].Text, top[2].Text = clock(os.time() - st.start), tostring(st.matches)
+        top[3].Text = ("%d / %d"):format(st.wins, counted - st.wins)
+        top[4].Text = counted > 0 and ("%d%%"):format(math.floor(st.wins / counted * 100 + 0.5)) or "-"
+        top[5].Text = st.matches > 0 and (clock(st.secs / st.matches):gsub("^0h ", "")) or "-"
+        local list = gains(MAX)
+        for i, t in tiles do
+            local g = list[i]
+            t.card.Visible = g ~= nil or i == 1
+            t.name.Text = g and g[1] or "Nothing yet"
+            t.val.Text = g and ("%s  (%s/h)"):format(g[2], g[3]) or "-"
+        end
+        local rows = math.max(math.ceil(#list / 2), 1)
+        if rows ~= shown then
+            shown = rows
+            earned:SetHeight(rows * 55)
+        end
+    end
+    local box = UI.Tabs.Info:AddRightGroupbox("Session Report", "timer")
     box:AddSlider("SessionReportMin", {
         Text = "Report Every",
         Tooltip = "Posts the session report to the webhook on this schedule. 0 = off.",
@@ -247,11 +276,24 @@ if UI and UI.Tabs.Info then
             Core.save_config()
         end,
     })
+    box:AddButton("Send Report Now", function()
+        local ok, code = Session.report()
+        UI.Library:Notify(ok and "session report sent" or ("report failed: " .. tostring(code)), 4)
+    end)
+    box:AddButton({
+        Text = "Reset Session",
+        Quiet = true,
+        Func = function()
+            Session.reset()
+            draw()
+        end,
+    })
     task.spawn(function()
         while env.ZenoHub == Hub do
-            pcall(function()
-                text:SetText(Session.summary())
-            end)
+            local ok, err = pcall(draw)
+            if not ok then
+                Core.log("ERROR session tiles", err)
+            end
             task.wait(5)
         end
     end)

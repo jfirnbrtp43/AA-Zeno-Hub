@@ -63,6 +63,24 @@ local function macroBoot(play, during)
     end
     return x
 end
+case("macro: the card says which macro this match plays, and why", function()
+    local cfg, held, name = { play = true, stage = { Raid = { Namek = "mine" } } }, false, nil
+    local Macro = { resolve = function() return name end, held = function() return held end }
+    local Hub = { mode = "match" }
+    run(cut("src/macro.lua", "function Macro.thisMatch()", "\n-- One-time move"), { Macro = Macro, Hub = Hub, cfg = cfg,
+        Game = { loader = function() return { LevelData = { map = "namek_map" } } end }, stageOf = function() return "Raid", "Namek" end })
+    local function says(line, own)
+        local title, map, text, isOwn = Macro.thisMatch()
+        assert(title == "Raid, Namek" and map == "namek_map" and text == line and isOwn == own, tostring(text))
+    end
+    says("No macro for this map", false)
+    name = "other" says("No macro for this map, so other plays", false)
+    name = "mine" says("mine plays", true)
+    cfg.play = false says("mine would play", true)
+    held = true says("Lost too often with its macro, Auto Play takes over", true)
+    Hub.mode = "lobby" assert(Macro.thisMatch() == nil)
+end)
+
 case("macro: starts once every module is loaded, not before", function()
     local x = macroBoot(true, function(n, x) if n == 3 then x.Hub.booted = true end end).run()
     assert(x.starts == 1 and x.bootedAtStart, x.starts .. " starts")

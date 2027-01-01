@@ -1029,12 +1029,20 @@ local function gems()
     local v = st and st:FindFirstChild("gem_amount")
     return v and v.Value or 0
 end
+local function keepPrices(shop) -- for the Summer tab, saved because a match cannot read them
+    cfg.merchant.price = {}
+    for id, it in shop do
+        local rc = it.resource_cost
+        cfg.merchant.price[id] = it.gem_cost and it.gem_cost .. " gems" or rc and rc.amount and rc.amount .. " pearls" or nil
+    end
+end
 local merchantFail = {} -- id -> { spent, left }: skipped until stock changes or currency increases
 local function merchant()
     local ok, shop = pcall(Game.invoke, "request_current_bsd_shop")
     if not (ok and type(shop) == "table") then
         return
     end
+    keepPrices(shop)
     -- The stock the shop reports never drops (read 2026-11-04: 10 exchanges bought, stock still 10, and the 30 s loop kept trying); what is left is stock minus
     -- profile_data.bsd_shop_data.bought_items[id], the way the gold shop does it. Right after a purchase the profile may lag, so a refused buy still stops an item.
     local bought = (profile().bsd_shop_data or {}).bought_items or {}
@@ -2020,6 +2028,7 @@ if Tabs then
             Core.save_config()
         end,
     })
+    local Maps = Game.data("Maps")
     local status = hunt_box:AddLabel("Weather: -", true)
     local plan = hunt_box:AddLabel("Plan: -", true)
     if LOBBY then
@@ -2031,7 +2040,7 @@ if Tabs then
                 end)
                 local map = ok and p and p[PAD] and p[PAD]._level_data and p[PAD]._level_data.map
                 pcall(function()
-                    status:SetText(("Weather: %s | Map: %s"):format(w and weatherName(w) or "-", tostring(map or "-")))
+                    status:SetText(("Weather: %s | Map: %s"):format(w and weatherName(w) or "-", Maps[map] and Maps[map].name or tostring(map or "-")))
                 end)
                 local pok, t, text = pcall(teamFor, w)
                 pcall(function()
@@ -2221,10 +2230,13 @@ if Tabs then
     -- Summer Merchant and Bingo (see merchant() / bingo() above).
     local mbox = Tabs.Summer:AddRightGroupbox("Summer Merchant", "ship-wheel")
     local labelItem = {}
+    function Summer.merchantName(id)
+        return (ITEMS[id] and ITEMS[id].name) or (id == EXCHANGE and "Gems to Summer Pearls") or id
+    end
     local function merchantLabels()
         local names, chosen = {}, {}
         for id in cfg.merchant.known do
-            local n = (ITEMS[id] and ITEMS[id].name) or (id == EXCHANGE and "Gems to Summer Pearls") or id
+            local n = Summer.merchantName(id)
             labelItem[n] = id
             table.insert(names, n)
             if cfg.merchant.items[id] then
@@ -2291,6 +2303,7 @@ if Tabs then
                     cfg.merchant.items[id] = true
                 end
             end
+            keepPrices(shop)
             Core.save_config()
             refreshMerchant()
         end)
@@ -2382,6 +2395,25 @@ if Tabs then
         })
     end
     show()
+    -- The Teams page (src/eventpages.lua) writes cfg.teams itself; show() keeps the slot dropdowns in step.
+    Summer.teams = {
+        ids = { "default", table.unpack(WEATHERS) },
+        name = weatherName,
+        changed = function()
+            for _, t in cfg.teams do
+                for _, id in t do
+                    if id ~= "" then
+                        addUnit(id)
+                    end
+                end
+            end
+            for i = 1, 6 do
+                slots[i]:SetValues(names)
+            end
+            Core.save_config()
+            show()
+        end,
+    }
     if LOBBY and not filled then
         task.spawn(function()
             for _ = 1, 40 do

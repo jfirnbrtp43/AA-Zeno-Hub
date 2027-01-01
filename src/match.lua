@@ -159,11 +159,11 @@ if Tabs then
         "AutoFinishDelay",
         { Text = "Delay", Default = cfg.finish_delay, Min = 0, Max = 30, Rounding = 0, Suffix = " s", Callback = set("finish_delay") }
     )
-    local secure = Tabs.Misc:AddLeftGroupbox("Secure", "shield")
+    local secure = Tabs.Misc:AddLeftGroupbox("Character", "shield")
     Hub.SecureBox = secure -- src/misc.lua adds Walk To Units here
     secure:AddToggle("AntiAfk", { Text = "Anti-AFK", Default = cfg.anti_afk, Callback = set("anti_afk") })
-    local fsBox = Tabs.Settings and (Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy")) or secure
-    Hub.FailsafeBox = fsBox -- src/misc.lua (Auto Rejoin) and src/watchdog.lua (Stall Watchdog) add theirs here
+    local fsBox = Tabs.Settings and Tabs.Settings:AddLeftGroupbox("Reconnect", "life-buoy") or secure
+    Hub.ReconnectBox = fsBox -- src/misc.lua adds Auto Rejoin here
     fsBox:AddToggle(
         "LoadFailsafe",
         {

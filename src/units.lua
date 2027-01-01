@@ -1,5 +1,5 @@
--- Units tab (docs/features/units-tab.md): a grid of unit pictures on the left; the selected unit's page on the right with a header (picture, name,
--- tagline, whether the account owns it), what its special ability does (text) and its options. Other modules put their controls on a unit's page
+-- Units tab (docs/features/units-tab.md): a grid of unit pictures on the left, your team first, ON / OFF on each card (picked by the user from two
+-- mockups, 2027-01-01); the selected unit's page on the right with a header (picture, name, tagline, whether the account owns it), what its special ability does (text) and its options. Other modules put their controls on a unit's page
 -- with Hub.Units.box(id). To add a unit: one entry in ENTRIES (its page appears at once; the module that owns the feature adds the controls).
 local Hub = ...
 local Core, Game = Hub.Core, Hub.Game
@@ -14,9 +14,10 @@ local Kit = Hub.UIKit
 local defs = Game.data("Units")
 local lib = UI.Library
 local S = lib.Scheme
+local D = Kit.draw
 
 -- id = the game's unit id (the picture comes from it), title = page name when the game's name is not the one to show, tag = the line under the name,
--- status = replaces the owned / not owned line (for a unit nobody owns: it only exists in a match), look = the unit whose picture is shown instead.
+-- toggle = its main switch when that is not AbilitySmart_<id>, parts = the units that make it (in the team when all of them are), status = replaces the owned / not owned line (for a unit nobody owns: it only exists in a match), look = the unit whose picture is shown instead.
 local ENTRIES = {
     { id = "erwin", tag = "Buff chain", text = "Casts a team damage buff. Smart casts four copies in a chain to keep it up." },
     { id = "wendy", tag = "Buff chain", text = "Casts a team buff. Smart casts four copies in a chain to keep it up." },
@@ -45,6 +46,8 @@ local ENTRIES = {
     {
         id = "vegito",
         look = "goku_ssj3_evolved",
+        parts = { "goku_ssj3_evolved", "vegeta_majin_evolved" },
+        toggle = "AutoPlayFuse",
         title = "Vegito (Fusion)",
         tag = "Fusion",
         status = "Made in a match by fusing Carrot and Vego",
@@ -65,7 +68,7 @@ local ENTRIES = {
         tag = "Ritual",
         text = "At upgrade 8 his ability sacrifices him and summons the Holy Warlord, one at a time. Smart casts it, picks the Warlord's mode and his adaptations.",
     },
-    { id = "marco_evolved", tag = "Reincarnation", text = "Sells units when one of them reaches max level." },
+    { id = "marco_evolved", toggle = "PhoenixReincarnate", tag = "Reincarnation", text = "Sells units when one of them reaches max level." },
 }
 
 local function new(class, props, parent)
@@ -84,8 +87,9 @@ local function shortName(e)
 end
 
 local tab = UI.Tabs.Units
-local gridBox = tab:AddLeftGroupbox("Units", "users")
-local picked = gridBox:AddLabel("Pick a unit.", true)
+local GRIDW = 396
+tab.Sides[1].Visible = false
+tab.Sides[2].Position, tab.Sides[2].Size = UDim2.fromOffset(GRIDW + 8, 0), UDim2.new(1, -GRIDW - 8, 1, 0)
 
 -- Which unit ids the account owns (the game only has the models of those on the client).
 local owned = {}
@@ -109,37 +113,36 @@ local function refreshOwned()
 end
 pcall(refreshOwned)
 
--- A scrolling frame: the number of columns depends on the window width and the list grows with every unit added.
-local holder = new(
-    "ScrollingFrame",
-    {
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        Size = UDim2.fromScale(1, 1),
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollingDirection = Enum.ScrollingDirection.Y,
-        ScrollBarThickness = 4,
-        ScrollBarImageColor3 = S.AccentColor,
-    }
-)
-local COLS, GAP = 3, 10
-local layout = new(
-    "UIGridLayout",
-    {
-        CellSize = UDim2.fromOffset(76, 76),
-        CellPadding = UDim2.fromOffset(GAP, GAP),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        HorizontalAlignment = Enum.HorizontalAlignment.Center,
-    },
-    holder
-)
-new("UIPadding", { PaddingRight = UDim.new(0, 4), PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4) }, holder)
+local holder = new("ScrollingFrame", {
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Size = UDim2.new(0, GRIDW, 1, 0),
+    CanvasSize = UDim2.new(),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = S.AccentColor,
+}, tab.Frame)
+new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+new("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 6) }, holder)
+local function section(title, order)
+    local head = D.text(holder, UDim2.new(), UDim2.new(1, 0, 0, 20), title, 14)
+    head.LayoutOrder = order
+    local grid = new(
+        "Frame",
+        { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = order + 1 },
+        holder
+    )
+    new("UIGridLayout", { CellSize = UDim2.fromOffset(89, 89), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+    return { head = head, grid = grid }
+end
+local teamPart, restPart = section("In your team now", 1), section("All other units", 3)
 
 local pages, cells, heroes, selected = {}, {}, {}, nil
 
 local function buildPicture(e)
-    return Kit.unitPicture(e.look or e.id)
+    local ok, owned = pcall(D.copies) -- the skin you use; not known yet while the hub loads
+    return Kit.unitPicture(e.look or e.id, ok and owned[e.look or e.id] or nil)
 end
 local function iconButton(e)
     local image = Kit.savedPicture(e.look or e.id)
@@ -152,11 +155,13 @@ local function iconButton(e)
 end
 
 -- Grid cell: picture, name bar, outline that lights up on hover and stays lit when selected.
+local cards = {} -- id -> { frame, badge, on }
 local placeholders = {} -- id -> true while the cell still shows the placeholder (or a saved picture) instead of the game's own
 local function paint(id)
     local line = cells[id]
     if line then
-        line.Thickness, line.Color = id == selected and 3 or 2, id == selected and S.AccentColor or S.OutlineColor
+        line.Thickness = id == selected and 3 or 2
+        line.Color = id == selected and D.WHITE or cards[id].on and D.GREEN or S.OutlineColor
     end
 end
 local function makeCell(e, order, built, builtPlaceholder)
@@ -178,6 +183,11 @@ local function makeCell(e, order, built, builtPlaceholder)
         new("UICorner", { CornerRadius = UDim.new(0, 8) }, f)
     end
     f.Name, f.LayoutOrder = e.id, order
+    for _, d in f:GetDescendants() do
+        if d:IsA("TextLabel") then
+            d.Visible = false -- a level without a number
+        end
+    end
     -- the game's evolved glow (the colored halo its own frames get): Mythic and Secret units, and whatever the game itself counts as evolved
     local def, gui = defs[e.look or e.id], Kit.gui()
     if
@@ -210,6 +220,20 @@ local function makeCell(e, order, built, builtPlaceholder)
         },
         f
     )
+    local badge = new("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -4, 0, 4),
+        Size = UDim2.fromOffset(36, 19),
+        BackgroundColor3 = D.GREY,
+        Text = "OFF",
+        TextSize = 12,
+        FontFace = S.Font,
+        TextColor3 = D.WHITE,
+        ZIndex = 21,
+    }, f)
+    D.round(badge, 7)
+    local was = cards[e.id]
+    cards[e.id] = { frame = f, badge = badge, on = false }
     cells[e.id] = new("UIStroke", { Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Color = S.OutlineColor }, f)
     f.MouseButton1Click:Connect(function()
         Units.select(e.id)
@@ -224,7 +248,7 @@ local function makeCell(e, order, built, builtPlaceholder)
         cells[e.id].Transparency = 0
         paint(e.id)
     end)
-    f.Parent = holder
+    f.Parent = was and was.frame.Parent or restPart.grid
     placeholders[e.id] = placeholder or nil
     paint(e.id)
     return f
@@ -255,8 +279,8 @@ local function makeHero(e)
             BackgroundTransparency = 1,
             Position = UDim2.fromOffset(90, 4),
             Size = UDim2.new(1, -90, 0, 24),
-            Text = nameOf(e),
-            TextSize = 18,
+            Text = shortName(e),
+            TextSize = 16,
             FontFace = S.Font,
             TextColor3 = S.FontColor,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -341,9 +365,6 @@ function Units.select(id)
         if pages[e.id] and pages[e.id].SetVisible then
             pages[e.id]:SetVisible(e.id == id)
         end
-        if e.id == id then
-            picked:SetText(nameOf(e))
-        end
     end
     if prev then
         paint(prev)
@@ -360,31 +381,60 @@ end
 for i, e in ENTRIES do
     makeCell(e, i)
     local page = tab:AddRightGroupbox(shortName(e), "user")
+    local bar = page.BoxHolder:FindFirstChildWhichIsA("TextButton")
+    if bar then
+        bar.Visible = false -- the header below it says the name
+    end
     page:AddUIPassthrough("UnitHero_" .. e.id, { Instance = makeHero(e), Height = 86 })
     page:AddLabel(e.text, true)
     pages[e.id] = page
 end
--- Three columns, centered; the cell size follows the box width (the window can be resized) and the box height follows the cells, up to 4 rows
--- (more units scroll).
-local gridHeight = 260
-local pass = gridBox:AddUIPassthrough("UnitsGrid", { Instance = holder, Height = gridHeight })
-local function fit()
-    if holder.AbsoluteSize.Y <= 0 or holder.AbsoluteSize.X <= 0 then
-        return
-    end
-    local sc = holder.AbsoluteSize.Y / gridHeight -- the window's UI scale (the passthrough is gridHeight layout units high)
-    local cell = math.clamp(math.floor((holder.AbsoluteSize.X / sc - 8 - (COLS - 1) * GAP) / COLS), 56, 120)
-    layout.CellSize = UDim2.fromOffset(cell, cell)
-    local rows = math.min(math.ceil(#ENTRIES / COLS), 4)
-    local want = rows * cell + (rows - 1) * GAP + 8
-    if math.abs(want - gridHeight) > 1 and pass and pass.SetHeight then
-        gridHeight = want
-        pass:SetHeight(want)
-    end
-end
-holder:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
-task.defer(fit)
 Units.select(ENTRIES[1].id)
+
+-- ON / OFF on the cards, and the units of the equipped team in the first section.
+local function inTeam(e)
+    local have = {}
+    for i = 1, 6 do
+        local id = Hub.AutoPlay and Hub.AutoPlay.unitId and Hub.AutoPlay.unitId(i)
+        if id then
+            have[id] = true
+        end
+    end
+    for _, id in e.parts or { e.id } do
+        if not have[id] then
+            return false
+        end
+    end
+    return true
+end
+local function drawCards()
+    local team = 0
+    for _, e in ENTRIES do
+        local c, t = cards[e.id], lib.Toggles[e.toggle or "AbilitySmart_" .. e.id]
+        c.on = t ~= nil and t.Value == true
+        c.badge.Text, c.badge.BackgroundColor3 = c.on and "ON" or "OFF", c.on and D.GREEN or D.GREY
+        paint(e.id)
+        local mine = inTeam(e)
+        team += mine and 1 or 0
+        local to = mine and teamPart.grid or restPart.grid
+        if c.frame.Parent ~= to then
+            c.frame.Parent = to
+        end
+    end
+    teamPart.head.Visible, teamPart.grid.Visible = team > 0, team > 0
+end
+task.spawn(function()
+    while not lib.Unloaded do
+        if lib:IsShown() and tab.Frame.Visible then
+            local ok, err = pcall(drawCards)
+            if not ok then
+                Core.log("ERROR units cards", err)
+                task.wait(10)
+            end
+        end
+        task.wait(0.3)
+    end
+end)
 
 -- Every 3 s for the first minute (a match loads the unit models seconds after the hub), then every 10 s: the owned list is read again, and a cell
 -- that is not the game's own picture is tried again (the model arrives when the account owns the unit or it is placed in a match). Every step is
@@ -402,11 +452,9 @@ task.spawn(function()
                 if placeholders[e.id] then
                     local f, placeholder = buildPicture(e)
                     if f and not placeholder then
-                        local old = holder:FindFirstChild(e.id)
-                        if old then
-                            old:Destroy()
-                        end
+                        local old = cards[e.id].frame
                         makeCell(e, i, f, false)
+                        old:Destroy()
                         if heroes[e.id] and heroes[e.id].built then
                             fillHero(e.id, true)
                         end

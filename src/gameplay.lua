@@ -648,9 +648,20 @@ if Tabs then
             end
             Core.save_config()
         end,
+        allowed = {
+            get = function(c)
+                return allowDD.Value[c] == true
+            end,
+            set = function(c, v)
+                local m = table.clone(allowDD.Value)
+                m[c] = v or nil
+                allowDD:SetValue(m)
+            end,
+        },
         counter = {
             min = 0,
             max = 10,
+            none = "No limit",
             get = function(c)
                 return cfg.modifier.cap[c] or 0
             end,
@@ -660,6 +671,7 @@ if Tabs then
             end,
         },
     })
+    Gameplay.modifierList = list -- src/lobbypages.lua: search box, redraw
     mod:AddButton("Reset Modifier Priority", function()
         for i, c in CARDS do
             cfg.modifier.rank[c] = i

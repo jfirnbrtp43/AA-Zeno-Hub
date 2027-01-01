@@ -329,6 +329,7 @@ end)
 loadMod("Plan", "plan", function()
     return Hub.require("plan")
 end)
+restoreIdentity() -- unit pictures
 
 -- After Plan (its reasons and box), Session (names and gains) and the UI: opens over the window when somebody comes back.
 loadMod("Report", "report", function()
@@ -339,6 +340,28 @@ end)
 loadMod("Layout", "layout", function()
     return Hub.require("layout")
 end)
+-- After Layout: they show the Auto Play and Joiner tabs' boxes page by page.
+loadMod("AutoPlayPage", "autoplaypage", function()
+    return Hub.require("autoplaypage")
+end)
+restoreIdentity() -- unit pictures
+loadMod("JoinerPage", "joinerpage", function()
+    return Hub.require("joinerpage")
+end)
+loadMod("EventPages", "eventpages", function()
+    return Hub.require("eventpages")
+end)
+restoreIdentity() -- unit pictures
+
+-- After Layout: the pages of the Macro, Info and Settings tabs.
+loadMod("HubPages", "hubpages", function()
+    return Hub.require("hubpages")
+end)
+-- After Layout: the Lobby tab's job list and the pages of the Game tab.
+loadMod("LobbyPages", "lobbypages", function()
+    return Hub.require("lobbypages")
+end)
+restoreIdentity() -- unit and item pictures
 
 Hub.booted = true -- every module is there: what asks other modules at load waits for this (src/macro.lua)
 

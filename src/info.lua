@@ -1,5 +1,5 @@
 -- Info tab: AA-styled dashboard with Account & Currencies, Heaven's Stadium, Equipped Units (portraits, worthiness, takedowns & evolve progress),
--- and Lifetime counters (docs/features/info-tab.md).
+-- and Lifetime counters (docs/features/info-tab.md). src/hubpages.lua shows the boxes page by page.
 local Hub = ...
 local Game = Hub.Game
 local Players = game:GetService("Players")
@@ -152,7 +152,7 @@ local function makeTile(parent, order, title, accent, height)
         Size = UDim2.new(0, 4, 1, -10),
     }, card)
     corner(bar, 3)
-    label(card, {
+    local name = label(card, {
         Position = UDim2.fromOffset(13, 3),
         Size = UDim2.new(1, -16, 0, 13),
         Text = title,
@@ -170,11 +170,22 @@ local function makeTile(parent, order, title, accent, height)
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, 1.5)
-    return val
+    return val, card, name
+end
+Info.makeTile = makeTile -- src/session.lua
+-- A row of equal tiles; page headers (src/hubpages.lua) and the stadium box.
+function Info.tileRow(count)
+    local row = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
+    new("UIGridLayout", {
+        CellSize = UDim2.new(1 / count, -5, 0, 50),
+        CellPadding = UDim2.fromOffset(6, 5),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, row)
+    return row
 end
 
 -- ================================================================================================================================================
--- LEFT COLUMN: Account & Currencies
+-- Account & Currencies
 -- ================================================================================================================================================
 local CURRENCIES = {
     { label = "Gems", kind = "stat", key = "gem_amount", accent = Color3.fromRGB(56, 189, 248) },
@@ -191,18 +202,13 @@ local CURRENCIES = {
     { label = "Fortune Teacups", kind = "item", key = "arena_fortune_teacup", accent = Color3.fromRGB(45, 212, 191) },
 }
 
-local curBox = UI.Tabs.Info:AddLeftGroupbox("Account & Currencies", "coins")
-local curGrid = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
-new("UIGridLayout", {
-    CellSize = UDim2.new(0.5, -3, 0, 38),
-    CellPadding = UDim2.fromOffset(6, 5),
-    SortOrder = Enum.SortOrder.LayoutOrder,
-}, curGrid)
+local curBox = UI.Tabs.Info:AddLeftGroupbox("Currencies", "coins")
+local curGrid = Info.tileRow(4)
 local curVals = {}
 for i, c in CURRENCIES do
-    curVals[i] = makeTile(curGrid, i, c.label, c.accent, 38)
+    curVals[i] = makeTile(curGrid, i, c.label, c.accent, 50)
 end
-curBox:AddUIPassthrough("InfoCurrencies", { Instance = curGrid, Height = 6 * 38 + 5 * 5 + 2 })
+curBox:AddUIPassthrough("InfoCurrencies", { Instance = curGrid, Height = 3 * 55 })
 
 local function refreshCurrencies()
     local pd = profile()
@@ -213,55 +219,16 @@ local function refreshCurrencies()
 end
 
 -- ================================================================================================================================================
--- LEFT COLUMN: Heaven's Stadium
+-- Heaven's Stadium
 -- ================================================================================================================================================
 local stadBox = UI.Tabs.Info:AddLeftGroupbox("Heaven's Stadium", "trophy")
-local stadRoot = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
-local stadGrid = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 92) }, stadRoot)
-new("UIGridLayout", {
-    CellSize = UDim2.new(0.5, -3, 0, 42),
-    CellPadding = UDim2.fromOffset(6, 6),
-    SortOrder = Enum.SortOrder.LayoutOrder,
-}, stadGrid)
-
-local stadClimb = makeTile(stadGrid, 1, "Climb Floor", Color3.fromRGB(239, 68, 68), 42)
-local stadFight = makeTile(stadGrid, 2, "Fight Top", Color3.fromRGB(245, 158, 11), 42)
-local stadHP = makeTile(stadGrid, 3, "Saved / Max HP", Color3.fromRGB(34, 197, 94), 42)
-local stadKeys = makeTile(stadGrid, 4, "Host Keys", Color3.fromRGB(250, 204, 21), 42)
-
-local charmBar = new("Frame", {
-    BackgroundColor3 = CARD_DARK,
-    BorderSizePixel = 0,
-    Position = UDim2.fromOffset(0, 96),
-    Size = UDim2.new(1, 0, 0, 30),
-}, stadRoot)
-corner(charmBar, 8)
-border(charmBar, 2, BLACK)
-local charmAccent = new("Frame", {
-    BackgroundColor3 = Color3.fromRGB(168, 85, 247),
-    BorderSizePixel = 0,
-    Position = UDim2.fromOffset(4, 5),
-    Size = UDim2.new(0, 4, 1, -10),
-}, charmBar)
-corner(charmAccent, 3)
-label(charmBar, {
-    Position = UDim2.fromOffset(14, 0),
-    Size = UDim2.new(0.65, -14, 1, 0),
-    Text = "Equipped Charms",
-    TextSize = 12,
-    TextColor3 = DIM,
-    TextXAlignment = Enum.TextXAlignment.Left,
-}, 1.2)
-local stadCharms = label(charmBar, {
-    Position = UDim2.new(0.65, 0, 0, 0),
-    Size = UDim2.new(0.35, -10, 1, 0),
-    Text = "-",
-    TextSize = 14,
-    TextColor3 = WHITE,
-    TextXAlignment = Enum.TextXAlignment.Right,
-}, 1.5)
-
-stadBox:AddUIPassthrough("InfoStadium", { Instance = stadRoot, Height = 128 })
+local stadRow = Info.tileRow(5)
+local stadClimb = makeTile(stadRow, 1, "Climb Floor", Color3.fromRGB(239, 68, 68), 50)
+local stadFight = makeTile(stadRow, 2, "Fight Top", Color3.fromRGB(245, 158, 11), 50)
+local stadHP = makeTile(stadRow, 3, "Saved / Max HP", Color3.fromRGB(34, 197, 94), 50)
+local stadKeys = makeTile(stadRow, 4, "Host Keys", Color3.fromRGB(250, 204, 21), 50)
+local stadCharms = makeTile(stadRow, 5, "Equipped Charms", Color3.fromRGB(168, 85, 247), 50)
+stadBox:AddUIPassthrough("InfoStadium", { Instance = stadRow, Height = 52 })
 
 local function safeHAC(fn, ha, now)
     if type(fn) ~= "function" then
@@ -320,9 +287,9 @@ local function refreshStadium()
 end
 
 -- ================================================================================================================================================
--- RIGHT COLUMN: Equipped Units (portraits, worthiness %, takedowns, evolve progress bar)
+-- Equipped Units (portraits, worthiness %, takedowns, evolve progress bar)
 -- ================================================================================================================================================
-local unitBox = UI.Tabs.Info:AddRightGroupbox("Equipped Units", "swords")
+local unitBox = UI.Tabs.Info:AddLeftGroupbox("Equipped Units", "swords")
 local unitList = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
 new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, unitList)
 
@@ -370,7 +337,7 @@ for slot = 1, 6 do
         LayoutOrder = slot,
         BackgroundColor3 = CARD_BG,
         BorderSizePixel = 0,
-        Size = UDim2.new(1, 0, 0, 54),
+        Size = UDim2.new(1, 0, 0, 47),
     }, unitList)
     corner(row, 8)
     border(row, 2, BLACK)
@@ -378,8 +345,8 @@ for slot = 1, 6 do
     local pSlot = new("Frame", {
         BackgroundColor3 = CARD_DARK,
         BorderSizePixel = 0,
-        Position = UDim2.fromOffset(6, 6),
-        Size = UDim2.fromOffset(42, 42),
+        Position = UDim2.fromOffset(4, 4),
+        Size = UDim2.fromOffset(39, 39),
         ClipsDescendants = true,
     }, row)
     corner(pSlot, 6)
@@ -395,8 +362,8 @@ for slot = 1, 6 do
 
     local infoArea = new("Frame", {
         BackgroundTransparency = 1,
-        Position = UDim2.fromOffset(55, 5),
-        Size = UDim2.new(1, -61, 1, -10),
+        Position = UDim2.fromOffset(51, 2),
+        Size = UDim2.new(1, -57, 1, -4),
     }, row)
 
     local nameLbl = label(infoArea, {
@@ -426,7 +393,7 @@ for slot = 1, 6 do
     }, 1.2)
 
     local barBg = new("Frame", {
-        Position = UDim2.fromOffset(0, 24),
+        Position = UDim2.fromOffset(0, 22),
         Size = UDim2.new(1, 0, 0, 18),
         BackgroundColor3 = CARD_DARK,
         BorderSizePixel = 0,
@@ -450,7 +417,7 @@ for slot = 1, 6 do
     }, 1.3)
 
     local tdLbl = label(infoArea, {
-        Position = UDim2.fromOffset(0, 24),
+        Position = UDim2.fromOffset(0, 22),
         Size = UDim2.new(1, 0, 0, 18),
         Text = "Empty slot",
         TextSize = 12,
@@ -475,7 +442,10 @@ for slot = 1, 6 do
     }
 end
 
-unitBox:AddUIPassthrough("InfoEquippedUnits", { Instance = unitList, Height = 6 * 54 + 5 * 5 + 2 })
+unitBox:AddUIPassthrough("InfoEquippedUnits", { Instance = unitList, Height = 6 * 47 + 5 * 5 + 2 })
+if Hub.Badges and Hub.Badges.addToggle then
+    Hub.Badges.addToggle(unitBox)
+end
 
 local function setRowPortrait(r, unitId)
     if not unitId then
@@ -592,13 +562,48 @@ local function refreshUnits()
 end
 
 -- ================================================================================================================================================
--- RIGHT COLUMN: Lifetime (existing stats preserved)
+-- Lifetime
 -- ================================================================================================================================================
 -- The game keeps no "currency spent" total: remnants only pay trait rerolls, so total_trait_rerolls is the remnant spend;
 -- pulls = sum of _hatched_unit_stats; per-banner opens come from pity_data / capsule_pity_data.
-local life = UI.Tabs.Info:AddRightGroupbox("Lifetime", "history")
-local lifeLabel = life:AddLabel("Loading...", true)
+Info.lifeTop = Info.tileRow(3)
+local lifeUnits = makeTile(Info.lifeTop, 1, "Units Summoned", PURPLE, 50)
+local lifeShiny = makeTile(Info.lifeTop, 2, "Shiny Units", Color3.fromRGB(250, 204, 21), 50)
+local lifeRerolls = makeTile(Info.lifeTop, 3, "Trait Rerolls", Color3.fromRGB(96, 165, 250), 50)
+local BANNER_H = 30
+local bannerList = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
+local bannerBox = UI.Tabs.Info:AddLeftGroupbox("Opens per Banner", "history"):AddUIPassthrough("InfoBanners", { Instance = bannerList, Height = BANNER_H })
+local bannerRows, bannerCount = {}, 0
+local function bannerRow(i)
+    local y = (i - 1) * BANNER_H
+    local r = {}
+    r.name = label(bannerList, {
+        Position = UDim2.fromOffset(6, y),
+        Size = UDim2.new(0.25, -6, 0, BANNER_H),
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    local back = new("Frame", {
+        Position = UDim2.new(0.25, 0, 0, y + 9),
+        Size = UDim2.new(0.62, 0, 0, 12),
+        BackgroundColor3 = CARD_DARK,
+        BorderSizePixel = 0,
+    }, bannerList)
+    corner(back, 5)
+    border(back, 1.5, BLACK)
+    r.fill = new("Frame", { BackgroundColor3 = PURPLE, BorderSizePixel = 0 }, back)
+    corner(r.fill, 5)
+    r.count = label(bannerList, {
+        Position = UDim2.new(0.87, 0, 0, y),
+        Size = UDim2.new(0.13, -6, 0, BANNER_H),
+        TextXAlignment = Enum.TextXAlignment.Right,
+    })
+    return r
+end
 
+local function bannerName(id) -- the star's own name ("capsule_csm_pity" is the Devil Star); "April2025" -> "April 2025"
+    return (Hub.RunLog.itemName(id):gsub("^Capsule ", ""):gsub("(%a)(%d)", "%1 %2"))
+end
 local function refreshLife()
     local pd = profile()
     if not pd then
@@ -609,31 +614,34 @@ local function refreshLife()
         normal += tonumber(s.normal) or 0
         shiny += tonumber(s.shiny) or 0
     end
-    local lines = {
-        ("Total trait rerolls: %s"):format(commas(pd.total_trait_rerolls or 0)),
-        ("Units summoned: %s (%s shiny)"):format(commas(normal + shiny), commas(shiny)),
-    }
+    lifeUnits.Text, lifeShiny.Text, lifeRerolls.Text = commas(normal + shiny), commas(shiny), commas(pd.total_trait_rerolls or 0)
     local rows = {}
     for id, p in type(pd.pity_data) == "table" and pd.pity_data or {} do
         if (tonumber(p.opens) or 0) > 0 then
-            rows[#rows + 1] = { Hub.RunLog.readable(id), tonumber(p.opens) }
+            rows[#rows + 1] = { bannerName(id), tonumber(p.opens) }
         end
     end
     for id, p in type(pd.capsule_pity_data) == "table" and pd.capsule_pity_data or {} do
         if (tonumber(p.total_opens) or 0) > 0 then
-            rows[#rows + 1] = { Hub.RunLog.readable((tostring(id):gsub("^capsule_", ""))), tonumber(p.total_opens) }
+            rows[#rows + 1] = { bannerName(id), tonumber(p.total_opens) }
         end
     end
     table.sort(rows, function(a, b)
         return a[2] > b[2]
     end)
-    if #rows > 0 then
-        lines[#lines + 1] = "Opens per banner:"
+    if #rows == 0 then
+        rows[1] = { "No banner opened yet", 0 }
     end
-    for _, r in rows do
-        lines[#lines + 1] = ("  %s: %s"):format(r[1], commas(r[2]))
+    for i, r in rows do
+        local b = bannerRows[i] or bannerRow(i)
+        bannerRows[i] = b
+        b.name.Text, b.count.Text = r[1], commas(r[2])
+        b.fill.Size = UDim2.new(r[2] / math.max(rows[1][2], 1), 0, 1, 0)
     end
-    lifeLabel:SetText(table.concat(lines, "\n"))
+    if #rows ~= bannerCount then
+        bannerCount = #rows
+        bannerBox:SetHeight(#rows * BANNER_H)
+    end
 end
 
 -- ---- Refresh loop (every 3 s) ------------------------------------------------------------------------------------------------------------------

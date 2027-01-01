@@ -95,12 +95,21 @@ function Misc.rejoin(reason)
     end)
 end
 
--- Misc > Players
-local players = Tabs.Misc:AddRightGroupbox("Players", "users")
+-- Misc > Other Players
+local players = Tabs.Misc:AddRightGroupbox("Other Players", "users")
+players:AddToggle(
+    "HideOthers",
+    {
+        Text = "Hide Other Players",
+        Tooltip = "Only on your screen. Turn off to show them again.",
+        Default = cfg.hide_others,
+        Callback = set("hide_others"),
+    }
+)
 players:AddToggle(
     "LobbyOnJoin",
     {
-        Text = "Teleport to Lobby if Players Join",
+        Text = "To Lobby if Players Join",
         Tooltip = "Match only: returns to the lobby when another player is in your server. Players in your party-farming list are ignored.",
         Default = cfg.lobby_on_join,
         Callback = set("lobby_on_join"),
@@ -151,15 +160,6 @@ players:AddInput("WaitNames", {
 })
 
 -- Hide Other Players: only on your screen. Their characters are made invisible again every 2 s (accessories load late); off shows them at once.
-players:AddToggle(
-    "HideOthers",
-    {
-        Text = "Hide Other Players",
-        Tooltip = "Only on your screen. Turn off to show them again.",
-        Default = cfg.hide_others,
-        Callback = set("hide_others"),
-    }
-)
 local function hideChar(char, on)
     for _, d in char:GetDescendants() do
         if d:IsA("BasePart") then
@@ -239,7 +239,7 @@ if MATCH then
     end)
 end
 
--- Misc > Secure: Walk To Units (the box is made by src/match.lua next to Anti-AFK)
+-- Misc > Character: Walk To Units (the box is made by src/match.lua next to Anti-AFK)
 local secure = Hub.SecureBox
 -- Walk To Units (user, 2026-11-03): Auto Play calls Misc.walkTo(position) after it places or upgrades a unit; the character walks next to it.
 function Misc.walkTo(pos)
@@ -271,8 +271,8 @@ info:AddLabel(("Version: %s"):format(Hub.version ~= "" and Hub.version or "hoste
 info:AddLabel("Auto Execute on Teleport: always on (the hub queues itself before every teleport).", true)
 info:AddLabel(("Log files: workspace/%s"):format(tostring(Core.paths.logs)), true)
 
--- Settings > UI Control
-local ui = Tabs.Settings:AddLeftGroupbox("UI Control", "mouse-pointer-2")
+-- Settings > Window
+local ui = Tabs.Settings:AddLeftGroupbox("Window", "mouse-pointer-2")
 ui:AddLabel("Toggle UI"):AddKeyPicker("UIKey", {
     Default = cfg.ui_key,
     Mode = "Toggle",
@@ -324,18 +324,8 @@ ui:AddDropdown("UITheme", {
         Core.save_config()
     end,
 })
-ui:AddButton({
-    Text = "Unload Hub (double-click)",
-    Risky = true,
-    Tooltip = "Stops the hub and closes this window; it comes back at the next teleport or when you run it again.",
-    DoubleClick = true,
-    Func = function()
-        Hub.unload()
-    end,
-})
-
--- Settings > Failsafe
-local fs = Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy") -- match.lua creates it first
+-- Settings > Failsafe page
+local fs = Hub.ReconnectBox -- src/match.lua made it
 fs:AddToggle(
     "AutoRejoin",
     {
@@ -345,11 +335,12 @@ fs:AddToggle(
         Callback = set("auto_rejoin"),
     }
 )
--- Leave Match If ...: the lobby-return rules (match only; the loop is at the top of this file). 0 = off.
+fs = Tabs.Settings:AddLeftGroupbox("Leave the Match If", "log-out")
+-- The lobby-return rules (match only; the loop is at the top of this file). 0 = off.
 fs:AddSlider(
     "LeaveIdle",
     {
-        Text = "Leave Match If I Deal No Damage",
+        Text = "I Deal No Damage For",
         Suffix = " s",
         Tooltip = "Match only: back to the lobby when your units deal no damage for this long (counted from wave 1). 0 = off.",
         Default = cfg.idle_secs,
@@ -361,7 +352,7 @@ fs:AddSlider(
 )
 local weakDmg
 fs:AddToggle("LeaveWeak", {
-    Text = "Leave Match If Weak Teammates",
+    Text = "Weak Teammates",
     Tooltip = "Match only: back to the lobby when another player (not one in your party-farming list) has dealt too little damage by the wave below.",
     Default = cfg.leave_weak,
     Callback = function(v)
@@ -389,7 +380,7 @@ weakDmg:SetVisible(cfg.leave_weak)
 fs:AddSlider(
     "LowDmg",
     {
-        Text = "Leave Match If My Damage is Low",
+        Text = "My Damage Is Under",
         Suffix = " damage",
         Tooltip = "Match only: back to the lobby when your damage is still under this at the wave below. 0 = off.",
         Default = cfg.low_dmg,
@@ -403,7 +394,6 @@ fs:AddSlider(
     "WeakWave",
     {
         Text = "Check Damage from Wave",
-        Suffix = " wave",
         Tooltip = "The wave from which the weak teammate and low damage checks start.",
         Default = cfg.weak_wave,
         Min = 1,
@@ -415,7 +405,7 @@ fs:AddSlider(
 fs:AddSlider(
     "MinPlayers",
     {
-        Text = "Leave Match If Fewer Players Than",
+        Text = "Fewer Players Than",
         Suffix = " players",
         Tooltip = "Match only: back to the lobby when the server has fewer players than this, counting you. 0 = off.",
         Default = cfg.min_players,
@@ -425,7 +415,6 @@ fs:AddSlider(
         Callback = set("min_players"),
     }
 )
-Misc.failsafe = fs -- other modules add their own failsafe options to this box
 table.insert(
     Hub.connections,
     GuiService.ErrorMessageChanged:Connect(function()
@@ -449,8 +438,8 @@ task.spawn(function()
     end
 end)
 
--- Settings > Script Config. Reset keeps the whole webhook table (URL, Discord user id, ping list, emoji ids); the old settings go to hub.backup.json.
-local cfgBox = Tabs.Settings:AddRightGroupbox("Script Config", "file-json")
+-- The bar at the bottom of Settings > General (src/hubpages.lua). Reset keeps the whole webhook table (URL, Discord user id, ping list, emoji ids); the old settings go to hub.backup.json.
+local cfgBox = Tabs.Settings:AddRightGroupbox("Unload and Reset", "file-json")
 local function swap()
     local keepWebhook = Core.config.webhook
     pcall(writefile, Core.paths.config .. "/hub.backup.json", HttpService:JSONEncode(Core.config))
@@ -467,16 +456,25 @@ end
 function Misc.reset()
     task.defer(swap)
 end
-cfgBox:AddButton({
-    Text = "Reset Settings (double-click)",
-    Risky = true,
+Misc.unloadButton = cfgBox:AddButton({
+    Text = "Unload Hub",
+    Quiet = true,
+    Tooltip = "Stops the hub and closes this window; it comes back at the next teleport or when you run it again.",
+    DoubleClick = true,
+    Func = function()
+        Hub.unload()
+    end,
+})
+Misc.resetButton = cfgBox:AddButton({
+    Text = "Reset Settings",
+    Quiet = true,
     Tooltip = "Resets every setting to its default and reloads; the webhook settings are kept and a backup is saved in hub.backup.json.",
     DoubleClick = true,
     Func = Misc.reset,
 })
 
--- Settings > Advanced: kill switches for the features that are always on (honored by lobby.lua and the other owners).
-local adv = Tabs.Settings:AddRightGroupbox("Advanced", "wrench")
+-- Settings > Automatic: kill switches for the features that are always on (honored by lobby.lua and the other owners).
+local adv = Tabs.Settings:AddRightGroupbox("Automatic", "wrench")
 Core.config.advanced = Core.config.advanced or {}
 local function advToggle(key, text, tip)
     adv:AddToggle("Adv_" .. key, {

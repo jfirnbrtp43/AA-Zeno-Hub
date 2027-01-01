@@ -205,12 +205,22 @@ local function shopPrice(id, listed)
     end
     return listed
 end
+-- The prices the Stadium tab shows. Saved, because a match cannot read them.
+local function keepPrices(shop)
+    cfg.shop.price = {}
+    for id, it in shop do
+        if it.item_cost and it.item_cost.item_id == "arena_ticket" then
+            cfg.shop.price[id] = shopPrice(it.id or id, it.item_cost.amount)
+        end
+    end
+end
 local blocked = {}
 local function buyShop()
     local ok, shop = pcall(Game.invoke, "request_current_arena_shop")
     if not (ok and type(shop) == "table") then
         return
     end
+    keepPrices(shop)
     local list = {}
     for id, it in shop do
         if cfg.shop.items[id] and not blocked[id] and it.item_cost and it.item_cost.item_id == "arena_ticket" then
@@ -628,6 +638,44 @@ if T then
     })
     local o = ST:AddRightGroupbox("Stadium Shop Buy Order", "list-ordered")
     o:AddLabel("Top is bought first. Type a number or use the arrows to reorder.", true)
+    local function buyOrder() -- cfg.shop.prio stays the saved form (buyShop sorts by it): rank n = prio n
+        local keys = table.clone(SHOP_DEFAULT)
+        table.sort(keys, function(x, y)
+            local px, py = cfg.shop.prio[x] or 99, cfg.shop.prio[y] or 99
+            if px ~= py then
+                return px < py
+            end
+            return table.find(SHOP_DEFAULT, x) < table.find(SHOP_DEFAULT, y)
+        end)
+        return keys
+    end
+    local function setBuyOrder(keys)
+        for i, id in keys do
+            cfg.shop.prio[id] = i
+        end
+        Core.save_config()
+    end
+    local orderList
+    -- What src/eventpages.lua draws as picture tiles.
+    Halloween.stadiumShop = {
+        order = buyOrder,
+        setOrder = function(keys)
+            setBuyOrder(keys)
+            if orderList then
+                orderList.refresh()
+            end
+        end,
+        readPrices = function()
+            local ok, shop = pcall(Game.invoke, "request_current_arena_shop")
+            if ok and type(shop) == "table" then
+                return keepPrices(shop)
+            end
+            cfg.shop.price = cfg.shop.price or {} -- the shop only answers in the Stadium: work out the upgrades from the profile
+            for _, id in buyOrder() do
+                cfg.shop.price[id] = shopPrice(id) or cfg.shop.price[id]
+            end
+        end,
+    }
     if Hub.UIKit then
         local ICON = {
             arena_max_health = "heart",
@@ -645,26 +693,7 @@ if T then
         for _, id in SHOP_DEFAULT do
             items[#items + 1] = { key = id, text = name(id), icon = ICON[id] }
         end
-        Hub.UIKit.rankList(Hub.UI.Library, o, "HalloweenShopOrder", {
-            items = items,
-            get = function() -- cfg.shop.prio stays the saved form (buyShop sorts by it): rank n = prio n
-                local keys = table.clone(SHOP_DEFAULT)
-                table.sort(keys, function(x, y)
-                    local px, py = cfg.shop.prio[x] or 99, cfg.shop.prio[y] or 99
-                    if px ~= py then
-                        return px < py
-                    end
-                    return table.find(SHOP_DEFAULT, x) < table.find(SHOP_DEFAULT, y)
-                end)
-                return keys
-            end,
-            set = function(keys)
-                for i, id in keys do
-                    cfg.shop.prio[id] = i
-                end
-                Core.save_config()
-            end,
-        })
+        orderList = Hub.UIKit.rankList(Hub.UI.Library, o, "HalloweenShopOrder", { items = items, get = buyOrder, set = setBuyOrder })
     end
 
     local c = ST:AddLeftGroupbox("NPC Challenges", "swords")

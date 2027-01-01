@@ -387,7 +387,7 @@ if Tabs then
         "AP_Pack",
         {
             Text = "Pack Units Tight",
-            Tooltip = "Units stand close together and may stand on the road. Needs Place Anywhere on (Settings > Advanced).",
+            Tooltip = "Units stand close together and may stand on the road. Needs Place Anywhere on (Settings > Automatic).",
             Default = cfg.pack,
             Callback = set("pack"),
         }
@@ -579,6 +579,9 @@ if Tabs then
             if not ok then
                 Core.log("ERROR autoplay strip:", err)
                 task.wait(10)
+            end
+            if AutoPlay.drawPictures then
+                pcall(AutoPlay.drawPictures)
             end
             task.wait(2)
         end
@@ -792,29 +795,26 @@ if Tabs then
     -- One order list in `box`. def.V = the unit set it edits (default: the Auto Play tab's). The Stadium tab builds its own (src/stadium.lua).
     local function buildList(box, id, def)
         local set = def.V or V
-        box:AddLabel(def.hint, true)
+        local hint = box:AddLabel(def.hint, true)
         if def.extra then
             def.extra(box)
         end
         local frame = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) })
         new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, frame)
-        local L, rows, segBtn = {}, {}, {}
+        local L, rows, segBtn = { box = box, hint = hint }, {}, {}
         local seg = new("Frame", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = S.MainColor, LayoutOrder = 0 }, frame)
         new("UICorner", { CornerRadius = UDim.new(0, 8) }, seg)
-        for n, name in { "Script", "Custom" } do
-            local b = new(
-                "TextButton",
-                {
-                    Size = UDim2.new(0.5, -4, 1, -6),
-                    Position = UDim2.new((n - 1) * 0.5, n == 1 and 3 or 1, 0, 3),
-                    Text = name,
-                    AutoButtonColor = false,
-                    TextSize = 14,
-                    FontFace = S.Font,
-                    BorderSizePixel = 0,
-                },
-                seg
-            )
+        L.seg = seg
+        for n, name in def.names or { "Script", "Custom" } do
+            local b = new("TextButton", {
+                Size = UDim2.new(0.5, -4, 1, -6),
+                Position = UDim2.new((n - 1) * 0.5, n == 1 and 3 or 1, 0, 3),
+                Text = name,
+                AutoButtonColor = false,
+                TextSize = 14,
+                FontFace = S.Font,
+                BorderSizePixel = 0,
+            }, seg)
             new("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
             b.MouseButton1Click:Connect(function()
                 def.setCustom(n == 2)
@@ -836,7 +836,7 @@ if Tabs then
         end
         for k = 1, 6 do
             local r = { k = k }
-            r.frame = new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = S.MainColor, LayoutOrder = k }, frame)
+            r.frame = new("Frame", { Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = S.MainColor, LayoutOrder = k }, frame)
             new("UICorner", { CornerRadius = UDim.new(0, 8) }, r.frame)
             r.num = new(
                 "TextLabel",
@@ -851,33 +851,26 @@ if Tabs then
                 r.frame
             )
             new("UICorner", { CornerRadius = UDim.new(0, 6) }, r.num)
-            r.name = new(
-                "TextLabel",
-                {
-                    Position = UDim2.fromOffset(36, 0),
-                    Size = UDim2.new(1, -144, 1, 0),
-                    BackgroundTransparency = 1,
-                    TextColor3 = S.FontColor,
-                    TextSize = 14,
-                    FontFace = S.Font,
-                    TextXAlignment = Enum.TextXAlignment.Left,
-                    TextTruncate = Enum.TextTruncate.AtEnd,
-                },
-                r.frame
-            )
-            r.pill = new(
-                "TextButton",
-                {
-                    AnchorPoint = Vector2.new(1, 0.5),
-                    Position = UDim2.new(1, -58, 0.5, 0),
-                    Size = UDim2.fromOffset(46, 22),
-                    AutoButtonColor = false,
-                    TextSize = 13,
-                    FontFace = S.Font,
-                    BorderSizePixel = 0,
-                },
-                r.frame
-            )
+            r.picture = Hub.UIKit.draw.cell(r.frame, UDim2.fromOffset(34, 3), 34)
+            r.name = new("TextLabel", {
+                Position = UDim2.fromOffset(76, 0),
+                Size = UDim2.new(1, -184, 1, 0),
+                BackgroundTransparency = 1,
+                TextColor3 = S.FontColor,
+                TextSize = 14,
+                FontFace = S.Font,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+            }, r.frame)
+            r.pill = new("TextButton", {
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -58, 0.5, 0),
+                Size = UDim2.fromOffset(46, 22),
+                AutoButtonColor = false,
+                TextSize = 13,
+                FontFace = S.Font,
+                BorderSizePixel = 0,
+            }, r.frame)
             new("UICorner", { CornerRadius = UDim.new(0, 6) }, r.pill)
             r.up, r.down = arrow("chevron-up", "^", -30, r.frame), arrow("chevron-down", "v", -6, r.frame)
             r.pill.MouseButton1Click:Connect(function()
@@ -903,27 +896,46 @@ if Tabs then
                 local r, skip = rows[k], def.skipped(slot)
                 local d = lastEq[slot] and units[lastEq[slot]]
                 r.slot = slot
-                r.name.Text = d and d.name or ("Slot " .. slot)
+                r.name.Text = d and d.name:gsub("%s*%b()", "") or ("Slot " .. slot)
                 r.name.TextTransparency = (skip or not d) and 0.55 or 0
                 r.num.Text = tostring(custom and k or slot)
                 r.pill.Text = skip and "Skip" or "Use"
                 r.pill.BackgroundColor3, r.pill.TextColor3 = unpack(skip and SKIP or USE)
                 r.up.Visible, r.down.Visible = custom and k > 1, custom and k < 6
             end
+            L.pictures()
         end
-        box:AddUIPassthrough(id, { Instance = frame, Height = 244 })
+        -- only while the list can be seen: a picture is a 3D view
+        function L.pictures()
+            if not (lib:IsShown() and box.Tab.Frame.Visible and box.BoxHolder.Visible) then
+                return
+            end
+            local owned = Hub.UIKit.draw.copies()
+            for _, r in rows do
+                local unit = r.slot and lastEq[r.slot]
+                r.picture(unit, nil, unit and owned[unit])
+            end
+        end
+        -- for a page that draws the list its own way (src/eventpages.lua)
+        L.def, L.move = def, move
+        function L.slots()
+            return def.isCustom() and ranked(def.field, set) or { 1, 2, 3, 4, 5, 6 }
+        end
+        L.pass = box:AddUIPassthrough(id, { Instance = frame, Height = 296 })
         table.insert(lists, L)
         return L
     end
+    local orderLists = {}
     local function makeList(title, icon, def)
-        return buildList(Tabs.AutoPlay:AddRightGroupbox(title, icon), "AP_" .. def.field .. "_list", def)
+        orderLists[def.field] = buildList(Tabs.AutoPlay:AddRightGroupbox(title, icon), "AP_" .. def.field .. "_list", def)
     end
     function AutoPlay.addOrderList(box, id, def)
         return buildList(box, id, def)
     end
     makeList("Place Order", "list-ordered", {
         field = "order",
-        hint = "Script = hotbar order. Custom = your order, kept per unit. Skip leaves the unit out.",
+        names = { "Hotbar", "My Order" },
+        hint = "Skip leaves the unit out.",
         isCustom = function()
             return cfg.place_custom
         end,
@@ -942,7 +954,8 @@ if Tabs then
     })
     makeList("Upgrade Order", "arrow-up-narrow-wide", {
         field = "uorder",
-        hint = "Script = the Upgrade Method (Behavior tab) decides. Custom = your order, kept per unit. Skip never upgrades the unit.",
+        names = { "Method", "My Order" },
+        hint = "Skip never upgrades the unit.",
         extra = function(box)
             box:AddToggle(
                 "AP_UpgradeOne",
@@ -975,6 +988,53 @@ if Tabs then
             L.refresh()
         end
     end
+    function AutoPlay.drawPictures()
+        for _, L in lists do
+            L.pictures()
+        end
+    end
+    -- For the tab's pages (src/autoplaypage.lua): the same saved settings as the sliders, for any hotbar slot.
+    AutoPlay.page = {
+        orders = orderLists,
+        labels = { ui.status, ui.slots },
+        get = function(field, slot)
+            return V[field][slot]
+        end,
+        set = function(field, slot, v)
+            V[field][slot] = v
+            Core.save_config()
+            syncSlider(field, slot)
+            AutoPlay.refreshLists()
+        end,
+        targets = function(slot) -- the values of the unit's Target, the first one means "as all units"
+            local d = lastEq[slot] and units[lastEq[slot]]
+            local out = table.clone(UNIT_PRIOS)
+            if d and (d.hill_unit or d.hybrid_placement) then
+                table.insert(out, "soaring")
+            end
+            return out
+        end,
+        target = function(slot)
+            local u = lastEq[slot] and cfg.unit[lastEq[slot]]
+            return u and u.priority or UNIT_PRIOS[1]
+        end,
+        setTarget = function(slot, v)
+            local id = lastEq[slot]
+            if not id then
+                return
+            end
+            local u = cfg.unit[id] or {}
+            cfg.unit[id] = u
+            u.priority = v ~= UNIT_PRIOS[1] and v or nil
+            if next(u) == nil then
+                cfg.unit[id] = nil
+            end
+            Core.save_config()
+            if slot == sel then
+                showTarget()
+            end
+        end,
+    }
     lastEq = equipped()
     setTeam(lastEq)
     AutoPlay.refreshLists()
@@ -3290,7 +3350,7 @@ local function explain(units, list, count)
     for _, e in list do
         elig[e.slot] = true
     end
-    local lines = {}
+    local lines, slots = {}, {}
     for slot = 1, 6 do
         local h = hb[slot]
         if h then
@@ -3309,9 +3369,11 @@ local function explain(units, list, count)
             elseif learnedCap[h.uuid] and n >= learnedCap[h.uuid] then
                 why = "server cap"
             end
+            slots[slot] = { n = n, cap = cap, why = why }
             table.insert(lines, ("%d %s %d/%d%s"):format(slot, h.def.name or h.id, n, cap, why ~= "" and (" (" .. why .. ")") or ""))
         end
     end
+    AutoPlay.slots = slots -- the Team page
     if ui.slots then
         ui.slots:SetText("Slots: " .. table.concat(lines, "; "))
     end

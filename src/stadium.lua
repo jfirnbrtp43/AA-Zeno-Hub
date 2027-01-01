@@ -1733,6 +1733,13 @@ if T then
         end
         loading = false
     end
+    function Stadium.pickUnit(i) -- the unit the four sliders below belong to; also reads them again
+        sel = i
+        refresh()
+    end
+    function Stadium.pickedUnit()
+        return sel
+    end
     -- Same layout as the Auto Play tab: the hotbar portrait strip, then Caps / Waves tabs for the clicked unit, then the Place / Upgrade Order lists.
     local units = T:AddRightGroupbox("Team", "users")
     if AP and AP.addStrip then
@@ -1802,7 +1809,7 @@ if T then
         end -- scrolls inside the box instead of burying what is below
         local placeBox = capped(T:AddRightGroupbox("Place Order", "list-ordered"))
         local upBox = capped(T:AddRightGroupbox("Upgrade Order", "arrow-up-narrow-wide"))
-        AP.addOrderList(placeBox, "Stadium_order_list", {
+        Stadium.placeList = AP.addOrderList(placeBox, "Stadium_order_list", {
             field = "order",
             V = SV,
             hint = "Script = hotbar order. Custom = your order, kept per unit; the first unit takes the first entry. Skip leaves the unit out.",
@@ -1822,7 +1829,7 @@ if T then
                 sync()
             end,
         })
-        AP.addOrderList(upBox, "Stadium_uorder_list", {
+        Stadium.upgradeList = AP.addOrderList(upBox, "Stadium_uorder_list", {
             field = "uorder",
             V = SV,
             hint = "Script = the Upgrade Method decides. Custom = your order, kept per unit. Skip never upgrades the unit.",

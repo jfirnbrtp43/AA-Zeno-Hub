@@ -662,7 +662,7 @@ local function lastRecord()
 end
 
 if Tabs then
-    local box = Tabs.Webhook:AddLeftGroupbox("Setting", "webhook")
+    local box = Tabs.Webhook:AddLeftGroupbox("Discord", "webhook")
     box:AddInput("WebhookUrl", {
         Text = "Webhook URL",
         Tooltip = "Discord: Server Settings > Integrations > Webhooks > New Webhook > Copy Webhook URL.",
@@ -675,6 +675,21 @@ if Tabs then
                 return notify("not a Discord webhook URL")
             end
             cfg.url = v
+            Core.save_config()
+        end,
+    })
+    box:AddInput("WebhookDiscordId", {
+        Text = "Discord User ID",
+        Tooltip = "Discord: Settings > Advanced > Developer Mode on, then right-click yourself > Copy User ID.",
+        Default = cfg.discord_id or "",
+        Placeholder = "numeric id, for the ping options",
+        Finished = true,
+        Callback = function(v)
+            v = (v or ""):gsub("%s", "")
+            if v ~= "" and not v:match("^%d+$") then
+                return notify("Discord ID must be digits only")
+            end
+            cfg.discord_id = v
             Core.save_config()
         end,
     })
@@ -701,37 +716,13 @@ if Tabs then
             notify(ok and "test sent" or ("test failed: " .. tostring(code)))
         end)
     end)
-    box:AddInput("WebhookDiscordId", {
-        Text = "Discord User ID (pings)",
-        Tooltip = "Discord: Settings > Advanced > Developer Mode on, then right-click yourself > Copy User ID.",
-        Default = cfg.discord_id or "",
-        Placeholder = "numeric id, for the ping options",
-        Finished = true,
-        Callback = function(v)
-            v = (v or ""):gsub("%s", "")
-            if v ~= "" and not v:match("^%d+$") then
-                return notify("Discord ID must be digits only")
-            end
-            cfg.discord_id = v
-            Core.save_config()
-        end,
-    })
-    local note = Tabs.Webhook:AddRightGroupbox("Notification", "bell")
+    local note = Tabs.Webhook:AddLeftGroupbox("Pings You", "bell")
     note:AddToggle("WebhookRare", {
         Text = "Ping on Chosen Drops",
         Tooltip = "Pings the Discord User ID when a match drops a unit or portal picked in Ping Item Select (Sky God, Explosion Mage, Phoenix and their portals by default). Sent even if Game Finished is off.",
         Default = cfg.rare,
         Callback = function(v)
             cfg.rare = v
-            Core.save_config()
-        end,
-    })
-    note:AddToggle("WebhookEvolve", {
-        Text = "Unit Ready to Evolve",
-        Tooltip = "Pings the Discord User ID once when an equipped unit's lifetime takedowns reach its evolve requirement (checked in the Info tab loop; the game updates the total after a match).",
-        Default = cfg.evolve,
-        Callback = function(v)
-            cfg.evolve = v
             Core.save_config()
         end,
     })
@@ -788,12 +779,21 @@ if Tabs then
             Core.save_config()
         end,
     })
-    note:AddToggle("WebhookSwitches", {
-        Text = "List Enabled Switches",
-        Tooltip = "Adds the switches that are on (Auto Play, Next, Replay ...) to the result message.",
-        Default = cfg.switches,
+    note:AddToggle("WebhookEvolve", {
+        Text = "Unit Ready to Evolve",
+        Tooltip = "Pings the Discord User ID once when an equipped unit's lifetime takedowns reach its evolve requirement (checked in the Info tab loop; the game updates the total after a match).",
+        Default = cfg.evolve,
         Callback = function(v)
-            cfg.switches = v
+            cfg.evolve = v
+            Core.save_config()
+        end,
+    })
+    note = Tabs.Webhook:AddRightGroupbox("Posts", "bell")
+    note:AddToggle("WebhookEnabled", {
+        Text = "Game Finished",
+        Default = cfg.enabled,
+        Callback = function(v)
+            cfg.enabled = v
             Core.save_config()
         end,
     })
@@ -806,11 +806,12 @@ if Tabs then
             Core.save_config()
         end,
     })
-    note:AddToggle("WebhookEnabled", {
-        Text = "Game Finished",
-        Default = cfg.enabled,
+    note:AddToggle("WebhookSwitches", {
+        Text = "List Enabled Switches",
+        Tooltip = "Adds the switches that are on (Auto Play, Next, Replay ...) to the result message.",
+        Default = cfg.switches,
         Callback = function(v)
-            cfg.enabled = v
+            cfg.switches = v
             Core.save_config()
         end,
     })

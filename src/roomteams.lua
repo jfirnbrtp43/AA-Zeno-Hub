@@ -36,66 +36,9 @@ for _, l in LISTS do
     LABEL[l[1]], COLOR[l[1]] = l[2], l[3]
 end
 
--- ---- drawing helpers ----
-local function new(class, props, parent)
-    local o = Instance.new(class)
-    for k, v in props do
-        o[k] = v
-    end
-    o.Parent = parent
-    return o
-end
-local function round(o, r, line, th)
-    new("UICorner", { CornerRadius = UDim.new(0, r) }, o)
-    return new("UIStroke", { Color = line or BLACK, Thickness = th or 1.5, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
-end
-local function box(parent, pos, size, color, line, r)
-    local f = new("Frame", { Position = pos, Size = size, BackgroundColor3 = color or ROW, BorderSizePixel = 0 }, parent)
-    return f, round(f, r or 8, line)
-end
-local function text(parent, pos, size, str, px, color, align)
-    return new("TextLabel", {
-        Position = pos,
-        Size = size,
-        BackgroundTransparency = 1,
-        Text = str,
-        TextSize = px,
-        TextColor3 = color or WHITE,
-        FontFace = S.Font,
-        TextXAlignment = align or Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        ZIndex = 3,
-    }, parent)
-end
-local function button(parent, pos, size, str, color, fn)
-    local b = new("TextButton", {
-        Position = pos,
-        Size = size,
-        BackgroundColor3 = color,
-        Text = str,
-        TextSize = 14,
-        TextColor3 = WHITE,
-        FontFace = S.Font,
-        AutoButtonColor = true,
-        BorderSizePixel = 0,
-    }, parent)
-    round(b, 8)
-    b.MouseButton1Click:Connect(fn)
-    return b
-end
--- State in words as well as colour.
-local function switch(parent, pos, get, set)
-    local b
-    local function draw()
-        b.Text, b.BackgroundColor3 = get() and "ON" or "OFF", get() and GREEN or RED
-    end
-    b = button(parent, pos, UDim2.fromOffset(50, 24), "", RED, function()
-        set(not get())
-        draw()
-    end)
-    draw()
-    return draw
-end
+-- ---- drawing helpers (shared with the Plan and Joiner tabs) ----
+local D = Hub.UIKit.draw
+local new, box, text, button, switch, copies, cell = D.new, D.box, D.text, D.button, D.switch, D.copies, D.cell
 local at, px = UDim2.fromOffset, UDim2.fromOffset
 local okIcons, icons = pcall(function()
     return game:GetService("ReplicatedStorage").packages.assets.DamageTypeUIAssets.DamageTypeIcons
@@ -111,66 +54,6 @@ end
 local function unitName(id)
     return Units[id] and Units[id].name or id
 end
--- unit id -> the best owned copy (its skin is what the picture shows)
-local function copies()
-    local col, out = Game.collection(), {}
-    for _, o in col and col.owned_units or {} do
-        local cur = out[o.unit_id]
-        if not cur or Hub.Skins.score(o) > Hub.Skins.score(cur) then
-            out[o.unit_id] = o
-        end
-    end
-    return out
-end
--- A square that shows a unit, or a "+" while it is empty. set(id, color, copy) redraws only what changed.
-local function cell(parent, pos, size, onClick)
-    local f, line = box(parent, pos, px(size, size), DARK, LINE, 7)
-    local plus = text(f, at(0, 0), UDim2.fromScale(1, 1), "+", math.floor(size * 0.5), DIM, Enum.TextXAlignment.Center)
-    if onClick then
-        local hit = new("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", ZIndex = 10 }, f)
-        hit.MouseButton1Click:Connect(onClick)
-    end
-    local shown, picture
-    return function(id, color, copy)
-        id = id ~= "" and id or nil
-        plus.TextColor3, line.Color = color or DIM, not id and color or LINE
-        if id and id == shown and picture then
-            return
-        end
-        if picture then
-            picture:Destroy()
-        end
-        shown, picture, plus.Text = id, nil, id and "" or "+"
-        if not id then
-            return
-        end
-        local pic, missing = Hub.UIKit.unitPicture(id, copy)
-        local saved = (missing or not pic) and Hub.UIKit.savedPicture(id)
-        if saved then
-            if pic then
-                pic:Destroy()
-            end
-            pic = new("ImageLabel", { Image = saved, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Fit }, f)
-        end
-        if pic then
-            for _, d in pic:GetDescendants() do
-                if d:IsA("TextLabel") then
-                    d.Visible = false
-                end
-            end
-            pic.AnchorPoint, pic.Position, pic.Size, pic.Visible = Vector2.zero, at(0, 0), UDim2.fromScale(1, 1), true
-            pic.Parent = f
-        else
-            plus.Text = "?"
-        end
-        if missing and not saved then
-            picture, shown = pic, nil -- the model was not there yet: drawn again next time
-        else
-            picture = pic
-        end
-    end
-end
-
 -- ---- pages ----
 local HEAD = 30
 local strip = T:AddTopStrip(HEAD)
@@ -360,7 +243,6 @@ local function drawTeams()
 end
 
 -- ---- the unit picker: a searchable grid; an element list offers only units of that element ----
-local MAX_CELLS = 120
 picker = function(list, slot)
     local col = Game.collection()
     if not col then
@@ -384,79 +266,20 @@ picker = function(list, slot)
         end)
     end
     local p = cfg.picks[list] or {}
-    local shown = true
-    local function done(id)
-        Dungeon.setPick(list, slot, id)
-        T:Show()
-        refresh()
-    end
-    lib:ShowPage(
-        ("%s: %s choice"):format(LABEL[list], ({ "1st", "2nd", "3rd" })[slot]),
-        #ids .. " units, strongest first.",
-        function(holder)
-            local bar = new("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundTransparency = 1, LayoutOrder = 1 }, holder)
-            local search = new("TextBox", {
-                Position = at(1, 2),
-                Size = UDim2.new(1, -130, 0, 28),
-                BackgroundColor3 = ROW,
-                TextColor3 = WHITE,
-                FontFace = S.Font,
-                TextSize = 14,
-                PlaceholderText = "Search units",
-                PlaceholderColor3 = DIM,
-                Text = "",
-                ClearTextOnFocus = false,
-                BorderSizePixel = 0,
-            }, bar)
-            round(search, 8)
-            button(bar, UDim2.new(1, -121, 0, 2), px(120, 28), "Leave Empty", RED, function()
-                done(nil)
-            end)
-            local grid = new(
-                "Frame",
-                { Size = UDim2.fromScale(1, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = 2 },
-                holder
-            )
-            new("UIGridLayout", { CellSize = px(86, 96), CellPadding = px(6, 6), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
-            local made = {}
-            search:GetPropertyChangedSignal("Text"):Connect(function()
-                for id, f in made do
-                    f.Visible = unitName(id):lower():find(search.Text:lower(), 1, true) ~= nil
-                end
-            end)
-            task.spawn(function() -- a few pictures per frame, so opening the page does not freeze the game
-                for i = 1, math.min(#ids, MAX_CELLS) do
-                    if not (shown and alive()) then
-                        return
-                    end
-                    local id = ids[i]
-                    local place = table.find(p, id)
-                    local f = new("Frame", { BackgroundTransparency = 1, LayoutOrder = i }, grid)
-                    f.Visible = unitName(id):lower():find(search.Text:lower(), 1, true) ~= nil
-                    cell(f, at(8, 2), 70, function()
-                        done(id)
-                    end)(id, nil, owned[id])
-                    text(
-                        f,
-                        at(0, 74),
-                        px(86, 18),
-                        (place and place .. ". " or "") .. unitName(id),
-                        11,
-                        place and AMBER or WHITE,
-                        Enum.TextXAlignment.Center
-                    )
-                    made[id] = f
-                    if i % 6 == 0 then
-                        task.wait()
-                    end
-                end
-            end)
+    D.pickUnit({
+        title = ("%s: %s choice"):format(LABEL[list], ({ "1st", "2nd", "3rd" })[slot]),
+        note = #ids .. " units, strongest first.",
+        ids = ids,
+        owned = owned,
+        place = function(id)
+            return table.find(p, id)
         end,
-        function()
-            shown = false
+        done = function(id)
+            Dungeon.setPick(list, slot, id)
+            T:Show()
+            refresh()
         end,
-        "Back"
-    )
+    })
 end
 
 -- ---- Room Log ----

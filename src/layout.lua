@@ -15,37 +15,38 @@ local SPEC = {
     Plan = { left = { "Plan" }, right = { "Modes" } },
     ["AutoPlay"] = { left = { "Auto Play", "Team", "Unit Limits", "Map Picker" } },
     Units = { left = { "Units" } },
+    -- Game and Lobby: src/lobbypages.lua shows them page by page
     Game = {
-        left = { "Gameplay", "Auto Skip Wave", "Abilities", "Auto Sell", "Auto Leave" },
-        right = { "Game Finished", "Performance", "Auto Modifier", "Modifier Priority" },
-        height = { ["Modifier Priority"] = 300 },
+        left = { "Performance", "Gameplay", "Auto Skip Wave", "Abilities", "Auto Sell", "Auto Leave", "Game Finished", "Auto Modifier" },
+        right = { "Modifier Priority" },
     },
     Lobby = {
-        left = { "Shop", "Gambler's Shop", "Inventory" },
-        right = { "Auto Summon Banner", "Auto Summoner - Special", "Auto Summoner - Legacy", "Auto Summoner - Event" },
+        right = {
+            "Auto Summoner - Special",
+            "Auto Summoner - Legacy",
+            "Auto Summoner - Event",
+            "Shop",
+            "Gambler's Shop",
+            "Inventory",
+            "Auto Summon Banner",
+        },
     },
     Joiner = {
-        left = {
-            "Auto Join Setting",
+        left = { "Cycle Farmer", "Party Farming", "Team Loadout" }, -- src/joinerpage.lua shows them page by page
+        right = {
             "World Joiner",
             "Legend Joiner",
             "Raid Joiner",
+            "Artifact Joiner",
+            "Infinity Mansion Joiner",
             "Challenge Joiner",
             "Daily Challenge Joiner",
-            "Team Loadout",
-        },
-        right = {
-            "Cycle Farmer",
-            "Infinity Mansion Joiner",
             "Portal Joiner",
-            "Artifact Joiner",
-            "Party Farming",
-            "Server",
             "Relic Farm",
             "Takedown Farm",
+            "Auto Join Setting",
+            "Server",
         },
-        height = { ["Auto Join Setting"] = 300 },
-        collapsed = { ["Team Loadout"] = true },
     },
     Dungeon = {
         left = { "Dungeon Run", "Treasures and Curses" },
@@ -69,22 +70,17 @@ local SPEC = {
         right = { "Auto Play Settings", "Team", "Unit Limits", "Stadium Shop", "Place Order", "Upgrade Order", "Stadium Shop Buy Order" },
         height = { ["Place Order"] = 260, ["Upgrade Order"] = 260, ["Stadium Shop Buy Order"] = 260 },
     },
-    Macro = {
-        left = { "Studio", "Manage", "Macro" },
-        right = { "Play Macro Config", "This Match", "Stage Macros" },
-    },
-    Webhook = { left = { "Setting" }, right = { "Notification" } },
-    Misc = {
-        left = { "Secure", "Anonymous Mode" },
-        right = { "Players" },
-    },
+    -- Macro, Info and Settings: src/hubpages.lua shows the boxes page by page
+    Macro = { left = { "My Macros", "Timing" }, right = { "Stage Macros", "When It Goes Wrong", "Screen" } },
+    Webhook = { left = { "Discord", "Pings You" }, right = { "Posts" } },
+    Misc = { left = { "Character", "Recording" }, right = { "Other Players" } },
     Info = {
-        left = { "Account & Currencies", "Heaven's Stadium" },
-        right = { "Equipped Units", "Session", "Lifetime", "Unit Badges" },
+        left = { "Currencies", "Heaven's Stadium", "Equipped Units", "Opens per Banner" },
+        right = { "Earned This Session", "Session Report" },
     },
     Settings = {
-        left = { "About", "UI Control", "Failsafe" },
-        right = { "Script Config", "Advanced" },
+        left = { "Window", "About", "Reconnect", "Leave the Match If" },
+        right = { "Automatic", "Stuck Games", "Summer Hunt Report" },
     },
 }
 

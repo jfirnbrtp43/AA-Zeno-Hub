@@ -269,6 +269,30 @@ end
 -- Gold shop -----------------------------------------------------------------------------------------------
 -- The client's stock number never drops; what is left is stock minus gold_shop_data.bought_items[id] (the
 -- game's shop UI does the same), and the server caps an over-buy.
+-- The server takes only the amounts of the game's own buttons, "1", "10" and "100"; any other number buys a single one (seen live 2027-01-01).
+local function pack(n)
+    return n >= 100 and 100 or n >= 10 and 10 or 1
+end
+-- Buys n of an item in such packs. bought() = the game's counter for it. Stops at the first call the counter does not answer; returns how many were bought.
+local function buyPacks(endpoint, id, n, bought, enabled)
+    local first = bought()
+    local goal = first + n
+    while alive() and enabled() and bought() < goal do
+        local before = bought()
+        local ok, err = pcall(call, endpoint, id, tostring(pack(goal - before)))
+        if not ok then
+            Core.log("lobby shop:", endpoint, "errored:", tostring(err))
+        end
+        local t = os.clock()
+        while bought() == before and os.clock() - t < 3 do
+            task.wait(0.1)
+        end
+        if bought() == before then
+            break
+        end
+    end
+    return bought() - first
+end
 local shopFail = {} -- id -> { gold, bought }: skipped until restock or gold increases
 local function shop()
     local G = Game.loader().load_client_service(script, "GoldShopServiceClient")
@@ -309,17 +333,16 @@ local function shop()
         local left = it.stock == "inf" and math.huge or (tonumber(it.stock) or 0) - b
         local n = math.min(left, math.floor(gold / it.gold_cost))
         if n > 0 then
-            local beforeG, beforeB = stats.gold_amount.Value, b
+            local beforeG = stats.gold_amount.Value
             Core.log("lobby shop", id, n)
-            local ok, err = pcall(call, "buy_gold_shop_item", id, tostring(n))
-            if not ok then
-                Core.log("lobby shop: buy_gold_shop_item errored:", tostring(err))
-            end
-            task.wait(2)
+            local got = buyPacks("buy_gold_shop_item", id, n, function()
+                return (svc().session.profile_data.gold_shop_data.bought_items or {})[id] or 0
+            end, function()
+                return cfg.shop.enable
+            end)
             local afterG = stats.gold_amount.Value
-            local afterB = (svc().session.profile_data.gold_shop_data.bought_items or {})[id] or 0
-            if afterG >= beforeG and afterB == beforeB then
-                shopFail[id] = { gold = beforeG, bought = beforeB }
+            if got == 0 and afterG >= beforeG then
+                shopFail[id] = { gold = beforeG, bought = b }
                 Core.log("lobby shop:", id, "refused or out of stock, pausing until restock")
             else
                 shopFail[id] = nil
@@ -336,7 +359,7 @@ local function count(id)
 end
 
 -- Gambler's Shop -------------------------------------------------------------------------------------------
--- Same shape as the gold shop (buy_madoka_shop_item(key, "<amount>"), left = stock - madoka_shop_data.bought_items[key])
+-- Same shape as the gold shop (buy_madoka_shop_item(key, "1" | "10" | "100"), left = stock - madoka_shop_data.bought_items[key])
 -- but each unit costs item_cost.amount of an inventory item (Sacred Treasure = shibuya_wheel) instead of gold.
 local gamblerFail = {} -- key -> { have, bought }: skipped until restock or currency increases
 local function gambler()
@@ -363,14 +386,16 @@ local function gambler()
             local left = it.stock == "inf" and math.huge or (tonumber(it.stock) or 0) - b -- stock can be the string "inf"
             local n = math.min(left, math.floor(have[cost.item_id] / cost.amount))
             if n > 0 then
-                local beforeH, beforeB = count(cost.item_id), b
+                local beforeH = count(cost.item_id)
                 Core.log("lobby gambler", key, n)
-                call("buy_madoka_shop_item", key, tostring(n))
-                task.wait(2)
+                local got = buyPacks("buy_madoka_shop_item", key, n, function()
+                    return (svc().session.profile_data.madoka_shop_data.bought_items or {})[key] or 0
+                end, function()
+                    return cfg.gambler.enable
+                end)
                 local afterH = count(cost.item_id)
-                local afterB = (svc().session.profile_data.madoka_shop_data.bought_items or {})[key] or 0
-                if afterH >= beforeH and afterB == beforeB then
-                    gamblerFail[key] = { have = beforeH, bought = beforeB }
+                if got == 0 and afterH >= beforeH then
+                    gamblerFail[key] = { have = beforeH, bought = b }
                     Core.log("lobby gambler:", key, "refused or out of stock, pausing until restock")
                 else
                     gamblerFail[key] = nil
@@ -963,9 +988,6 @@ local function buildUI()
     end
     table.sort(pool)
     local sh = T:AddLeftGroupbox("Shop", "shopping-cart")
-    if not LOBBY then
-        sh:AddLabel("In a match these options are only saved; the jobs run when you are in the lobby.", true)
-    end
     sh:AddToggle(
         "LobbyShop",
         {
@@ -1049,6 +1071,19 @@ local function buildUI()
         }
     )
     local starValues, starMap = labels(starIds, itemName)
+    -- A dropdown's label -> the item or unit id, for its picture (src/lobbypages.lua).
+    function Lobby.idOf(dropdown, label)
+        if dropdown == "LobbyShopItems" then
+            local key = shopMap[label]
+            local v = cfg.shop.known[key]
+            return type(v) == "string" and v or key
+        elseif dropdown == "LobbyGamblerItems" then
+            return cfg.gambler.known[gMap[label]]
+        elseif dropdown == "LobbyStarItems" then
+            return starMap[label]
+        end
+        return idOf[label]
+    end
     inv:AddSlider(
         "LobbyStarKeep",
         {

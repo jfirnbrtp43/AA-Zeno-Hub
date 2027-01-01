@@ -247,6 +247,48 @@ local function stageOf(ld)
 end
 Macro.stageOf = stageOf
 
+-- The game's map picture for a mode and map name of the list (src/uikit.lua mapPicture); nil = none known.
+local function mapOf(mode, name)
+    local other
+    for _, w in Worlds do
+        if w.name == name and w.map then
+            if (w.raid_world == true) == (mode == "Raid") then
+                return w.map
+            end
+            other = w.map
+        end
+    end
+    if other then
+        return other
+    end
+    for id, m in Maps do
+        if m.name == name then
+            return id
+        end
+    end
+    for id, portal in portalByLevel do
+        if portal == name then
+            return Game.data("Levels")[id].map
+        end
+    end
+end
+-- What the card at the top of the Macro tab says: title, map picture, line, and whether the match has its own macro. nil in the lobby.
+function Macro.thisMatch()
+    local ld = Hub.mode == "match" and (Game.loader().LevelData or level)
+    if not (ld and Macro.resolve) then
+        return nil
+    end
+    local mode, map = stageOf(ld)
+    local name = Macro.resolve(ld)
+    local own = name ~= nil and cfg.stage[mode] ~= nil and cfg.stage[mode][map] == name
+    local verb = cfg.play and " plays" or " would play"
+    local line = not name and "No macro for this map" or own and name .. verb or "No macro for this map, so " .. name .. verb
+    if name and Macro.held() then
+        line = "Lost too often with its macro, Auto Play takes over"
+    end
+    return ("%s, %s"):format(tostring(mode), tostring(map)), ld.map, line, own
+end
+
 -- One-time move of the old per-level-id choices (cfg.maps) into Story / Legend / Raid by world name.
 if cfg.maps then
     local Levels = Game.data("Levels")
@@ -285,11 +327,11 @@ if Tabs then
     end
     Macro.refreshUI = refresh -- src/studio.lua, after it changed a file or an assignment
 
-    local manage = Tabs.Macro:AddLeftGroupbox("Manage", "folder")
+    local manage = Tabs.Macro:AddLeftGroupbox("My Macros", "folder")
     -- cfg.file keeps the choice across teleports; it also plays on maps that have no macro assigned below.
     local saved = cfg.file and isfile(("%s/%s.json"):format(Core.paths.macro, cfg.file)) and cfg.file or nil
     options.file = manage:AddDropdown("MacroRecordFile", {
-        Text = "Select Macro",
+        Text = "Select",
         Tooltip = "Plays on any map with no macro assigned on the right.",
         Values = Macro.list(),
         AllowNull = true,
@@ -300,7 +342,7 @@ if Tabs then
         end,
     })
     manage:AddInput("MacroNewName", {
-        Text = "Create Macro",
+        Text = "Create",
         Default = "",
         Placeholder = "name, then Enter",
         Finished = true,
@@ -323,8 +365,9 @@ if Tabs then
             options.file:SetValue(n)
         end,
     })
+    manage:AddButton({ Text = "Refresh list", Quiet = true, Func = refresh })
     manage:AddButton({
-        Text = "Delete Selected Macro (double-click)",
+        Text = "Delete Selected (double-click)",
         Risky = true,
         DoubleClick = true,
         Func = function()
@@ -347,10 +390,9 @@ if Tabs then
             lib:Notify("Deleted " .. n)
         end,
     })
-    manage:AddButton("Refresh list", refresh)
 
-    local main = Tabs.Macro:AddLeftGroupbox("Macro", "play")
-    main:AddToggle("MacroPlay", {
+    -- Play and Record are drawn as switches at the top of the tab (src/hubpages.lua); these rows stay for the settings search.
+    manage:AddToggle("MacroPlay", {
         Text = "Play Macro",
         Default = cfg.play,
         Callback = function(v)
@@ -362,7 +404,7 @@ if Tabs then
             end
         end,
     })
-    options.record = main:AddToggle("MacroRecord", {
+    options.record = manage:AddToggle("MacroRecord", {
         Text = "Record Macro",
         Default = false,
         Callback = function(v)
@@ -373,9 +415,9 @@ if Tabs then
             end
         end,
     })
-    main:AddLabel("Records into Select Macro: place, upgrade, sell, target, ability, wave skip. Stops and saves at match end.", true)
+    manage:AddLabel("Recording saves into the selected macro and stops at the end of the match.", true)
 
-    local conf = Tabs.Macro:AddRightGroupbox("Play Macro Config", "sliders-horizontal")
+    local conf = Tabs.Macro:AddLeftGroupbox("Timing", "timer")
     conf:AddToggle(
         "MacroIgnoreTiming",
         {
@@ -388,7 +430,7 @@ if Tabs then
     conf:AddToggle(
         "MacroSellTiming",
         {
-            Text = "No Ignore Sell Timing",
+            Text = "Keep Sell Timing",
             Tooltip = "Keep the recorded seconds for sell steps even with Ignore Macro Timing on.",
             Default = cfg.sell_timing,
             Callback = set("sell_timing"),
@@ -407,6 +449,20 @@ if Tabs then
             Callback = set("first_delay"),
         }
     )
+    conf = Tabs.Macro:AddRightGroupbox("When It Goes Wrong", "life-buoy")
+    conf:AddSlider(
+        "MacroRetries",
+        {
+            Text = "Macro Retry Limit",
+            Suffix = " tries",
+            Tooltip = "Failed tries before a step is skipped. 0 = never skip.",
+            Default = cfg.retries,
+            Min = 0,
+            Max = 100,
+            Rounding = 0,
+            Callback = set("retries"),
+        }
+    )
     conf:AddSlider(
         "MacroAfterLosses",
         {
@@ -422,6 +478,7 @@ if Tabs then
     )
     conf:AddButton({
         Text = "Reset Loss Streaks",
+        Quiet = true,
         Tooltip = "Gives every stage its macro back.",
         Func = function()
             cfg.streak = {}
@@ -429,21 +486,9 @@ if Tabs then
             lib:Notify("Loss streaks reset")
         end,
     })
-    conf:AddSlider(
-        "MacroRetries",
-        {
-            Text = "Macro Retry Limit",
-            Suffix = " tries",
-            Tooltip = "Failed tries before a step is skipped. 0 = never skip.",
-            Default = cfg.retries,
-            Min = 0,
-            Max = 100,
-            Rounding = 0,
-            Callback = set("retries"),
-        }
-    )
+    conf = Tabs.Macro:AddRightGroupbox("Screen", "monitor")
     conf:AddToggle("MacroOverlay", {
-        Text = "Show status bar",
+        Text = "Show Status Bar",
         Default = cfg.overlay,
         Callback = function(v)
             set("overlay")(v)
@@ -451,17 +496,9 @@ if Tabs then
         end,
     })
 
-    local info = Tabs.Macro:AddRightGroupbox("This Match", "info")
-    local cur = Hub.mode == "match" and { stageOf(level) } or {}
-    info:AddLabel(
-        cur[1] and ("This match: %s, %s"):format(cur[1], tostring(cur[2]))
-            or "Pick a macro per map in Stage Macros; it plays whenever that mode and map loads.",
-        true
-    )
-
     -- Stage Macros: one Mode / Map / Macro picker and the list of what is assigned (it was one dropdown per map, 252 widgets).
     -- The data is unchanged: cfg.stage[mode][map name] = macro name.
-    local S = lib.Scheme
+    local D = Hub.UIKit.draw
     local box = Tabs.Macro:AddRightGroupbox("Stage Macros", "map")
     local modes, secOf = {}, {}
     for _, sec in SECTIONS do
@@ -474,7 +511,12 @@ if Tabs then
         local cur = pick.map and cfg.stage[pick.mode][pick.map]
         return cur and table.find(Macro.list(), cur) and cur or "None"
     end
-    function syncPick() -- the Macro dropdown follows the picked mode and map
+    local edges = {} -- "mode|map" -> the row's border
+    function syncPick() -- the Macro dropdown and the marked row follow the picked mode and map
+        for key, edge in edges do
+            local on = key == pick.mode .. "|" .. tostring(pick.map)
+            edge.Color, edge.Thickness = on and D.WHITE or Color3.new(), on and 2 or 1.5
+        end
         syncing = true
         options.assign:SetValue(ownMacro())
         syncing = false
@@ -533,19 +575,45 @@ if Tabs then
         end,
     })
 
-    local list = Instance.new("ScrollingFrame")
-    list.BackgroundTransparency, list.BorderSizePixel, list.Size = 1, 0, UDim2.fromScale(1, 1)
-    list.CanvasSize, list.AutomaticCanvasSize, list.ScrollBarThickness = UDim2.new(), Enum.AutomaticSize.Y, 4
-    local lay = Instance.new("UIListLayout")
-    lay.Padding, lay.SortOrder = UDim.new(0, 3), Enum.SortOrder.LayoutOrder
-    lay.Parent = list
-    local count = box:AddLabel("-", true)
+    -- Mode, Map and Macro side by side, the name above each. In the search results a row looks like every other one.
+    local trio = D.new("Frame", { Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, LayoutOrder = box:_order() }, box.Body)
+    for i, o in { options.mode, options.map, options.assign } do
+        local cell = D.new("Frame", {
+            Position = UDim2.new((i - 1) / 3, (i - 1) * 2, 0, 0),
+            Size = UDim2.new(1 / 3, -4, 1, 0),
+            BackgroundTransparency = 1,
+        }, trio)
+        D.text(cell, UDim2.fromOffset(2, 0), UDim2.new(1, 0, 0, 14), o.Text, 11, D.DIM)
+        local row, button = o.Row, o.Row.SettingButton
+        local rowSize, buttonSize, buttonPos = row.Size, button.Size, button.Position
+        local function fit()
+            local here = row.Parent == cell
+            row.Title.Visible = not here
+            row.Position, row.Size = UDim2.fromOffset(0, here and 15 or 0), here and UDim2.new(1, 0, 0, 30) or rowSize
+            button.Size, button.Position = here and UDim2.new(1, -6, 1, -6) or buttonSize, here and UDim2.new(1, -3, 0.5, 0) or buttonPos
+        end
+        row:GetPropertyChangedSignal("Parent"):Connect(fit)
+        row.Parent = cell
+    end
+
+    local list = D.new("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        ScrollBarThickness = 3,
+    })
+    D.new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+    D.new("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2) }, list)
     function paintList()
         for _, c in list:GetChildren() do
             if c:IsA("GuiObject") then
                 c:Destroy()
             end
         end
+        table.clear(edges)
         local have, n = {}, 0
         for _, name in Macro.list() do
             have[name] = true
@@ -558,51 +626,44 @@ if Tabs then
             table.sort(maps)
             for _, map in maps do
                 n += 1
-                local row = Instance.new("TextButton")
-                row.Size, row.BackgroundColor3, row.BorderSizePixel, row.Text, row.AutoButtonColor, row.LayoutOrder =
-                    UDim2.new(1, -6, 0, 26), S.MainColor, 0, "", false, n
-                local rc = Instance.new("UICorner")
-                rc.CornerRadius, rc.Parent = UDim.new(0, 6), row
-                local text = Instance.new("TextLabel")
-                text.BackgroundTransparency, text.Position, text.Size = 1, UDim2.fromOffset(8, 0), UDim2.new(1, -36, 1, 0)
-                text.Text = ("%s: %s  >  %s%s"):format(mode, map, t[map], have[t[map]] and "" or " (file missing)")
-                text.TextColor3, text.TextSize, text.FontFace, text.TextXAlignment, text.TextTruncate =
-                    have[t[map]] and S.FontColor or Color3.fromRGB(240, 120, 130),
+                local row, edge = D.box(list, UDim2.new(), UDim2.new(1, -9, 0, 46))
+                row.LayoutOrder, edges[mode .. "|" .. map] = n, edge
+                local art = D.new("Frame", { Size = UDim2.fromScale(0.5, 1), BackgroundTransparency = 1 }, row)
+                D.mapPicture(art, 8, { 0.1, 1 })(mapOf(mode, map))
+                D.over(D.text(row, UDim2.fromOffset(10, 5), UDim2.new(0.55, -10, 0, 20), map, 14))
+                D.over(D.text(row, UDim2.fromOffset(10, 25), UDim2.new(0.55, -10, 0, 16), mode, 11))
+                D.text(
+                    row,
+                    UDim2.fromScale(0.55, 0),
+                    UDim2.new(0.45, -46, 1, 0),
+                    have[t[map]] and t[map] or "Missing: " .. t[map],
                     13,
-                    S.Font,
-                    Enum.TextXAlignment.Left,
-                    Enum.TextTruncate.AtEnd
-                text.Parent = row
-                local x = Instance.new("TextButton")
-                x.AnchorPoint, x.Position, x.Size, x.Text, x.TextSize, x.FontFace =
-                    Vector2.new(1, 0.5), UDim2.new(1, -4, 0.5, 0), UDim2.fromOffset(22, 20), "x", 14, S.Font
-                x.BackgroundColor3, x.TextColor3, x.BorderSizePixel, x.AutoButtonColor = S.OutlineColor, S.FontColor, 0, false
-                local xc = Instance.new("UICorner")
-                xc.CornerRadius, xc.Parent = UDim.new(0, 5), x
-                x.Parent = row
-                row.MouseButton1Click:Connect(function()
+                    have[t[map]] and D.WHITE or D.AMBER,
+                    Enum.TextXAlignment.Right
+                )
+                local hit = D.new("TextButton", { Size = UDim2.new(1, -40, 1, 0), BackgroundTransparency = 1, Text = "", ZIndex = 4 }, row)
+                hit.MouseButton1Click:Connect(function()
                     pickStage(mode, map)
                 end)
-                x.MouseButton1Click:Connect(function()
+                D.button(row, UDim2.new(1, -36, 0.5, -13), UDim2.fromOffset(28, 26), "x", D.GREY, function()
                     cfg.stage[mode][map] = nil
                     Core.save_config()
+                    paintList()
                     if pick.mode == mode and pick.map == map then
                         syncPick()
                     end
-                    paintList()
                 end)
-                row.Parent = list
             end
         end
         if n == 0 then
-            local none = Instance.new("TextLabel")
-            none.BackgroundTransparency, none.Size, none.Text, none.TextColor3, none.TextSize, none.FontFace =
-                1, UDim2.new(1, 0, 0, 26), "No stage macro assigned yet.", S.FontColor, 13, S.Font
-            none.TextTransparency, none.Parent = 0.4, list
+            D.text(list, UDim2.new(), UDim2.new(1, 0, 0, 26), "No stage macro yet. Pick a mode, a map and a macro above.", 13, D.DIM)
         end
-        count:SetText(("%d assigned. Click a row to edit it, x removes it."):format(n))
+        local picked = edges[pick.mode .. "|" .. tostring(pick.map)]
+        if picked then
+            picked.Color, picked.Thickness = D.WHITE, 2
+        end
     end
-    box:AddUIPassthrough("MacroStageList", { Instance = list, Height = 190 })
+    box:AddUIPassthrough("MacroStageList", { Instance = list, Height = 204 })
     paintList()
     box:AddButton({
         Text = "Clear Macros Of This Mode (double-click)",

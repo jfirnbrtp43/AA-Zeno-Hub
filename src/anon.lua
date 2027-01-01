@@ -492,7 +492,7 @@ table.insert(Hub.connections, {
 
 local Tabs = Hub.UI and Hub.UI.Tabs
 if Tabs and Tabs.Misc then
-    local box = Tabs.Misc:AddRightGroupbox("Anonymous Mode", "eye-off")
+    local box = Tabs.Misc:AddLeftGroupbox("Recording", "eye-off")
     box:AddToggle("AnonEnable", {
         Text = "Anonymous Mode",
         Tooltip = "Hides who you are on this screen, for recording: your name and level become placeholders, the title shows the Zeno Hub Discord invite, the guild and avatar pictures disappear, currency numbers are scrambled, your character is stripped to one plain colour, and the Roblox player list and chat are hidden. Only what you see changes.",

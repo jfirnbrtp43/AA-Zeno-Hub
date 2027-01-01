@@ -291,9 +291,7 @@ task.spawn(function()
     end
 end)
 
-local UI = Hub.UI
-if UI and UI.Tabs.Info then
-    local box = UI.Tabs.Info:AddRightGroupbox("Unit Badges", "badge")
+function Badges.addToggle(box) -- src/info.lua, under the equipped units
     box:AddToggle("UnitBadges", {
         Text = "Show Takedowns and Worthiness",
         Tooltip = "Shows each unit's takedowns and worthiness on its card and hover info.",

@@ -49,5 +49,17 @@ Core.config.cycle = { steps = { false, { mode = "Raid", wins = 5 }, { mode = "Po
 Hub.Cycle = { active = function() return "portal" end }
 local q = Plan.queue()
 assert(#q == 2 and q[1].name == "Portal" and q[1].sub == "1 of 2 wins" and q[2].name == "Raid" and q[2].sub == "0 of 5 wins", "the cycle starts at the current step")
+-- What the Plan and Joiner tabs say about a mode
+Hub.mode, Core.keys = "lobby", function(set) local o = {} for k, v in set or {} do if v then table.insert(o, k) end end return o end
+Core.log = error
+Hub.Game = { data = function() return { a = { name = "Future City", map = "story" }, b = { name = "Future City", map = "raid", raid_world = true } } end }
+Core.config.joiner = { team = { raid = "2" }, raid = { world = "Future City", level = "Level 1" }, portal = { portals = {}, min = 1, max = 5 } }
+J.reasons = {}
+local i = Plan.info("Raid")
+assert(i.where == "Future City, Level 1" and i.map == "raid" and i.team == "2" and not i.missing, "raid: " .. i.where)
+local state, why = Plan.check("Raid") assert(state == "OK" and why == "Team 2")
+J.reasons.Raid = "no free pad" assert(Plan.check("Raid") == "WAITS")
+J.reasons.Raid = "no world" assert(Plan.check("Raid") == "FIX")
+state, why = Plan.check("Portal") assert(state == "FIX" and why == "No portal picked", "nothing picked is known before the joiner tried it")
 print("ui_test ok")
 process.exit(0)

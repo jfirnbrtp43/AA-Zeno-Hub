@@ -42,7 +42,7 @@ local THEMES = {
         line = Color3.fromHex("0a0810"),
         grey = Color3.fromHex("32284a"),
         on = Color3.fromHex("00e858"),
-        off = Color3.fromHex("641010"),
+        off = Color3.fromHex("4a4262"),
         text = Color3.new(1, 1, 1),
         dim = Color3.fromHex("b8b0cc"),
         risky = Color3.fromHex("c62828"),
@@ -68,7 +68,7 @@ local THEMES = {
         line = Color3.fromHex("0a0608"),
         grey = Color3.fromHex("442832"),
         on = Color3.fromHex("00e858"),
-        off = Color3.fromHex("641010"),
+        off = Color3.fromHex("5c4450"),
         text = Color3.new(1, 1, 1),
         dim = Color3.fromHex("ccb0b8"),
         risky = Color3.fromHex("c62828"),
@@ -94,7 +94,7 @@ local THEMES = {
         line = Color3.fromHex("070a14"),
         grey = Color3.fromHex("2b3c68"),
         on = Color3.fromHex("00e858"),
-        off = Color3.fromHex("641010"),
+        off = Color3.fromHex("43537e"),
         text = Color3.new(1, 1, 1),
         dim = Color3.fromHex("b2c0dc"),
         risky = Color3.fromHex("c62828"),
@@ -797,11 +797,10 @@ end
 local function addToggle(box, id, o)
     local row = baseRow(T.toggle, box, o.Text)
     local btn = row.SettingButton
-    local knob = btn.ImageButtonCircle
-    btn.AnchorPoint, btn.Position, btn.Size = Vector2.new(1, 0.5), UDim2.new(1, -10, 0.5, 0), UDim2.fromOffset(42, 22)
+    strip(btn, { "ImageButtonCircle" }) -- the state is a word, not a knob (user, 2027-01-01)
+    btn.AnchorPoint, btn.Position, btn.Size = Vector2.new(1, 0.5), UDim2.new(1, -8, 0.5, 0), UDim2.fromOffset(48, 24)
     stroke(btn, Color3.new(0, 0, 0), 2)
-    knob.AnchorPoint, knob.Size = Vector2.new(0.5, 0.5), UDim2.fromOffset(16, 16)
-    stroke(knob, Color3.new(0, 0, 0), 1.5)
+    local word = outline(label(btn, { Size = UDim2.fromScale(1, 1), TextSize = 14, ZIndex = 3 }), 1.3)
     local tGlow = new(
         "Frame",
         {
@@ -819,9 +818,9 @@ local function addToggle(box, id, o)
     )
     corner(tGlow, 12)
     local obj = common({ Type = "Toggle", Value = false, Text = o.Text, _cb = o.Callback }, row)
-    local function draw(instant)
+    local function draw()
         local on = obj.Value
-        local pos = on and UDim2.new(1, -11, 0.5, 0) or UDim2.new(0, 11, 0.5, 0)
+        word.Text = on and "ON" or "OFF"
         if o.Risky and on then
             btn.BackgroundColor3 = C.risky
         else
@@ -829,12 +828,6 @@ local function addToggle(box, id, o)
         end
         tGlow.Visible = on
         tGlow.BackgroundColor3 = (o.Risky and on) and C.risky or C.on
-        knob.BackgroundColor3 = on and C.text or Color3.fromHex("a0a0a0")
-        if instant then
-            knob.Position = pos
-        else
-            TS:Create(knob, TweenInfo.new(0.12), { Position = pos }):Play()
-        end
     end
     function obj:SetValue(v, quiet)
         v = v and true or false
@@ -852,16 +845,10 @@ local function addToggle(box, id, o)
         row.Title.Text = t
     end
     obj.Value = o.Default and true or false
-    draw(true)
-    -- The knob is an ImageButton on top of the pill (the game wires its clicks to the knob), so a click that lands on it never reaches the pill.
-    -- The knob moves under the cursor on every toggle, which is why spam clicks sometimes did nothing.
-    local function click()
+    draw()
+    btn.MouseButton1Click:Connect(function()
         obj:SetValue(not obj.Value)
-    end
-    btn.MouseButton1Click:Connect(click)
-    if knob:IsA("GuiButton") then
-        knob.MouseButton1Click:Connect(click)
-    end
+    end)
     hint(row, o.Tooltip)
     return attach(box, obj, id, o.Tooltip)
 end
@@ -903,7 +890,16 @@ local function addSlider(box, id, o)
         suffix = ""
     end
     local obj = common({ Type = "Slider", Value = o.Default or min, Min = min, Max = max, Text = o.Text, _cb = o.Callback }, row)
+    for n, w in (o.Tooltip or ""):gmatch("(%-?%d+) = (%a+)") do -- a hint that says "0 = off": the slider says Off there
+        if w == "off" or w == "never" then
+            obj.Words = obj.Words or {}
+            obj.Words[tonumber(n)] = w == "off" and "Off" or "Never"
+        end
+    end
     local function fmt(v)
+        if obj.Words and obj.Words[v] then -- "None" in place of 0 (src/eventpages.lua)
+            return obj.Words[v]
+        end
         local s = dec > 0 and string.format("%." .. dec .. "f", v) or tostring(math.floor(v + 0.5))
         return o.Compact and s or s .. suffix
     end
@@ -1079,7 +1075,10 @@ local function addDropdown(box, id, o)
                     table.insert(names, tostring(v))
                 end
             end
-            return #names == 0 and "None" or table.concat(names, ", ")
+            if #names > 1 then
+                return #names == #obj.Values and "All" or #names .. " selected"
+            end
+            return names[1] or "None"
         end
         return obj.Value ~= nil and tostring(obj.Value) or "None"
     end
@@ -1433,7 +1432,7 @@ local function addButton(box, a, b)
         )
         corner(fill, 7)
         stroke(fill, Color3.new(0, 0, 0), 2)
-        gradient(fill, spec.Risky and C.risky1 or C.btn1, spec.Risky and C.risky2 or C.btn2, 90)
+        gradient(fill, spec.Quiet and C.off or spec.Risky and C.risky1 or C.btn1, spec.Quiet and C.grey or spec.Risky and C.risky2 or C.btn2, 90)
         -- AA glossy top specular highlight
         new(
             "Frame",

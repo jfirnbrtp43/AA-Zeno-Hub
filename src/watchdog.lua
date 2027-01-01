@@ -257,7 +257,7 @@ if Tabs then
             Core.save_config()
         end
     end
-    local box = Hub.FailsafeBox or Tabs.Settings:AddLeftGroupbox("Failsafe", "life-buoy") -- the box src/match.lua made (Auto Rejoin and Loading Failsafe are in it)
+    local box = Tabs.Settings:AddRightGroupbox("Stuck Games", "life-buoy")
     box:AddToggle(
         "WatchdogEnable",
         {
@@ -293,6 +293,7 @@ if Tabs then
             Callback = set("match_min"),
         }
     )
+    box = Tabs.Settings:AddRightGroupbox("Summer Hunt Report", "bell")
     box:AddToggle(
         "WatchdogSummary",
         {
